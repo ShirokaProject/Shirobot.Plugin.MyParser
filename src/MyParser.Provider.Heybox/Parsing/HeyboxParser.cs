@@ -196,6 +196,18 @@ public sealed partial class HeyboxParser(PluginConfig config) : IDisposable
         return new Uri(ApiLinkTree + "?" + query);
     }
 
+    internal static string BuildAccountInfoUrl(string cookie)
+    {
+        const string path = "/account/info/";
+        var heyboxId = NormalizeCookie(cookie).Split(';', StringSplitOptions.TrimEntries)
+            .FirstOrDefault(part => part.StartsWith("heybox_id=", StringComparison.OrdinalIgnoreCase))?[10..];
+        if (!long.TryParse(heyboxId, out var id) || id <= 0) id = 0;
+        var signature = HeyboxWebSignature(path);
+        var query = string.Join("&", signature.Select(item => item.Key + "=" + Uri.EscapeDataString(item.Value)));
+        return "https://api.xiaoheihe.cn" + path +
+            $"?os_type=web&app=heybox&x_client_type=weboutapp&x_os_type=Windows&x_app=heybox&heybox_id={id}&" + query;
+    }
+
     private static string? TryGetQueryValue(string? url, string key)
     {
         if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri))

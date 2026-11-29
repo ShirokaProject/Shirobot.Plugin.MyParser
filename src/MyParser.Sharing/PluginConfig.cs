@@ -4,21 +4,6 @@ namespace Shirobot.Plugin.MyParser;
 
 public sealed class PluginConfig
 {
-    [ConfigField("填入请求头 Cookie: 后面的完整值；留空表示不使用。保存后立即生效。Cookie 以明文保存在 config.toml，请勿分享配置文件。", Label = "哔哩哔哩 Cookie", Type = "password", Group = "cookies", GroupLabel = "Cookie", GroupDescription = "各平台登录凭据；网页默认隐藏，保存后自动重载。")]
-    public string BilibiliCookie { get; set; } = string.Empty;
-
-    [ConfigField("填入请求头 Cookie: 后面的完整值；留空表示不使用。保存后立即生效。Cookie 以明文保存在 config.toml，请勿分享配置文件。", Label = "抖音 Cookie", Type = "password", Group = "cookies", GroupLabel = "Cookie", GroupDescription = "各平台登录凭据；网页默认隐藏，保存后自动重载。")]
-    public string DouyinCookie { get; set; } = string.Empty;
-
-    [ConfigField("填入请求头 Cookie: 后面的完整值；留空表示不使用。保存后立即生效。Cookie 以明文保存在 config.toml，请勿分享配置文件。", Label = "网易云音乐 Cookie", Type = "password", Group = "cookies", GroupLabel = "Cookie", GroupDescription = "各平台登录凭据；网页默认隐藏，保存后自动重载。")]
-    public string NetEaseCloudMusicCookie { get; set; } = string.Empty;
-
-    [ConfigField("填入请求头 Cookie: 后面的完整值；留空表示不使用。保存后立即生效。Cookie 以明文保存在 config.toml，请勿分享配置文件。", Label = "小黑盒 Cookie", Type = "password", Group = "cookies", GroupLabel = "Cookie", GroupDescription = "各平台登录凭据；网页默认隐藏，保存后自动重载。")]
-    public string HeyboxCookie { get; set; } = string.Empty;
-
-    [ConfigField("填入请求头 Cookie: 后面的完整值；留空表示不使用。保存后立即生效。Cookie 以明文保存在 config.toml，请勿分享配置文件。", Label = "腾讯元宝（视频号） Cookie", Type = "password", Group = "cookies", GroupLabel = "Cookie", GroupDescription = "各平台登录凭据；网页默认隐藏，保存后自动重载。")]
-    public string WeixinChannelsYuanbaoCookie { get; set; } = string.Empty;
-
     [ConfigField("同时保留的解析任务上限（包括等待下载的任务）。达到上限时跳过新消息，防止持续积压占用内存。", Label = "最大待处理解析任务", Min = 1, Max = 4096)]
     public int MaxPendingParseTasks { get; set; } = 64;
 
@@ -89,6 +74,13 @@ public sealed class PluginConfig
 
     [ConfigField("是否将抖音图文音乐和网易云音乐编码为 Silk 语音；关闭后直接尝试发送 MP3 语音。", Label = "启用 Silk 编码")]
     public bool EnableSilkEncoding { get; set; } = true;
+
+    // 评论卡片（抖音 / Bilibili 共用）
+    [ConfigField("评论卡片上每条评论下方最多展示的楼中楼回复条数，0 = 不展示（仍显示回复总数）。", Label = "【评论】展示回复条数", Min = 0, Max = 3)]
+    public int CommentReplyPreviewCount { get; set; } = 2;
+
+    [ConfigField("挑选热门评论时优先选取带图片的评论：会多拉取几页候选，带图评论先入选，剩余名额按热度补齐，最终仍按热度排序。", Label = "【评论】优先选取带图评论")]
+    public bool PreferCommentsWithImages { get; set; } = false;
 
     // 抖音
     [ConfigField("是否自动解析聊天中的抖音链接。", Label = "【抖音】自动解析抖音链接")]

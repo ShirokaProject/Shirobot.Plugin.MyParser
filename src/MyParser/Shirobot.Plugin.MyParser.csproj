@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-    <Version>0.6.21</Version>
+    <Version>0.6.22</Version>
         <TargetFramework>net11.0</TargetFramework>
         <Nullable>enable</Nullable>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -63,6 +63,7 @@
     <ItemGroup>
         <EmbeddedResource Include="Assets\ShiroBot.png" LogicalName="MyParser.ShiroBot.png" />
         <EmbeddedResource Include="..\MyParser.Provider.BiliBili\Assets\BangumiAvatar.jpg" LogicalName="MyParser.Bilibili.BangumiAvatar.jpg" />
+        <EmbeddedResource Include="Dashboard\Cookies\index.html" LogicalName="dashboard/cookies/index.html" />
     </ItemGroup>
 
     <ItemGroup>

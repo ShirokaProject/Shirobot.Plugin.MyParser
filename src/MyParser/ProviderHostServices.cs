@@ -315,6 +315,14 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
         return _downloadService.DownloadProviderAudioAsync(config, request, cancellationToken);
     }
 
+    public Task<string> BuildLivePhotoVideoAsync(
+        PluginConfig config,
+        ProviderLivePhotoVideoRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        return _downloadService.BuildLivePhotoVideoAsync(config, request, cancellationToken);
+    }
+
     public Task<string> MuxLoopingVideoWithAudioAsync(
         PluginConfig config,
         string videoPath,

@@ -100,6 +100,7 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IParseProviderWit
                     ["is_author"] = comment.IsAuthor.ToString(),
                     ["avatar_url"] = comment.UserAvatarUrl ?? string.Empty,
                     ["image_url"] = comment.ImageUrls.FirstOrDefault() ?? string.Empty,
+                    [CommentReplies.AttributeName] = CommentReplies.Encode(comment.ReplyPreviews),
                 },
             }).ToArray(),
         };

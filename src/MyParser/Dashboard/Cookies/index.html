@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Cookie 管理</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font: 14px/1.5 system-ui, sans-serif;
+      --surface: light-dark(#f6f4ef, #26231f);
+      --ink: light-dark(#262522, #e9e5dd);
+      --muted: light-dark(#66635d, #c3bdb2);
+      --outline: light-dark(#ded9ce, #514f48);
+      --field: light-dark(#fdfbf7, #1c1a17);
+      --button: light-dark(#e6e1d8, #393731);
+      --focus: light-dark(#345b80, #a8c9ed);
+      --error: light-dark(#a52c1e, #ffb4a8);
+    }
+    body { margin: 0; background: transparent; color: var(--ink); }
+    main { padding: 6px 16px; border-radius: 16px; background: var(--surface); }
+    .provider { padding: 14px 0; }
+    .provider + .provider { border-top: 1px solid var(--outline); }
+    .heading, .controls, .account { display: flex; align-items: center; gap: 8px; }
+    .heading { margin-bottom: 8px; }
+    label { font-weight: 600; }
+    .status { color: var(--muted); font-size: 12px; }
+    .account { margin-bottom: 8px; }
+    .account img { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; }
+    .controls { flex-wrap: wrap; }
+    input, button { box-sizing: border-box; border-radius: 999px; font: inherit; color: inherit; }
+    input {
+      flex: 1 1 220px;
+      min-width: 0;
+      height: 44px;
+      padding: 0 15px;
+      border: 1px solid var(--outline);
+      background: var(--field);
+    }
+    input:focus-visible, button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    button { flex: 0 0 auto; padding: 0 14px; height: 36px; border: 0; background: var(--button); cursor: pointer; }
+    button:hover:not(:disabled) { background: color-mix(in srgb, var(--button), var(--ink) 9%); }
+    button:disabled { cursor: default; opacity: .55; }
+    .clear { background: transparent; }
+    .feedback { margin: 6px 0 0; color: var(--muted); }
+    .error { color: var(--error); }
+    .feedback:empty, #message:empty, [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <p id="message" role="status">正在读取平台配置…</p>
+    <div id="providers"></div>
+  </main>
+  <template id="provider-row">
+    <section class="provider">
+      <div class="heading"><label></label><span class="status"></span></div>
+      <div class="account" hidden><img alt="" hidden><strong></strong></div>
+      <div class="controls">
+        <input type="password" placeholder="粘贴登录后的 Cookie" autocomplete="new-password">
+        <button type="button" class="save">保存</button>
+        <button type="button" class="verify">验证账号</button>
+        <button type="button" class="clear" hidden>清除</button>
+      </div>
+      <p class="feedback" role="status"></p>
+    </section>
+  </template>
+  <script>
+    const dashboard = window.ShiroBotDashboard;
+
+    function createPlatform(initial) {
+      const row = document.querySelector('#provider-row').content.firstElementChild.cloneNode(true);
+      const input = row.querySelector('input');
+      const label = row.querySelector('label');
+      const status = row.querySelector('.status');
+      const account = row.querySelector('.account');
+      const avatar = account.querySelector('img');
+      const save = row.querySelector('.save');
+      const verify = row.querySelector('.verify');
+      const clear = row.querySelector('.clear');
+      const feedback = row.querySelector('.feedback');
+      input.id = 'cookie-' + initial.id;
+      label.htmlFor = input.id;
+      label.textContent = initial.name;
+      status.id = input.id + '-status';
+      input.setAttribute('aria-describedby', status.id);
+      let shownAvatar;
+
+      function update(state) {
+        status.textContent = state.status;
+        clear.hidden = !state.configured;
+        account.hidden = !state.account;
+        account.querySelector('strong').textContent = state.account ?? '';
+        if (shownAvatar === state.avatar) return;
+        shownAvatar = state.avatar;
+        avatar.hidden = true;
+        avatar.removeAttribute('src');
+        if (state.avatar) {
+          const file = state.avatar;
+          dashboard.call('avatar', { provider: initial.id, file }).then(url => {
+            if (url && shownAvatar === file) {
+              avatar.src = url;
+              avatar.hidden = false;
+            }
+          }).catch(() => {});
+        }
+      }
+
+      async function perform(action, values = {}) {
+        if (verify.disabled) return;
+        save.disabled = verify.disabled = clear.disabled = input.disabled = true;
+        feedback.textContent = '';
+        feedback.classList.remove('error');
+        try {
+          const response = await dashboard.call(action, { provider: initial.id, ...values });
+          if (response.platform) update(response.platform);
+          if (response.error) throw new Error(response.error);
+          if (action === 'save' || action === 'clear') input.value = '';
+          feedback.textContent = response.message ?? '';
+        } catch (error) {
+          feedback.classList.add('error');
+          feedback.textContent = error.message || '操作未完成，请重试。';
+        } finally {
+          save.disabled = verify.disabled = clear.disabled = input.disabled = false;
+        }
+      }
+
+      function saveCookie() { perform('save', { cookie: input.value }); }
+      save.addEventListener('click', saveCookie);
+      verify.addEventListener('click', () => perform('verify'));
+      clear.addEventListener('click', () => perform('clear'));
+      input.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && !event.isComposing) saveCookie();
+      });
+      update(initial);
+      return row;
+    }
+
+    async function loadPage() {
+      const message = document.querySelector('#message');
+      try {
+        await dashboard.ready;
+        const result = await dashboard.call('list');
+        document.querySelector('#providers').append(...result.platforms.map(createPlatform));
+        message.textContent = '';
+      } catch {
+        message.classList.add('error');
+        message.textContent = '无法读取平台配置。';
+      }
+    }
+
+    loadPage();
+  </script>
+</body>
+</html>

@@ -53,6 +53,7 @@ public sealed record BilibiliCommentInfo
     public long ReplyCount { get; init; }
     public long CreateTimeUnixSeconds { get; init; }
     public bool IsAuthor { get; init; }
+    public IReadOnlyList<Shirobot.Plugin.MyParser.Parsing.CommentReplyPreview> ReplyPreviews { get; init; } = [];
 }
 
 public sealed record BilibiliMultiPageParseResult

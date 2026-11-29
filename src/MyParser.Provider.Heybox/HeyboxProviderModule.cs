@@ -19,7 +19,7 @@ public sealed class HeyboxProviderModule : MyParserProviderModuleBase, ICookieVa
             "heybox.txt",
             cookie => MyParserRuntime.HeyboxCookie = cookie,
             LooksLikeCookie,
-            EmptyHint: "可在插件配置的 Cookie 分组填写小黑盒 Cookie，保存后自动重载；未配置 Cookie 时会以游客态解析。",
+            EmptyHint: "可在插件的 Cookie 管理页面填写小黑盒 Cookie，保存后自动重载；未配置 Cookie 时会以游客态解析。",
             InvalidHint: "请确保配置内容是小黑盒网页或接口请求头 Cookie: 后面的完整值。")
     ];
 

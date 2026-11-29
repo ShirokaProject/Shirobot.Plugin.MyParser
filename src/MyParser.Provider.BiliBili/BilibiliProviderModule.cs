@@ -24,7 +24,7 @@ public sealed class BilibiliProviderModule : MyParserProviderModuleBase, IProvid
             "bilibili.txt",
             cookie => MyParserRuntime.BilibiliCookie = cookie,
             LooksLikeCookie,
-            EmptyHint: "请在插件配置的 Cookie 分组填写哔哩哔哩 Cookie，保存后自动重载。",
+            EmptyHint: "请在插件的 Cookie 管理页面填写哔哩哔哩 Cookie，保存后自动重载。",
             InvalidHint: "请确保配置内容包含 SESSDATA/bili_jct 等 Cookie。")
     ];
 

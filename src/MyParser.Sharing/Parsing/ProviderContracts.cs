@@ -195,6 +195,10 @@ public interface IProviderHostServices
         PluginConfig config,
         ProviderAudioDownloadRequest request,
         CancellationToken cancellationToken = default);
+    Task<string> BuildLivePhotoVideoAsync(
+        PluginConfig config,
+        ProviderLivePhotoVideoRequest request,
+        CancellationToken cancellationToken = default);
     Task<string> MuxLoopingVideoWithAudioAsync(
         PluginConfig config,
         string videoPath,
@@ -290,6 +294,13 @@ public sealed record ProviderImageBuildRequest(
     bool PersistLocalFile = false);
 
 public sealed record ProviderImageBuildResult(string Uri, string? LocalPath);
+
+/// <summary>Local resources used to render a Live Photo as a shareable video.</summary>
+public sealed record ProviderLivePhotoVideoRequest(
+    string MotionVideoPath,
+    string? KeyPhotoPath,
+    string? BackgroundAudioPath = null,
+    int LoopCount = 3);
 
 public sealed record ProviderLocalVideoSegmentRequest(
     string PlatformDisplayName,

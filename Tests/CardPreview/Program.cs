@@ -31,13 +31,16 @@ var albumArt = new Bitmap(Path.Combine(assets, "avatar.jpg"));
 Bitmap Avatar(double size) => AvatarBitmapResizer.DecodeFile(Path.Combine(assets, "avatar.jpg"), size);
 var now = DateTimeOffset.Now;
 
-MediaContentBlock Comment(string user, string text, long likes, long replies, TimeSpan ago, string ip, bool author = false) => new()
+MediaContentBlock Comment(string user, string text, long likes, long replies, TimeSpan ago, string ip, bool author = false,
+    params (string User, string Text, bool Author)[] subReplies) => new()
 {
     Kind = MediaContentKind.Text, Text = text, Caption = user,
     Attributes = new Dictionary<string, string>
     {
         ["category"] = "comment", ["likes"] = likes.ToString(), ["replies"] = replies.ToString(),
         ["created"] = (now - ago).ToUnixTimeSeconds().ToString(), ["ip"] = ip, ["is_author"] = author.ToString(),
+        [CommentReplies.AttributeName] = CommentReplies.Encode(subReplies
+            .Select(reply => new CommentReplyPreview { UserName = reply.User, Text = reply.Text, IsAuthor = reply.Author }).ToArray()),
     },
 };
 
@@ -50,7 +53,9 @@ var biliComments = new CommentCardViewModel
     SourceTitle = "最新证据表明dream使用了新型空气动力学鞘翅", CountText = "热评 4", SourceMeta = "共 3,412 条评论",
     Comments = Items([
         (Comment("强走药大葱", "置顶一下：mod 和地图链接都在简介里，1.16.4 fabric 版本，别下错了[doge]", 2306, 87, TimeSpan.FromHours(5), "IP属地：安徽", author: true), true, null),
-        (Comment("鞘翅物理学家", "我宣布这是 MCC 史上最离谱的一次飞行，速度曲线完全不符合原版的阻力模型，建议直接送去做风洞实验。", 15832, 432, TimeSpan.FromDays(2), "IP属地：广东"), true, null),
+        (Comment("鞘翅物理学家", "我宣布这是 MCC 史上最离谱的一次飞行，速度曲线完全不符合原版的阻力模型，建议直接送去做风洞实验。", 15832, 432, TimeSpan.FromDays(2), "IP属地：广东", false,
+            ("强走药大葱", "风洞已经在造了，下期见", true),
+            ("红石工程师", "我算了一下，这个速度至少需要三倍于原版的推力，除非他偷偷装了烟花加速器，而且是那种无限续航的版本", false)), true, null),
         (Comment("今天也要早睡", "附一张我复现的轨迹图", 912, 12, TimeSpan.FromDays(3), "IP属地：上海"), false, landscape),
         (Comment("路过的小透明", "前排", 3, 0, TimeSpan.FromMinutes(12), "IP属地：北京"), true, null),
     ]),
@@ -60,7 +65,8 @@ var douyinComments = new CommentCardViewModel
     Platform = MediaCardPlatform.Douyin, Cover = vertical,
     SourceTitle = "敲虾真的太好吃了！一口下去全是弹弹的虾肉 #美食 #家常菜", CountText = "热评 3", SourceMeta = "共 3,412 条评论",
     Comments = Items([
-        (Comment("干饭人小王", "看饿了，明天就去菜市场买虾！请问用的是什么淀粉呀？", 12603, 236, TimeSpan.FromHours(20), "浙江"), true, null),
+        (Comment("干饭人小王", "看饿了，明天就去菜市场买虾！请问用的是什么淀粉呀？", 12603, 236, TimeSpan.FromHours(20), "浙江", false,
+            ("小厨娘", "土豆淀粉就行，玉米淀粉也可以", true)), true, null),
         (Comment("小厨娘", "用的是土豆淀粉哦～敲的时候力度要轻，不然容易破", 8840, 41, TimeSpan.FromHours(19), "浙江", author: true), true, null),
         (Comment("夜宵研究所", "做出来了！虽然有点丑但是真的很弹", 1204, 9, TimeSpan.FromDays(9), "四川"), true, vertical),
     ]),

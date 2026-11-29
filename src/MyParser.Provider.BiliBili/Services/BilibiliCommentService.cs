@@ -3,10 +3,14 @@ using System.Text.Json;
 using MyParser.Provider.BiliBili.Infrastructure;
 using MyParser.Provider.BiliBili.Models;
 using MyParser.Provider.BiliBili.Parsing;
+using Shirobot.Plugin.MyParser.Parsing;
 
 namespace MyParser.Provider.BiliBili.Services;
 
-/// <summary>按热度拉取视频评论（x/v2/reply/wbi/main, mode=3），最多翻 3 页。</summary>
+/// <summary>
+/// 按热度拉取视频评论（x/v2/reply/wbi/main, mode=3），最多翻 3 页。
+/// 每条评论自带的楼中楼预览（replies，最多 3 条）直接取用，不额外请求。
+/// </summary>
 internal sealed class BilibiliCommentService(
     HttpClient http,
     Func<CancellationToken, Task<string>> getMixinKey)
@@ -18,13 +22,17 @@ internal sealed class BilibiliCommentService(
         string? authorId,
         string referer,
         int maxCount,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int replyPreviewCount = 0,
+        bool preferWithImages = false)
     {
-        var comments = new List<BilibiliCommentInfo>(maxCount);
+        // 优先带图时多拉候选，挑完再截到 maxCount。
+        var candidateCount = CommentReplies.CandidateCount(maxCount, preferWithImages);
+        var comments = new List<BilibiliCommentInfo>(candidateCount);
         var commentIds = new HashSet<string>(StringComparer.Ordinal);
         string? nextOffset = null;
 
-        for (var page = 0; comments.Count < maxCount && page < MaxPages; page++)
+        for (var page = 0; comments.Count < candidateCount && page < MaxPages; page++)
         {
             using var json = await FetchPageAsync(aid, referer, nextOffset, cancellationToken).ConfigureAwait(false);
             var data = json.RootElement.GetPropertyOrDefault("data")
@@ -36,10 +44,10 @@ internal sealed class BilibiliCommentService(
                 : data.GetPropertyOrDefault("replies").EnumerateArrayOrEmpty();
             foreach (var item in replies)
             {
-                var comment = ParseComment(item, authorId);
+                var comment = ParseComment(item, authorId, replyPreviewCount);
                 if (comment is null || !commentIds.Add(comment.CommentId)) continue;
                 comments.Add(comment);
-                if (comments.Count >= maxCount) break;
+                if (comments.Count >= candidateCount) break;
             }
 
             var cursor = data.GetPropertyOrDefault("cursor");
@@ -55,7 +63,9 @@ internal sealed class BilibiliCommentService(
             await Task.Delay(250, cancellationToken).ConfigureAwait(false);
         }
 
-        return comments;
+        return preferWithImages
+            ? CommentReplies.SelectPreferringImages(comments, maxCount, comment => !string.IsNullOrWhiteSpace(comment.ImageUrl))
+            : comments;
     }
 
     private async Task<JsonDocument> FetchPageAsync(long aid, string referer, string? nextOffset, CancellationToken cancellationToken)
@@ -94,7 +104,7 @@ internal sealed class BilibiliCommentService(
         throw new BilibiliParseException($"B站评论接口错误 {code}: {message}");
     }
 
-    internal static BilibiliCommentInfo? ParseComment(JsonElement item, string? authorId)
+    internal static BilibiliCommentInfo? ParseComment(JsonElement item, string? authorId, int replyPreviewCount = 0)
     {
         var content = item.GetPropertyOrDefault("content");
         var message = content?.GetStringOrDefault("message")?.Trim();
@@ -122,6 +132,20 @@ internal sealed class BilibiliCommentService(
             ReplyCount = item.GetInt64OrDefault("rcount"),
             CreateTimeUnixSeconds = item.GetInt64OrDefault("ctime"),
             IsAuthor = !string.IsNullOrWhiteSpace(authorId) && string.Equals(memberId, authorId, StringComparison.Ordinal),
+            ReplyPreviews = replyPreviewCount <= 0 ? [] : item.GetPropertyOrDefault("replies").EnumerateArrayOrEmpty()
+                .Select(reply => ParseComment(reply, authorId))
+                .OfType<BilibiliCommentInfo>()
+                .Take(replyPreviewCount)
+                .Select(reply => new CommentReplyPreview { UserName = reply.UserName, Text = StripReplyPrefix(reply.Message), IsAuthor = reply.IsAuthor })
+                .ToArray(),
         };
+    }
+
+    /// <summary>楼中楼里 "回复 @某人 :" 前缀在卡片上没有意义，去掉。</summary>
+    private static string StripReplyPrefix(string message)
+    {
+        if (!message.StartsWith("回复 @", StringComparison.Ordinal)) return message;
+        var colon = message.IndexOfAny([':', '：']);
+        return colon > 0 && colon + 1 < message.Length ? message[(colon + 1)..].TrimStart() : message;
     }
 }

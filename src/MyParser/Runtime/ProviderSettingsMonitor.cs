@@ -6,6 +6,10 @@ namespace Shirobot.Plugin.MyParser;
 internal sealed class ProviderSettingsMonitor(IBotContext context, PluginConfig config)
 {
     private IReadOnlyList<ProviderCookieDescriptor> _cookieDescriptors = [];
+    private readonly Lock _cookieLock = new();
+    private CookieFileStore? _cookieFiles;
+
+    public IReadOnlyList<ProviderCookieDescriptor> CookieDescriptors => _cookieDescriptors;
 
     public string PluginDirectory => string.IsNullOrWhiteSpace(context.PluginDirectory)
         ? Path.GetDirectoryName(context.Config.ConfigPath) ?? AppContext.BaseDirectory
@@ -23,24 +27,53 @@ internal sealed class ProviderSettingsMonitor(IBotContext context, PluginConfig 
 
     public void LoadCookies(IEnumerable<ProviderCookieDescriptor> descriptors)
     {
-        _cookieDescriptors = descriptors.ToArray();
-        var imported = CookieConfiguration.ImportLegacyFiles(config, PluginDirectory, () => context.Config.Save(config));
-        if (imported > 0) BotLog.Info($"MyParser 已将 {imported} 个旧 Cookie 迁入 config.toml；原文件已保留。");
+        lock (_cookieLock)
+        {
+            var files = new CookieFileStore(PluginDirectory);
+            files.MigrateLegacyConfig(context.Config.Load<LegacyCookieConfig>, context.Config.Save);
+            _cookieDescriptors = descriptors.ToArray();
+            _cookieFiles = files;
+        }
         ReloadCookies();
     }
 
     public void ReloadCookies()
     {
-        foreach (var descriptor in _cookieDescriptors)
+        lock (_cookieLock)
         {
-            var cookie = CookieConfiguration.Get(config, descriptor.FileName).Trim().TrimStart('\ufeff');
-            if (!string.IsNullOrEmpty(cookie) && descriptor.ValidateCookie is not null && !descriptor.ValidateCookie(cookie))
+            if (_cookieFiles is null) return;
+            foreach (var descriptor in _cookieDescriptors)
             {
-                descriptor.ApplyCookie(string.Empty);
-                BotLog.Warning($"MyParser {descriptor.DisplayName} Cookie 格式无效，请在插件配置的 Cookie 分组检查请求头 Cookie 值。");
-                continue;
+                var cookie = _cookieFiles.Read(descriptor.FileName);
+                if (!IsValid(descriptor, cookie))
+                {
+                    descriptor.ApplyCookie(string.Empty);
+                    BotLog.Warning($"MyParser {descriptor.DisplayName} Cookie 格式无效，请在 Cookie 管理页面更新。");
+                    continue;
+                }
+                descriptor.ApplyCookie(cookie);
             }
+        }
+    }
+
+    public string ReadCookie(ProviderCookieDescriptor descriptor)
+    {
+        lock (_cookieLock)
+            return _cookieFiles!.Read(descriptor.FileName);
+    }
+
+    public void UpdateCookie(ProviderCookieDescriptor descriptor, string cookie)
+    {
+        if (!IsValid(descriptor, cookie))
+            throw new ArgumentException(descriptor.InvalidHint ?? "Cookie 格式无效，请粘贴完整的请求头值。");
+
+        lock (_cookieLock)
+        {
+            _cookieFiles!.Write(descriptor.FileName, cookie);
             descriptor.ApplyCookie(cookie);
         }
     }
+
+    internal static bool IsValid(ProviderCookieDescriptor descriptor, string cookie) =>
+        cookie.Length == 0 || (!cookie.Any(char.IsControl) && (descriptor.ValidateCookie?.Invoke(cookie) ?? true));
 }

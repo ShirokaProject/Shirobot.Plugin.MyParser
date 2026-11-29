@@ -2,6 +2,7 @@ using System.Text.Json;
 using MyParser.Provider.Douyin.Infrastructure;
 using MyParser.Provider.Douyin.Models;
 using ShiroBot.SDK.Abstractions;
+using Shirobot.Plugin.MyParser.Parsing;
 using static MyParser.Provider.Douyin.Infrastructure.DouyinRequestHeaders;
 using static MyParser.Provider.Douyin.Parsing.DouyinParseHelpers;
 using static MyParser.Provider.Douyin.Parsing.DouyinQueryBuilder;
@@ -16,8 +17,12 @@ internal sealed class DouyinCommentService(
     public async Task<List<DouyinCommentInfo>> FetchAsync(
         DouyinParseResult result,
         int maxCount,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int replyPreviewCount = 0,
+        bool preferWithImages = false)
     {
+        // 优先带图时多拉候选，挑完再截到 maxCount。
+        var candidateCount = CommentReplies.CandidateCount(maxCount, preferWithImages);
         var referer = result.SourceUrl
             ?? (result.IsGallery
                 ? $"https://www.douyin.com/note/{result.AwemeId}"
@@ -34,18 +39,18 @@ internal sealed class DouyinCommentService(
                        ?? GetConfiguredCookie("fp")
                        ?? guestSession.Get("s_v_web_id")
                        ?? guestSession.Get("verifyFp");
-        var comments = new List<DouyinCommentInfo>(maxCount);
+        var comments = new List<DouyinCommentInfo>(candidateCount);
         var commentIds = new HashSet<string>(StringComparer.Ordinal);
         long cursor = 0;
         var pageCount = 0;
         global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音评论接口请求开始: aweme_id={result.AwemeId}, max_count={maxCount}, ms_token_present={!string.IsNullOrWhiteSpace(msToken)}, web_id={webId}");
 
-        while (comments.Count < maxCount && pageCount++ < 5)
+        while (comments.Count < candidateCount && pageCount++ < 5)
         {
             using var doc = await FetchPageAsync(
                 result.AwemeId,
                 cursor,
-                Math.Min(20, maxCount - comments.Count),
+                Math.Min(20, candidateCount - comments.Count),
                 msToken,
                 webId,
                 verifyFp,
@@ -58,13 +63,13 @@ internal sealed class DouyinCommentService(
 
             foreach (var item in items.EnumerateArray())
             {
-                var comment = ParseComment(item, result.AuthorId);
+                var comment = ParseComment(item, result.AuthorId, replyPreviewCount);
                 if (comment is not null
                     && (string.IsNullOrWhiteSpace(comment.CommentId) || commentIds.Add(comment.CommentId)))
                 {
                     global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音评论模型解析: aweme_id={result.AwemeId}, comment_id={comment.CommentId}, user={comment.UserName}, images={comment.ImageUrls.Count}, likes={comment.LikeCount}, replies={comment.ReplyCount}, create_time={comment.CreateTimeUnixSeconds}");
                     comments.Add(comment);
-                    if (comments.Count >= maxCount)
+                    if (comments.Count >= candidateCount)
                     {
                         break;
                     }
@@ -81,7 +86,9 @@ internal sealed class DouyinCommentService(
             await Task.Delay(350, cancellationToken);
         }
 
-        return comments;
+        return preferWithImages
+            ? CommentReplies.SelectPreferringImages(comments, maxCount, comment => comment.ImageUrls.Count > 0)
+            : comments;
     }
 
     private async Task<JsonDocument> FetchPageAsync(
@@ -162,7 +169,7 @@ internal sealed class DouyinCommentService(
         }
     }
 
-    private static DouyinCommentInfo? ParseComment(JsonElement item, string? authorId)
+    private static DouyinCommentInfo? ParseComment(JsonElement item, string? authorId, int replyPreviewCount = 0)
     {
         var text = GetString(item, "text")?.Trim();
         var imageUrls = ExtractCommentImageUrls(item);
@@ -199,6 +206,17 @@ internal sealed class DouyinCommentService(
             CreateTimeUnixSeconds = GetLong(item, "create_time"),
             IsAuthor = !string.IsNullOrWhiteSpace(authorId)
                        && string.Equals(userSecId, authorId, StringComparison.Ordinal),
+            // 列表接口在 reply_comment 里附带少量楼中楼预览（常见为作者回复），没有就不额外请求。
+            ReplyPreviews = replyPreviewCount > 0
+                            && TryGetProperty(item, "reply_comment", out var replyItems)
+                            && replyItems.ValueKind == JsonValueKind.Array
+                ? replyItems.EnumerateArray()
+                    .Select(reply => ParseComment(reply, authorId))
+                    .OfType<DouyinCommentInfo>()
+                    .Take(replyPreviewCount)
+                    .Select(reply => new CommentReplyPreview { UserName = reply.UserName, Text = reply.Text, IsAuthor = reply.IsAuthor })
+                    .ToArray()
+                : [],
         };
     }
 

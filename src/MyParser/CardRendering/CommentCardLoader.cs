@@ -6,7 +6,7 @@ namespace Shirobot.Plugin.MyParser.CardRendering;
 
 /// <summary>
 /// 把 provider 产出的评论 <see cref="MediaContentBlock"/>（category=comment）转换为评论卡片条目。
-/// 约定的属性：avatar_url、image_url、created（unix 秒）、ip、likes、replies、is_author。
+/// 约定的属性：avatar_url、image_url、created（unix 秒）、ip、likes、replies、is_author、reply_preview（见 <see cref="CommentReplies"/>）。
 /// </summary>
 public static class CommentCardLoader
 {
@@ -62,6 +62,15 @@ public static class CommentCardLoader
             LikeText = long.TryParse(likes, out var likeCount) && likeCount > 0 ? MediaCardViewModel.FormatCount(likes) : "0",
             ReplyText = replies > 0 ? $"{MediaCardViewModel.FormatCount(replies.ToString())} 条回复" : string.Empty,
             ShowDivider = index > 0,
+            ReplyPreviews = CommentReplies.Decode(block)
+                .Where(reply => !string.IsNullOrWhiteSpace(reply.Text))
+                .Select(reply => new CommentReplyLine
+                {
+                    UserName = string.IsNullOrWhiteSpace(reply.UserName) ? "未知用户" : reply.UserName.Trim(),
+                    Text = reply.Text.Trim(),
+                    IsAuthor = reply.IsAuthor,
+                })
+                .ToArray(),
         };
     }
 }

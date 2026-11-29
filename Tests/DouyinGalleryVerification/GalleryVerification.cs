@@ -38,7 +38,12 @@ internal static class GalleryVerification
             if (host.StillConversions != 0) throw new Exception("Static images were converted to video.");
             if (live && scenario != "disabled")
             {
-                if (host.LoopCount != (scenario == "live-short" ? 1 : 3)) throw new Exception("Incorrect Live Photo loop count: " + scenario);
+                var request = host.LivePhotoRequest ?? throw new Exception("Live Photo was not sent to the renderer: " + scenario);
+                if (request.LoopCount != (scenario == "live-short" ? 1 : 3)) throw new Exception("Incorrect Live Photo loop count: " + scenario);
+                if (request.MotionVideoPath != "/tmp/live.mp4" ||
+                    request.KeyPhotoPath != (host.MissingThumbnail ? null : "/tmp/image.jpg") ||
+                    request.BackgroundAudioPath != (scenario == "live-no-music" ? null : "/tmp/music.mp3"))
+                    throw new Exception("Incorrect Live Photo resources: " + scenario);
                 if (host.LiveDownloads != 1 || host.VideoBuilds != 1) throw new Exception("Live Photo lost its dynamic video.");
                 if (scenario == "live-mux-failure" && host.BuiltVideoPath != "/tmp/live.mp4") throw new Exception("Mux failure discarded the dynamic video.");
             }
@@ -63,7 +68,7 @@ internal sealed class GalleryProvider : IParseProvider
 
 public class GalleryHost : DispatchProxy
 {
-    public int LoopCount { get; private set; }
+    public ProviderLivePhotoVideoRequest? LivePhotoRequest { get; private set; }
     public bool FailMux { get; set; }
     public bool MissingThumbnail { get; set; }
     public int StillConversions { get; private set; }
@@ -79,7 +84,9 @@ public class GalleryHost : DispatchProxy
             case "BuildProviderImageAsync": return Task.FromResult(new ProviderImageBuildResult(MissingThumbnail ? "" : "base64://image", MissingThumbnail ? null : "/tmp/image.jpg"));
             case "DownloadProviderAudioAsync": return Task.FromResult(("file:///tmp/music.mp3", "/tmp/music.mp3"));
             case "DownloadProviderVideoAsync": LiveDownloads++; return Task.FromResult(("file:///tmp/live.mp4", "/tmp/live.mp4"));
-            case "MuxLoopingVideoWithAudioAsync": LoopCount = (int)args![4]!; return FailMux ? Task.FromException<string>(new IOException("mux-failed")) : Task.FromResult("/tmp/merged.mp4");
+            case "BuildLivePhotoVideoAsync":
+                LivePhotoRequest = (ProviderLivePhotoVideoRequest)args![1]!;
+                return FailMux ? Task.FromException<string>(new IOException("mux-failed")) : Task.FromResult("/tmp/merged.mp4");
             case "CreateStillImageVideoWithAudioAsync": StillConversions++; throw new Exception("Unexpected static video conversion.");
             case "BuildLocalVideoSegmentAsync":
                 VideoBuilds++; BuiltVideoPath = ((ProviderLocalVideoSegmentRequest)args![1]!).LocalPath;

@@ -79,6 +79,7 @@ public sealed record DouyinCommentInfo
     public long ReplyCount { get; init; }
     public long CreateTimeUnixSeconds { get; init; }
     public bool IsAuthor { get; init; }
+    public IReadOnlyList<Shirobot.Plugin.MyParser.Parsing.CommentReplyPreview> ReplyPreviews { get; init; } = [];
 }
 
 public class DouyinParseException(string message) : Exception(message), IProviderClassifiedException

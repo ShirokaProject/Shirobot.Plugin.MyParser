@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using Shirobot.Plugin.MyParser;
+using Shirobot.Plugin.MyParser.Parsing;
 using ShiroBot.SDK.Plugin;
 
 internal static class EndHoldVerification
@@ -70,11 +71,56 @@ internal static class EndHoldVerification
             Check(Math.Abs(await Duration(looped) - 3 * (await Duration(transport) + Hold)) < .3, "FFmpeg fallback must hold after every loop.");
             await Run("ffmpeg", "-v", "error", "-i", fallback, "-f", "null", "-");
             Console.WriteLine("PASS: FFmpeg fallback holds the final frame after every loop.");
+            await VerifyKeyPhotoCyclesAsync(directory, service);
         }
         finally { factory.SetValue(null, previous); Directory.Delete(directory, true); }
     }
     /// <summary>与 ProviderDownloadService.LivePhotoHoldSeconds 一致。</summary>
     private const double Hold = 1.0;
+
+    private static async Task VerifyKeyPhotoCyclesAsync(string directory, Type service)
+    {
+        var motion = Path.Combine(directory, "key-photo-motion.mp4");
+        var keyPhoto = Path.Combine(directory, "key-photo.png");
+        await Run("ffmpeg", "-v", "error",
+            "-f", "lavfi", "-i", "color=red:size=128x96:rate=25:duration=0.6",
+            "-f", "lavfi", "-i", "color=blue:size=128x96:rate=25:duration=0.4",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+            "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+            "-map", "[v]", "-map", "2:a:0", "-c:v", "libx264", "-c:a", "aac", motion);
+        await Run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=lime:size=72x96", "-frames:v", "1", keyPhoto);
+        var request = new ProviderLivePhotoVideoRequest(motion, keyPhoto, LoopCount: 3);
+        var result = await (Task<string>)service.GetMethod("BuildLivePhotoVideoAsync")!.Invoke(Activator.CreateInstance(service),
+            [new PluginConfig(), request, CancellationToken.None])!;
+        var pixels = Path.Combine(directory, "key-photo-cycle.rgb");
+        await Run("ffmpeg", "-v", "error", "-i", result, "-vf", "scale=1:1,format=rgb24", "-f", "rawvideo", pixels);
+        var rgb = await File.ReadAllBytesAsync(pixels);
+        const int framesPerCycle = 228; // 1 s motion, two 0.4 s fades, and 2 s on the selected photo.
+        Check(rgb.Length == framesPerCycle * request.LoopCount * 3, $"Unexpected Live Photo frame count: {rgb.Length / 3}.");
+        for (var cycle = 0; cycle < request.LoopCount; cycle++)
+        {
+            (byte R, byte G, byte B) Pixel(int frame)
+            {
+                var offset = (cycle * framesPerCycle + frame) * 3;
+                return (rgb[offset], rgb[offset + 1], rgb[offset + 2]);
+            }
+
+            var first = Pixel(0);
+            var lastMotion = Pixel(55);
+            var fadeToKey = Pixel(72);
+            var keyStart = Pixel(85);
+            var keyEnd = Pixel(203);
+            var fadeToMotion = Pixel(216);
+            var last = Pixel(227);
+            Check(first is { R: > 220, G: < 35, B: < 35 }, "Cycle did not start with motion.");
+            Check(lastMotion is { B: > 220, R: < 35, G: < 35 }, "Motion ended before its final frame.");
+            Check(fadeToKey is { G: > 80 and < 180, B: > 80 and < 180 }, "Motion did not fade to the selected photo.");
+            Check(keyStart is { G: > 220, R: < 35, B: < 35 } && keyEnd == keyStart, "The selected photo did not hold for two seconds.");
+            Check(fadeToMotion is { R: > 80 and < 180, G: > 80 and < 180 }, "The selected photo did not fade back to motion.");
+            Check(last is { R: > 220, G: < 35, B: < 35 }, "Cycle did not finish near its next first frame.");
+        }
+        Console.WriteLine("PASS: three Live Photo cycles preserve motion, fade both ways, and hold the selected key photo for two seconds.");
+    }
 
     private static async Task<JsonElement[]> Frames(string path)
     {

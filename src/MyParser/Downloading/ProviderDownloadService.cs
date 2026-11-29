@@ -58,6 +58,57 @@ internal sealed class ProviderDownloadService
         return MyParserRuntime.GetOrAddVideoDownloadAsync(request.CacheKey, () => DownloadProviderAudioCoreAsync(config, request, cancellationToken));
     }
 
+    public async Task<string> BuildLivePhotoVideoAsync(
+        PluginConfig config,
+        ProviderLivePhotoVideoRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(request.LoopCount, 1);
+        cancellationToken.ThrowIfCancellationRequested();
+        var ffmpeg = ResolveFfmpegPath(config);
+        if (!string.IsNullOrWhiteSpace(request.KeyPhotoPath) && ffmpeg is not null)
+        {
+            var directory = MyParserRuntime.CreateTempDirectory();
+            try
+            {
+                Directory.CreateDirectory(directory);
+                var cyclePath = Path.Combine(directory, "live-photo-cycle.mp4");
+                var outputPath = Path.Combine(directory, "live-photo.mp4");
+                var motionDuration = await ProbeMediaDurationAsync(ffmpeg, request.MotionVideoPath, cancellationToken, video: true);
+                await LivePhotoVideoRenderer.RenderCycleAsync(ffmpeg, request, motionDuration, cyclePath, cancellationToken);
+                await Task.Run(() => SharpMp4MediaService.MuxLoopingVideoWithAudio(
+                    cyclePath, request.BackgroundAudioPath, outputPath, cancellationToken, request.LoopCount), cancellationToken);
+                await ValidateMuxedVideoAsync(outputPath, cancellationToken);
+                if (new FileInfo(outputPath).Length > GetMaxBytes(config))
+                    throw new InvalidOperationException($"Live Photo 合成文件超过 {config.MaxVideoDownloadMegabytes}MB 限制。");
+                DeleteLivePhotoCycle(cyclePath);
+                return outputPath;
+            }
+            catch (OperationCanceledException)
+            {
+                CleanupEncodingDirectory(directory);
+                throw;
+            }
+            catch (Exception error)
+            {
+                CleanupEncodingDirectory(directory);
+                DiagnosticLog.Warning($"MyParser Live Photo 展示帧合成失败，回退末帧定格: error={error.Message}");
+            }
+        }
+
+        return await MuxLoopingVideoWithAudioAsync(config, request.MotionVideoPath, request.BackgroundAudioPath,
+            cancellationToken, request.LoopCount);
+    }
+
+    private static void DeleteLivePhotoCycle(string path)
+    {
+        try { File.Delete(path); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            DiagnosticLog.Warning($"MyParser Live Photo 临时片段清理失败: error={error.Message}");
+        }
+    }
+
     public async Task<string> MuxLoopingVideoWithAudioAsync(
         PluginConfig config,
         string videoPath,

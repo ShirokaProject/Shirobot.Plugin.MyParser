@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Reflection;
+using Avalonia.Data.Converters;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Media.Imaging;
 
 namespace Shirobot.Plugin.MyParser.CardRendering;
@@ -69,6 +71,13 @@ public sealed class CommentCardViewModel
     }
 }
 
+public sealed class CommentReplyLine
+{
+    public string UserName { get; init; } = "未知用户";
+    public string Text { get; init; } = string.Empty;
+    public bool IsAuthor { get; init; }
+}
+
 public sealed class CommentCardItem
 {
     public Bitmap? Avatar { get; init; }
@@ -88,6 +97,48 @@ public sealed class CommentCardItem
     public string ReplyText { get; init; } = string.Empty;
     public bool HasReplies => !string.IsNullOrWhiteSpace(ReplyText);
 
+    /// <summary>楼中楼回复预览；有预览时回复总数改写在预览框底部，不再单独显示胶囊。</summary>
+    public IReadOnlyList<CommentReplyLine> ReplyPreviews { get; init; } = [];
+    public bool HasReplyPreviews => ReplyPreviews.Count > 0;
+    public bool ShowReplyPill => HasReplies && !HasReplyPreviews;
+    public string ReplyTotalText => HasReplies ? $"共 {ReplyText}" : string.Empty;
+
     /// <summary>第一条不画分隔线。</summary>
     public bool ShowDivider { get; init; } = true;
+}
+
+/// <summary>
+/// 作者标记配色：平台主色按明暗主题调和，避免浅色模式下高饱和平台色（B 站粉、抖音青）刺眼。
+/// values = [ThemeVariant, MediaCardPlatform]；parameter = text（文字）/ tag（标签底）/ ring（头像外圈）。
+/// </summary>
+public sealed class AuthorAccentConverter : IMultiValueConverter
+{
+    public static readonly AuthorAccentConverter Instance = new();
+
+    private static readonly Color LightInk = Color.Parse("#2A2D35");
+
+    public object? Convert(IList<object?> values, Type targetType, object? parameter, CultureInfo culture)
+    {
+        var dark = values.Count > 0 && values[0] is ThemeVariant variant && variant == ThemeVariant.Dark;
+        var primary = (values.Count > 1 ? values[1] as MediaCardPlatform : null)?.Primary ?? Colors.Gray;
+        var color = (parameter as string) switch
+        {
+            // 文字：浅色压暗 45%，深色提亮 25%
+            "text" => dark ? Mix(primary, Colors.White, 0.25) : Mix(primary, LightInk, 0.45),
+            // 标签底：淡淡一层平台色
+            "tag" => WithAlpha(primary, dark ? 0.22 : 0.13),
+            // 头像外圈：单色半透明，不用双色渐变
+            "ring" => WithAlpha(dark ? primary : Mix(primary, LightInk, 0.15), dark ? 0.6 : 0.5),
+            _ => primary,
+        };
+        return new SolidColorBrush(color);
+    }
+
+    private static Color Mix(Color a, Color b, double amount) => Color.FromRgb(
+        (byte)Math.Round(a.R + (b.R - a.R) * amount),
+        (byte)Math.Round(a.G + (b.G - a.G) * amount),
+        (byte)Math.Round(a.B + (b.B - a.B) * amount));
+
+    private static Color WithAlpha(Color color, double alpha) =>
+        Color.FromArgb((byte)Math.Round(255 * alpha), color.R, color.G, color.B);
 }

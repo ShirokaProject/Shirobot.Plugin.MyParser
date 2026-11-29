@@ -1,5 +1,6 @@
 using System.Reflection;
 using ShiroBot.SDK.Config;
+using Shirobot.Plugin.MyParser.Dashboard;
 using Shirobot.Plugin.MyParser.Parsing;
 using Shirobot.Plugin.MyParser.Services;
 using ShiroBot.Model.QQ;
@@ -14,7 +15,7 @@ namespace Shirobot.Plugin.MyParser;
 
 [BotPlugin(id: "MyParser",
     Name = "MyParser",
-    Version = "0.6.21",
+    Version = "0.6.22",
     Author = "ShirokaProject",
     Category = PluginCategory.Utility,
     Description = "解析多平台视频、图文和音乐链接，生成预览卡片并发送视频、图片或音频。",
@@ -28,6 +29,7 @@ public sealed class MyParserPlugin : PluginBase, IConfigurableComponent<PluginCo
     private ProviderHostServices? _hostServices;
     private ProviderCatalog? _providerCatalog;
     private ProviderSettingsMonitor? _settingsMonitor;
+    private IDisposable? _cookiePage;
     private ParseTaskManager? _parseTaskManager;
     private MessageParseCoordinator? _messageCoordinator;
 
@@ -99,12 +101,15 @@ public sealed class MyParserPlugin : PluginBase, IConfigurableComponent<PluginCo
         DirectCommands.MapWhen(_messageCoordinator.ShouldAutoParse, _messageCoordinator.HandleAutoParseAsync);
         GroupCommands.MapWhen(_messageCoordinator.ShouldAutoParse, _messageCoordinator.HandleAutoParseAsync);
 
+        _cookiePage = new CookieDashboardPage(_settingsMonitor).Register(Context.Dashboard);
         BotLog.Info("MyParser 已加载：自动检测平台链接，搜索命令：#wyy <歌名/歌手>。");
         return Task.CompletedTask;
     }
 
     protected override async Task OnUnloadAsync()
     {
+        _cookiePage?.Dispose();
+        _cookiePage = null;
         _settingsMonitor = null;
 
         if (_messageCoordinator is not null)

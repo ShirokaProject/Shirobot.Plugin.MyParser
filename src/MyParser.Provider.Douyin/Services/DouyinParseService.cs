@@ -174,7 +174,8 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
         try
         {
             var commentService = new DouyinCommentService(http, _guestSession, _msTokenProvider);
-            var comments = await commentService.FetchAsync(result, requestedCount, cancellationToken);
+            var comments = await commentService.FetchAsync(result, requestedCount, cancellationToken,
+                Math.Clamp(config.CommentReplyPreviewCount, 0, 3), config.PreferCommentsWithImages);
             global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音评论解析完成: aweme_id={result.AwemeId}, requested={requestedCount}, parsed={comments.Count}, with_images={comments.Count(comment => comment.ImageUrls.Count > 0)}, total_images={comments.Sum(comment => comment.ImageUrls.Count)}");
             return result with { Comments = comments };
         }
@@ -292,7 +293,7 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
             global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser 抖音分享页备用解析失败: aweme_id={awemeId}, error={ex.Message}");
         }
 
-        throw new DouyinParseException("抖音游客解析失败：" + string.Join("; ", phases) + "; detail=未返回作品数据。请稍后重试或配置有效 DouyinCookie。");
+        throw new DouyinParseException("抖音游客解析失败：" + string.Join("; ", phases) + "; detail=未返回作品数据。请稍后重试或在插件的 Cookie 管理页面填写有效的抖音 Cookie。");
     }
 
     private async Task<JsonDocument?> TryGetAwemeDetailJsonAsync(string signedUrl, string referer, string awemeId, string source, CancellationToken cancellationToken)
@@ -753,7 +754,7 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
                 throw new DouyinParseException(BuildForceLoginMessage());
             }
 
-            throw new DouyinParseException("抖音接口返回 HTTP 200 空响应，可能被风控拦截。请配置或更新有效 DouyinCookie 后重试。");
+            throw new DouyinParseException("抖音接口返回 HTTP 200 空响应，可能被风控拦截。请在插件的 Cookie 管理页面更新抖音 Cookie 后重试。");
         }
 
         try
@@ -846,7 +847,7 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
             return $"抖音接口触发强制登录/风控模型。当前游客 Cookie 安全态不完整：has_ttwid={hasTtwid}, has_s_v_web_id_or_verifyFp={hasVerifyFp}。请从浏览器 Network 请求头复制完整 Cookie（至少包含 ttwid、s_v_web_id/verifyFp）后重试。";
         }
 
-        return "抖音接口要求登录后才能解析（服务端返回强制登录/风控模型）。请配置或更新有效 DouyinCookie 后重试。";
+        return "抖音接口要求登录后才能解析（服务端返回强制登录/风控模型）。请在插件的 Cookie 管理页面更新抖音 Cookie 后重试。";
     }
 
     private DouyinParseResult ParseAwemeDetail(JsonDocument doc, string fallbackAwemeId, string sourceUrl)

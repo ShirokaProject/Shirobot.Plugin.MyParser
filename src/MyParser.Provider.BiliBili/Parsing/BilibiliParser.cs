@@ -189,7 +189,8 @@ public sealed class BilibiliParser : IParserHttpClientAccessor, IVideoDownloadGa
         var authorId = view.GetPropertyOrDefault("owner")?.GetInt64OrDefault("mid").ToString();
         try
         {
-            var comments = await _commentService.FetchAsync(aid, authorId, $"https://www.bilibili.com/video/{bvid}/", requestedCount, cancellationToken).ConfigureAwait(false);
+            var comments = await _commentService.FetchAsync(aid, authorId, $"https://www.bilibili.com/video/{bvid}/", requestedCount, cancellationToken,
+                Math.Clamp(_config.CommentReplyPreviewCount, 0, 3), _config.PreferCommentsWithImages).ConfigureAwait(false);
             global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser Bilibili 评论解析完成: bvid={bvid}, aid={aid}, requested={requestedCount}, parsed={comments.Count}");
             return comments;
         }
@@ -228,7 +229,7 @@ public sealed class BilibiliParser : IParserHttpClientAccessor, IVideoDownloadGa
     {
         if (!LooksLikeBilibiliCookie(MyParserRuntime.BilibiliCookie))
         {
-            throw new BilibiliLoginRequiredException("解析 Bilibili 视频需要登录态。请在插件配置的 Cookie 分组填入哔哩哔哩网页 Cookie，保存后自动重载。");
+            throw new BilibiliLoginRequiredException("解析 Bilibili 视频需要登录态。请在插件的 Cookie 管理页面填入哔哩哔哩网页 Cookie，保存后自动重载。");
         }
     }
 

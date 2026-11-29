@@ -21,7 +21,7 @@ public sealed class DouyinProviderModule : MyParserProviderModuleBase, ICookieVa
             "douyin.txt",
             cookie => MyParserRuntime.DouyinCookie = cookie,
             LooksLikeCookie,
-            EmptyHint: "可编辑文件后重启或等待热重载。",
+            EmptyHint: "可在插件的 Cookie 管理页面保存，保存后立即生效。",
             InvalidHint: "请确保文件内容是浏览器 Request Headers 中 Cookie: 后面的完整值；未登录游客 Cookie 也可用，但至少需要包含 UIFID/UIFID_TEMP 或 ttwid 等浏览器安全态字段。")
     ];
 

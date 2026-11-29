@@ -7,6 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/MyParser.Sharing/MyParser.Sharing.csproj" />
-    <Compile Include="../../src/MyParser/Runtime/CookieConfiguration.cs" Link="CookieConfiguration.cs" />
+    <Compile Include="../../src/MyParser/Runtime/CookieFileStore.cs" Link="CookieFileStore.cs" />
   </ItemGroup>
 </Project>

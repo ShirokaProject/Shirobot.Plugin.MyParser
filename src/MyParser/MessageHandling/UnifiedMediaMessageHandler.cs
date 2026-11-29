@@ -703,9 +703,9 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         try
         {
             var audio = media.Assets.FirstOrDefault(asset => asset.Kind == MediaAssetKind.Audio);
-            var request = new ProviderVideoDownloadRequest("douyin", "抖音 Live Photo",
-                $"{media.MediaId}_{index + 1:D2}", $"douyin-live-photo:{media.MediaId}:{index}",
-                [url], image.DownloadDirectory ?? audio?.DownloadDirectory ?? string.Empty, "douyin_live_photo", "mp4",
+            var request = new ProviderVideoDownloadRequest(media.ProviderId, $"{media.ProviderName} Live Photo",
+                $"{media.MediaId}_{index + 1:D2}", $"{media.ProviderId}-live-photo:{media.MediaId}:{index}",
+                [url], image.DownloadDirectory ?? audio?.DownloadDirectory ?? string.Empty, $"{media.ProviderId}_live_photo", "mp4",
                 CreateRequestFactory(image), ProviderVideoValidationKind.Mp4, "live_photo_id");
             var (_, path) = await NetworkRetry.ExecuteAsync(token => HostServices.DownloadProviderVideoAsync(Config, request, token),
                 Config.NetworkRetryCount, cancellationToken).ConfigureAwait(false);
@@ -750,8 +750,10 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                 var merged = false;
                 try
                 {
-                    videoPath = await HostServices.MuxLoopingVideoWithAudioAsync(Config, videoPath, musicPath, cancellationToken,
-                        media.Attributes.GetValueOrDefault($"gallery_clip_type_{index}") == "4" ? 1 : 3).ConfigureAwait(false);
+                    var loopCount = media.ProviderId == "douyin" &&
+                        media.Attributes.GetValueOrDefault($"gallery_clip_type_{index}") == "4" ? 1 : 3;
+                    videoPath = await HostServices.BuildLivePhotoVideoAsync(Config,
+                        new ProviderLivePhotoVideoRequest(videoPath, item.ImagePath, musicPath, loopCount), cancellationToken).ConfigureAwait(false);
                     merged = musicPath is not null;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
@@ -762,7 +764,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
 
                 var thumbUri = item.ImagePath is not null ? new Uri(item.ImagePath).AbsoluteUri : item.ImageUri;
                 var segment = await HostServices.BuildLocalVideoSegmentAsync(Config,
-                    new ProviderLocalVideoSegmentRequest("抖音图文视频", $"{media.MediaId}_{index + 1:D2}",
+                    new ProviderLocalVideoSegmentRequest($"{media.ProviderName}图文视频", $"{media.MediaId}_{index + 1:D2}",
                         videoPath, new Uri(videoPath).AbsoluteUri, thumbUri, "live_photo_id"), cancellationToken).ConfigureAwait(false);
                 galleryMessages.Add(new OutgoingForwardedMessage(senderId, senderName, [segment.Segment]));
                 musicMerged |= merged;

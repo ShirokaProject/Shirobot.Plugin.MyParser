@@ -32,6 +32,17 @@
                     <SolidColorBrush x:Key="MetricNumber" Color="#16181D" />
                     <SolidColorBrush x:Key="BrandText" Color="#8C909A" />
                     <SolidColorBrush x:Key="AvatarGap" Color="#FFFFFF" />
+                    <!-- 封面左上角平台胶囊：白色毛玻璃 + 深色字。底色半透明让模糊透出来，上亮下淡；描边做顶部高光 -->
+                    <LinearGradientBrush x:Key="GlassBg" StartPoint="0%,0%" EndPoint="0%,100%">
+                        <GradientStop Color="#8CFFFFFF" Offset="0" />
+                        <GradientStop Color="#52FFFFFF" Offset="1" />
+                    </LinearGradientBrush>
+                    <LinearGradientBrush x:Key="GlassBorder" StartPoint="0%,0%" EndPoint="0%,100%">
+                        <GradientStop Color="#F2FFFFFF" Offset="0" />
+                        <GradientStop Color="#40FFFFFF" Offset="1" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="GlassText" Color="#16181D" />
+                    <SolidColorBrush x:Key="GlassDivider" Color="#33101828" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="CardBase" Color="#22242B" />
@@ -53,6 +64,17 @@
                     <SolidColorBrush x:Key="MetricNumber" Color="#F4F5F7" />
                     <SolidColorBrush x:Key="BrandText" Color="#8F939C" />
                     <SolidColorBrush x:Key="AvatarGap" Color="#2A2C33" />
+                    <!-- 封面左上角平台胶囊：深色毛玻璃 + 白字，同样上亮下淡 + 顶部细高光 -->
+                    <LinearGradientBrush x:Key="GlassBg" StartPoint="0%,0%" EndPoint="0%,100%">
+                        <GradientStop Color="#7A2A2C34" Offset="0" />
+                        <GradientStop Color="#5C181A20" Offset="1" />
+                    </LinearGradientBrush>
+                    <LinearGradientBrush x:Key="GlassBorder" StartPoint="0%,0%" EndPoint="0%,100%">
+                        <GradientStop Color="#59FFFFFF" Offset="0" />
+                        <GradientStop Color="#0FFFFFFF" Offset="1" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="GlassText" Color="#F4F5F7" />
+                    <SolidColorBrush x:Key="GlassDivider" Color="#40FFFFFF" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
@@ -60,14 +82,16 @@
 
     <UserControl.Styles>
         <Style Selector="Border.glass">
-            <Setter Property="Background" Value="#570B0D12" />
+            <Setter Property="Background" Value="{DynamicResource GlassBg}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource GlassBorder}" />
+            <Setter Property="BorderThickness" Value="0.75" />
             <Setter Property="CornerRadius" Value="13" />
             <Setter Property="BackdropEffect">
-                <BlurEffect Radius="16" />
+                <BlurEffect Radius="28" />
             </Setter>
         </Style>
         <Style Selector="TextBlock.glassText">
-            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="Foreground" Value="{DynamicResource GlassText}" />
             <Setter Property="FontSize" Value="10" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="VerticalAlignment" Value="Center" />
@@ -167,11 +191,11 @@
                         </Border>
                         <TextBlock Text="{Binding PlatformName}" Classes="glassText" />
                         <!-- 平台 | 时长：合并为一个胶囊 -->
-                        <Border Width="1" Height="10" Background="#66FFFFFF" VerticalAlignment="Center"
+                        <Border Width="1" Height="10" Background="{DynamicResource GlassDivider}" VerticalAlignment="Center"
                                 Margin="2,0" IsVisible="{Binding HasBadge}" />
                         <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding HasBadge}">
                             <Path Data="{Binding BadgeIcon, Converter={x:Static vm:MediaCardGeometryConverter.Instance}}"
-                                  Fill="#FFFFFF" Stretch="Uniform" Width="7.5" Height="7.5" VerticalAlignment="Center" />
+                                  Fill="{DynamicResource GlassText}" Stretch="Uniform" Width="7.5" Height="7.5" VerticalAlignment="Center" />
                             <TextBlock Text="{Binding BadgeText}" Classes="glassText" />
                         </StackPanel>
                     </StackPanel>
