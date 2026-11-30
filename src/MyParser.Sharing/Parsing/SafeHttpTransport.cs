@@ -22,7 +22,7 @@ public static class SafeHttpTransport
         CookieContainer? cookieContainer = null)
     {
         var proxy = HttpClient.DefaultProxy;
-        return new SocketsHttpHandler
+        return Register(new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
             MaxAutomaticRedirections = UrlRedirectResolver.MaximumRedirects,
@@ -34,7 +34,57 @@ public static class SafeHttpTransport
             ConnectCallback = (context, token) => ConnectToValidatedAddressAsync(context, proxy, token),
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30),
-        };
+        });
+    }
+
+    // Every handler this transport created that may still be alive. A pooled keep-alive connection stays registered
+    // with the process-wide socket engine and keeps its pool's settings, ConnectCallback included, reachable; that
+    // callback is plugin code, so one open connection keeps the whole plugin assembly from unloading.
+    private static readonly Lock HandlersLock = new();
+    private static readonly List<WeakReference<SocketsHttpHandler>> Handlers = [];
+    private static bool _handlersClosed;
+
+    private static SocketsHttpHandler Register(SocketsHttpHandler handler)
+    {
+        lock (HandlersLock)
+        {
+            if (_handlersClosed)
+            {
+                // Created while the plugin unloads: it must not open a connection that outlives the unload.
+                handler.Dispose();
+                return handler;
+            }
+
+            // Short-lived handlers (per request or per download) are dropped once collected.
+            if (Handlers.Count >= 64) Handlers.RemoveAll(reference => !reference.TryGetTarget(out _));
+            Handlers.Add(new WeakReference<SocketsHttpHandler>(handler));
+        }
+
+        return handler;
+    }
+
+    /// <summary>
+    /// Disposes every handler still alive, which closes their pooled connections, so the plugin assembly can unload.
+    /// Call it once the plugin's code has stopped; handlers created afterwards are disposed immediately.
+    /// </summary>
+    public static int DisposeAllHandlers()
+    {
+        SocketsHttpHandler[] handlers;
+        lock (HandlersLock)
+        {
+            _handlersClosed = true;
+            handlers = [.. Handlers.Select(reference => reference.TryGetTarget(out var handler) ? handler : null).OfType<SocketsHttpHandler>()];
+            Handlers.Clear();
+        }
+
+        foreach (var handler in handlers) handler.Dispose();
+        return handlers.Length;
+    }
+
+    /// <summary>Accepts new handlers again after <see cref="DisposeAllHandlers"/>, for a load in the same process.</summary>
+    public static void ReopenHandlers()
+    {
+        lock (HandlersLock) _handlersClosed = false;
     }
 
     public static HttpMessageHandler CreateRedirectHandler(SocketsHttpHandler innerHandler) =>

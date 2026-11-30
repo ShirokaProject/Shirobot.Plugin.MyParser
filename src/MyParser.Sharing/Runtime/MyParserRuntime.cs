@@ -1,4 +1,5 @@
 using ShiroBot.SDK.Plugin;
+using Shirobot.Plugin.MyParser.Parsing;
 using System.Collections.Concurrent;
 
 namespace Shirobot.Plugin.MyParser;
@@ -59,6 +60,7 @@ internal static class MyParserRuntime
 
     public static void ResetForLoad()
     {
+        SafeHttpTransport.ReopenHandlers();
         lock (BackgroundLock)
         {
             CacheExpiryTimer ??= new Timer(_ => PruneCaches(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));

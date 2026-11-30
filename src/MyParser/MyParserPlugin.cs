@@ -127,6 +127,9 @@ public sealed class MyParserPlugin : PluginBase, IConfigurableComponent<PluginCo
         _providerCatalog = null;
         _hostServices?.Dispose();
         _hostServices = null;
+        // Last, once nothing sends requests any more: static and cached HttpClients are never disposed otherwise,
+        // and an idle pooled connection keeps the plugin assembly in memory after the host unloads it.
+        SafeHttpTransport.DisposeAllHandlers();
         BotLog.Info("MyParser 已卸载。");
     }
 }

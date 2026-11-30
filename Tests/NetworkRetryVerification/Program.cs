@@ -149,6 +149,36 @@ foreach (var error in new Exception[] { RetryProvider.Reset(), new HttpRequestEx
 }
 Console.WriteLine("SSL reset, retry counts, exhaustion, timeout/status classification, auth/certificate exclusion, cancellation and no duplicate delivery verified.");
 
+{
+    // Unload disposes every live handler, so no pooled connection keeps the plugin's ConnectCallback alive.
+    var live = SafeHttpTransport.CreateSocketsHandler();
+    var wrapped = SafeHttpTransport.CreateHandler();
+    Check(SafeHttpTransport.DisposeAllHandlers() >= 2, "Unload did not dispose the handlers still alive.");
+    await ExpectDisposedAsync(live, "A handler alive at unload was not disposed.");
+    await ExpectDisposedAsync(wrapped, "A wrapped handler alive at unload was not disposed.");
+    await ExpectDisposedAsync(SafeHttpTransport.CreateSocketsHandler(), "A handler created during unload was not disposed.");
+    GC.KeepAlive(live);
+    GC.KeepAlive(wrapped);
+
+    SafeHttpTransport.ReopenHandlers();
+    using var reopened = new HttpClient(SafeHttpTransport.CreateSocketsHandler());
+    try { await reopened.GetAsync("http://127.0.0.1:9/"); }
+    catch (HttpRequestException) { /* Private target rejected or refused: the handler itself works. */ }
+}
+Console.WriteLine("Unload disposes live and late HTTP handlers; a new load can create them again.");
+
+static async Task ExpectDisposedAsync(HttpMessageHandler handler, string failure)
+{
+    try
+    {
+        using var client = new HttpClient(handler, disposeHandler: false);
+        await client.GetAsync("http://127.0.0.1:9/");
+    }
+    catch (ObjectDisposedException) { return; }
+    catch (HttpRequestException) { }
+    throw new Exception(failure);
+}
+
 static void Check(bool condition, string text) { if (!condition) throw new Exception(text); }
 sealed class LoginRequired : Exception, IProviderClassifiedException { public ProviderFailureKind FailureKind => ProviderFailureKind.AuthenticationRequired; }
 sealed class RetryProvider : IParseProvider
