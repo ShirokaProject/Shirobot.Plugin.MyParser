@@ -49,7 +49,7 @@ public sealed class CardBrandMark : StackPanel
         set => SetValue(TextSizeProperty, value);
     }
 
-    /// <summary>「MyParser v0.6.22」。</summary>
+    /// <summary>「MyParser v0.6.23」。</summary>
     public static string VersionText { get; } = "MyParser v" +
         (typeof(CardBrandMark).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
          ?? typeof(CardBrandMark).Assembly.GetName().Version?.ToString(3)
