@@ -437,10 +437,24 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
 
     private static IReadOnlyList<string> SelectCommentImageUrls(MediaContentBlock block)
     {
+        var urls = new List<string>();
         var list = DecodeUrlListAttribute(block.Attributes.GetValueOrDefault("image_urls"));
-        if (list.Count > 0) return list;
-        var single = block.Attributes.GetValueOrDefault("image_url");
-        return string.IsNullOrWhiteSpace(single) ? [] : [single];
+        if (list.Count > 0)
+        {
+            urls.AddRange(list);
+        }
+        else
+        {
+            var single = block.Attributes.GetValueOrDefault("image_url");
+            if (!string.IsNullOrWhiteSpace(single)) urls.Add(single);
+        }
+
+        foreach (var reply in CommentReplies.Decode(block))
+        {
+            if (!string.IsNullOrWhiteSpace(reply.ImageUrl)) urls.Add(reply.ImageUrl);
+        }
+
+        return urls.Distinct(StringComparer.Ordinal).ToArray();
     }
 
     private static IReadOnlyList<string> SelectCommentGifUrls(MediaContentBlock block)

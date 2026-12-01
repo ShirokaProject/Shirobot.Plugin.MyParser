@@ -9,6 +9,7 @@ public sealed record CommentReplyPreview
     [JsonPropertyName("user")] public string UserName { get; init; } = "未知用户";
     [JsonPropertyName("text")] public string Text { get; init; } = string.Empty;
     [JsonPropertyName("is_author")] public bool IsAuthor { get; init; }
+    [JsonPropertyName("image_url")] public string? ImageUrl { get; init; }
 }
 
 /// <summary>评论区共用工具：楼中楼回复在 <see cref="MediaContentBlock.Attributes"/> 中的编码，以及评论挑选规则。</summary>
