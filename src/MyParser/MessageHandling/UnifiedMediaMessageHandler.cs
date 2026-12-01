@@ -173,6 +173,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                 if (!string.IsNullOrWhiteSpace(commentsCard))
                 {
                     var sentCard = await SendImageAsync(message, new ImageSegment(commentsCard)).ConfigureAwait(false);
+                    BotLog.Info($"MyParser 评论卡片已发送: media_id={media.MediaId}, success={sentCard.IsSuccess}, message_id={sentCard.MessageId ?? "<null>"}");
                     // 评论卡片里的图片是缩略图：支持回复「原图」、回复「gif/动图」、回复「下一页」翻页。
                     if (sentCard.IsSuccess && !string.IsNullOrWhiteSpace(sentCard.MessageId))
                         RegisterCommentCardInteractions(message, sentCard.MessageId, media);
@@ -206,9 +207,12 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             && SelectCommentImageUrls(block).Count > 0).Take(30).ToArray();
         if (comments.Length == 0) return;
         ForwardSender.RegisterReplyFor(message, cardMessageId, (reply, cancellationToken) =>
-            BuildCommentMediaPackageAsync(reply, media, comments,
+        {
+            BotLog.Info($"MyParser 开始处理评论原图请求: media_id={media.MediaId}, count={comments.Length}, target={cardMessageId}");
+            return BuildCommentMediaPackageAsync(reply, media, comments,
                 SelectCommentImageUrls,
-                "评论区图片", "评论区图片", "comment_original", cancellationToken));
+                "评论区图片", "评论区图片", "comment_original", cancellationToken);
+        });
     }
 
     private void RegisterCommentGifReply(MessageEvent message, string cardMessageId, ParsedMedia media)
@@ -221,6 +225,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             .ToArray();
         _contentReplies.Register(BotContext.Message, message, cardMessageId, TimeSpan.FromMinutes(30), async reply =>
         {
+            BotLog.Info($"MyParser 开始处理评论 GIF 请求: media_id={media.MediaId}, gif_count={gifComments.Length}, target={cardMessageId}");
             if (gifComments.Length == 0)
             {
                 await ReplyAsync(reply, "当前页评论区没有 GIF 动图。").ConfigureAwait(false);
@@ -246,6 +251,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         _contentReplies.Register(BotContext.Message, message, cardMessageId, TimeSpan.FromMinutes(30), async reply =>
         {
             var fetchAll = IsAllCommentsKeyword(reply.GetPlainText());
+            BotLog.Info($"MyParser 开始处理评论翻页请求: media_id={media.MediaId}, fetch_all={fetchAll}, target={cardMessageId}");
             var pageSize = Math.Clamp(Config.DouyinCommentCount, 1, 30);
             var currentMedia = media;
             var maxPages = fetchAll ? 10 : 1;

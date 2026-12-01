@@ -24,15 +24,30 @@ internal sealed class ReplyDownloadSubscriptions : IDisposable
                 _entries.Dequeue().Subscription.Dispose();
             var expiresAt = now.Add(lifetime);
             var reference = new MessageReference(source.InstanceId ?? source.Platform, source.Channel, messageId);
+            BotLog.Info($"MyParser 注册回复监听: target={messageId}, instance={source.InstanceId ?? source.Platform}, channel={source.Channel.Type}:{source.Channel.Id}");
             var subscription = messages.SubscribeReply(reference, lifetime, async reply =>
             {
-                if (!matches(reply.GetPlainText())) return;
+                var plainText = reply.GetPlainText();
+                if (!matches(plainText))
+                {
+                    BotLog.Info($"MyParser 收到引用回复但关键词不匹配: target={messageId}, reply_id={reply.MessageId}, text={plainText}");
+                    return;
+                }
                 if (reply.InstanceId != source.InstanceId || reply.Platform != source.Platform
-                    || reply.Channel.Type != source.Channel.Type || reply.Channel.Id != source.Channel.Id) return;
+                    || reply.Channel.Type != source.Channel.Type || reply.Channel.Id != source.Channel.Id)
+                {
+                    BotLog.Info($"MyParser 收到引用回复但会话不一致: target={messageId}, reply_instance={reply.InstanceId}, source_instance={source.InstanceId}, reply_channel={reply.Channel.Type}:{reply.Channel.Id}, source_channel={source.Channel.Type}:{source.Channel.Id}");
+                    return;
+                }
                 lock (_gate)
                 {
-                    if (_disposed || DateTimeOffset.UtcNow >= expiresAt) return;
+                    if (_disposed || DateTimeOffset.UtcNow >= expiresAt)
+                    {
+                        BotLog.Info($"MyParser 回复监听已过期或释放: target={messageId}");
+                        return;
+                    }
                 }
+                BotLog.Info($"MyParser 触发回复交互: target={messageId}, reply_id={reply.MessageId}, user={reply.Sender.Id}, text={plainText.Trim()}");
                 await upload(reply).ConfigureAwait(false);
             }, disposeOnReply: false);
             _entries.Enqueue((expiresAt, subscription));
