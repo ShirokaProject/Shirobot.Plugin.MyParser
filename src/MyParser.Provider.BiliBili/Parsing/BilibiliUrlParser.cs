@@ -54,7 +54,7 @@ internal static partial class BilibiliUrlParser
         }
 
         if (!IsBilibiliWebHost(host)) return BilibiliLinkKind.Unknown;
-        var path = uri.AbsolutePath;
+        var path = GetWebRoutePath(uri);
         if (VideoPathRegex().IsMatch(path)) return BilibiliLinkKind.Video;
         if (ArticleOpusPathRegex().IsMatch(path) || ArticleCvidPathRegex().IsMatch(path)) return BilibiliLinkKind.Article;
         if (BangumiEpisodePathRegex().IsMatch(path)
@@ -70,12 +70,22 @@ internal static partial class BilibiliUrlParser
     private static bool IsBilibiliWebHost(string host) =>
         ShareLinkDomains.IsSiteHost(SharePlatform.Bilibili, host);
 
+    internal static string GetWebRoutePath(Uri uri)
+    {
+        var path = uri.AbsolutePath;
+        return IsBilibiliWebHost(uri.Host)
+               && (path.StartsWith("/zh-Hans/", StringComparison.OrdinalIgnoreCase)
+                   || path.StartsWith("/zh-Hant/", StringComparison.OrdinalIgnoreCase))
+            ? path["/zh-Hans".Length..]
+            : path;
+    }
+
     private static string GetIdentitySearchText(string text)
     {
         var strictUrl = ExtractStrictBilibiliUrl(text);
         if (strictUrl is not null && Uri.TryCreate(strictUrl, UriKind.Absolute, out var uri))
         {
-            return IsBilibiliWebHost(uri.Host) ? uri.AbsolutePath : string.Empty;
+            return IsBilibiliWebHost(uri.Host) ? GetWebRoutePath(uri) : string.Empty;
         }
 
         if (text.Contains("://", StringComparison.Ordinal)) return string.Empty;
@@ -154,7 +164,7 @@ internal static partial class BilibiliUrlParser
         if (strictUrl is not null && Uri.TryCreate(strictUrl, UriKind.Absolute, out var uri))
         {
             if (ClassifyUri(uri) != BilibiliLinkKind.Video) return null;
-            var routeMatch = VideoPathRegex().Match(uri.AbsolutePath);
+            var routeMatch = VideoPathRegex().Match(GetWebRoutePath(uri));
             return routeMatch.Success && routeMatch.Groups[1].Value.StartsWith("BV", StringComparison.OrdinalIgnoreCase)
                 ? routeMatch.Groups[1].Value
                 : null;
@@ -177,7 +187,7 @@ internal static partial class BilibiliUrlParser
         if (strictUrl is not null && Uri.TryCreate(strictUrl, UriKind.Absolute, out var uri))
         {
             if (ClassifyUri(uri) != BilibiliLinkKind.Article) return null;
-            var routeMatch = ArticleCvidPathRegex().Match(uri.AbsolutePath);
+            var routeMatch = ArticleCvidPathRegex().Match(GetWebRoutePath(uri));
             return routeMatch.Success && long.TryParse(routeMatch.Groups[1].Value, out var routeCvid) ? routeCvid : null;
         }
 
@@ -196,7 +206,7 @@ internal static partial class BilibiliUrlParser
         if (strictUrl is not null && Uri.TryCreate(strictUrl, UriKind.Absolute, out var uri))
         {
             if (ClassifyUri(uri) != BilibiliLinkKind.Article) return null;
-            var routeMatch = ArticleOpusPathRegex().Match(uri.AbsolutePath);
+            var routeMatch = ArticleOpusPathRegex().Match(GetWebRoutePath(uri));
             return routeMatch.Success ? routeMatch.Groups[1].Value : null;
         }
 
@@ -258,7 +268,7 @@ internal static partial class BilibiliUrlParser
         if (strictUrl is not null && Uri.TryCreate(strictUrl, UriKind.Absolute, out var uri))
         {
             if (ClassifyUri(uri) != BilibiliLinkKind.Bangumi) return new BilibiliBangumiIds(null, null, null);
-            var path = uri.AbsolutePath;
+            var path = GetWebRoutePath(uri);
             var epPath = BangumiEpisodePathRegex().Match(path);
             var ssPath = BangumiSeasonPathRegex().Match(path);
             var mdPath = BangumiMediaPathRegex().Match(path);
@@ -312,7 +322,7 @@ internal static partial class BilibiliUrlParser
         if (strictUrl is not null && Uri.TryCreate(strictUrl, UriKind.Absolute, out var uri))
         {
             if (ClassifyUri(uri) != BilibiliLinkKind.Video) return null;
-            var routeMatch = VideoPathRegex().Match(uri.AbsolutePath);
+            var routeMatch = VideoPathRegex().Match(GetWebRoutePath(uri));
             var routeId = routeMatch.Success ? routeMatch.Groups[1].Value : string.Empty;
             return routeId.StartsWith("av", StringComparison.OrdinalIgnoreCase)
                    && long.TryParse(routeId[2..], out var routeAid)

@@ -30,8 +30,19 @@ Check(!Try("qq", new Channel("100", ChannelType.Direct)).Blocked, "Direct messag
 Check(!Try("qq", groupA, provider: "other").Blocked, "Different providers must remain independent.");
 Check(!Try("qq", groupA, "https://www.bilibili.com/video/BV1JLpY6DEWU").Blocked, "Different works in the same group must pass.");
 
+const string localizedShare = "https://www.bilibili.com/zh-Hans/video/BV1YSsG69Exn/?p=2";
 var urlParser = typeof(BiliArticleDocument).Assembly.GetType("MyParser.Provider.BiliBili.Parsing.BilibiliUrlParser", true)!;
 object? ParseUrl(string method, string url) => urlParser.GetMethod(method)!.Invoke(null, [url]);
+Check(ParseUrl("ClassifyLink", localizedShare)?.ToString() == "Video", "Localized share links must match the video provider.");
+Check((string?)ParseUrl("ExtractBvid", localizedShare) == "BV1YSsG69Exn", "Localized share links must preserve their BV ID.");
+Check((int?)ParseUrl("ExtractVideoPage", localizedShare) == 2, "Localized share links must preserve the selected part.");
+Check((long?)ParseUrl("ExtractAid", "https://www.bilibili.com/zh-Hant/video/av123") == 123, "Traditional Chinese links must preserve AV IDs.");
+Check(ParseUrl("ClassifyLink", "https://www.bilibili.com/unknown/video/BV1YSsG69Exn/")?.ToString() == "Unknown",
+    "Arbitrary path prefixes must not be recognized.");
+Check(!Try("qq", groupA, localizedShare).Blocked, "The first localized link must pass.");
+Check(Try("qq", groupA, "https://www.bilibili.com/video/BV1YSsG69Exn/?p=2").Blocked,
+    "Localized and canonical links must share a cooldown.");
+
 Check((string?)ParseUrl("ExtractStrictBilibiliUrl", """https:\/\/b23.tv\/cPg3uTz""") == "https://b23.tv/cPg3uTz",
     "Escaped short links must be normalized before redirect resolution.");
 
@@ -53,7 +64,7 @@ try
     Check(ConfiguredLink("https://go.example.org.evil.test/demo") is null, "Short domains must match the exact hostname.");
     Check(ConfiguredLink("https://v.douyin.com/demo") is null, "Disabling a short subdomain must not fall through to the parent domain.");
     Check(ConfiguredLink("https://www.douyin.com/video/1234567890123456") is not null, "Disabling a short domain must not disable the main domain.");
-    Check(ConfiguredLink("https://b23.tv/demo") is null && ConfiguredLink("https://www.bilibili.com/video/BV1YSsG69Exn/") is null,
+    Check(ConfiguredLink("https://b23.tv/demo") is null && ConfiguredLink(localizedShare) is null,
         "Replacing Bilibili domains must remove the former defaults.");
     Check(ParseUrl("ClassifyLink", "https://video.example.org/video/BV1YSsG69Exn/")?.ToString() == "Video",
         "Bilibili route classification must honor the configured main domain.");
