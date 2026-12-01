@@ -51,6 +51,9 @@ public static class CommentCardLoader
         var location = CommentCardViewModel.NormalizeLocation(block.Attributes.GetValueOrDefault("ip"));
         var replies = long.TryParse(block.Attributes.GetValueOrDefault("replies"), out var count) ? count : 0;
         var likes = block.Attributes.GetValueOrDefault("likes", "0");
+        var message = block.Text.Trim();
+        if (image is not null && message is ("[表情]" or "[图片]"))
+            message = string.Empty;
         return new CommentCardItem
         {
             Floor = index + 1,
@@ -63,7 +66,7 @@ public static class CommentCardLoader
             UserName = string.IsNullOrWhiteSpace(block.Caption) ? "未知用户" : block.Caption.Trim(),
             IsAuthor = string.Equals(block.Attributes.GetValueOrDefault("is_author"), bool.TrueString, StringComparison.OrdinalIgnoreCase),
             Meta = string.Join(" · ", new[] { timeText, location }.Where(value => !string.IsNullOrWhiteSpace(value))),
-            Message = block.Text.Trim(),
+            Message = message,
             LikeText = long.TryParse(likes, out var likeCount) && likeCount > 0 ? MediaCardViewModel.FormatCount(likes) : "0",
             ReplyText = replies > 0 ? $"{MediaCardViewModel.FormatCount(replies.ToString())} 条回复" : string.Empty,
             ShowDivider = index > 0,

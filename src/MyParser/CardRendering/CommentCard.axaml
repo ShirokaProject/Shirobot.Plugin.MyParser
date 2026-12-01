@@ -140,7 +140,7 @@
                                             </Grid>
 
                                             <!-- 正文 -->
-                                            <TextBlock Text="{Binding Message}" Foreground="{DynamicResource TextBody}"
+                                            <TextBlock Text="{Binding Message}" IsVisible="{Binding HasMessage}" Foreground="{DynamicResource TextBody}"
                                                        FontSize="11.5" LineHeight="17.5" TextWrapping="Wrap"
                                                        MaxLines="12" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
 
