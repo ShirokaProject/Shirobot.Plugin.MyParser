@@ -14,7 +14,15 @@ $architecture = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchi
 $rid = "win-$architecture"
 # The host directory is not versioned: config.toml, plugins/ and adapters/ survive SDK upgrades.
 $cacheDir = Join-Path $projectRoot ".shirobot-dev/host/$rid"
+$useLocalHost = -not [string]::IsNullOrWhiteSpace($env:SHIROBOT_DEV_HOST_DIR)
+if ($useLocalHost) {
+    $cacheDir = (Resolve-Path -LiteralPath $env:SHIROBOT_DEV_HOST_DIR).Path
+}
 $hostExe = Join-Path $cacheDir 'ShiroBot.exe'
+$hostLabel = if ($useLocalHost) { "Local ShiroBot ($cacheDir)" } else { "ShiroBot v$sdkVersion" }
+if ($useLocalHost -and -not (Test-Path -LiteralPath $hostExe -PathType Leaf)) {
+    throw "Build the local ShiroBot host first: $hostExe"
+}
 $versionFile = Join-Path $cacheDir '.host-version'
 $archiveName = "shirobot-host-$rid-framework-dependent.zip"
 $archive = Join-Path $cacheDir $archiveName
@@ -25,7 +33,7 @@ if (-not $skipBuild) {
 }
 
 $installedVersion = if (Test-Path $versionFile) { "$(Get-Content $versionFile -Raw)".Trim() } else { '' }
-if (-not (Test-Path $hostExe) -or $installedVersion -ne $sdkVersion) {
+if (-not $useLocalHost -and (-not (Test-Path $hostExe) -or $installedVersion -ne $sdkVersion)) {
     New-Item -ItemType Directory -Force $cacheDir | Out-Null
     $url = "https://github.com/ShirokaProject/ShiroBot/releases/download/v$sdkVersion/$archiveName"
     Write-Host "Downloading ShiroBot v$sdkVersion for $rid..."
@@ -63,11 +71,11 @@ if (-not (Test-Path $configPath)) {
 }
 
 if ($prepareOnly) {
-    Write-Host "ShiroBot v$sdkVersion is ready. Use the Rider Run button to start it."
+    Write-Host "$hostLabel is ready. Use the Rider Run button to start it."
     exit 0
 }
 
-Write-Host "Starting ShiroBot v$sdkVersion with MyParser..."
+Write-Host "Starting $hostLabel with MyParser..."
 Push-Location $cacheDir
 try {
     & $hostExe @args

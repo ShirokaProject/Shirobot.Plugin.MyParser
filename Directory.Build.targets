@@ -2,9 +2,13 @@
   <!-- Run and Debug use the same direct host launch profile; prepare its files during Debug builds. -->
   <Target Name="PrepareShiroBotDevelopmentHost" AfterTargets="Build"
           Condition="'$(MSBuildProjectName)' == 'Shirobot.Plugin.MyParser' and '$(Configuration)' == 'Debug' and '$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <ShiroBotDevelopmentHostDir Condition="'$(OS)' == 'Windows_NT' and '$(ShiroBotDevelopmentHostDir)' == '' and '$(UseShiroBotSource)' == 'true' and Exists('$(ShiroBotSourceRoot)\Core\bin\Debug\net11.0\ShiroBot.exe')">$(ShiroBotSourceRoot)\Core\bin\Debug\net11.0</ShiroBotDevelopmentHostDir>
+    </PropertyGroup>
     <Exec Condition="'$(OS)' != 'Windows_NT'" WorkingDirectory="$(MSBuildProjectDirectory)"
           Command="/bin/sh &quot;$(MSBuildThisFileDirectory)scripts/dev.sh&quot; --prepare --no-build" />
     <Exec Condition="'$(OS)' == 'Windows_NT'" WorkingDirectory="$(MSBuildProjectDirectory)"
+          EnvironmentVariables="SHIROBOT_DEV_HOST_DIR=$(ShiroBotDevelopmentHostDir)"
           Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)scripts/dev.ps1&quot; --prepare --no-build" />
   </Target>
 </Project>
