@@ -99,11 +99,17 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
         var blocks = media.Content.Where(block => block.Attributes.GetValueOrDefault("category") == "comment").Take(30).ToArray();
         if (blocks.Length == 0) return null;
         var bitmaps = new ConcurrentBag<Bitmap>();
+        var animatedByName = new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
         try
         {
             var coverTask = LoadOptionalImageAsync(media.CoverUrl, media, "cover", cancellationToken);
             var comments = await CommentCardLoader.LoadItemsAsync(blocks, bitmaps,
-                (url, name, size, token) => LoadOptionalImageAsync(url, media, name, token, size), cancellationToken).ConfigureAwait(false);
+                (url, name, size, token) => LoadOptionalImageAsync(url, media, name, token, size, animatedByName), cancellationToken).ConfigureAwait(false);
+            foreach (var item in comments)
+            {
+                if (animatedByName.TryGetValue($"comment_{item.Floor}_image", out var isAnimated))
+                    item.IsGif = isAnimated;
+            }
             var cover = await coverTask.ConfigureAwait(false);
             if (cover is not null) bitmaps.Add(cover);
 
@@ -116,8 +122,7 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
                 CountText = $"热评 {comments.Count}",
                 SourceMeta = long.TryParse(total, out var totalCount) && totalCount > 0
                     ? $"共 {MediaCardViewModel.FormatCount(total)} 条评论" : string.Empty,
-                HasGif = blocks.Any(block => !string.IsNullOrWhiteSpace(block.Attributes.GetValueOrDefault("gif_url"))
-                    || !string.IsNullOrWhiteSpace(block.Attributes.GetValueOrDefault("gif_urls"))),
+                HasGif = comments.Any(item => item.IsGif),
                 HasMoreComments = string.Equals(media.Attributes.GetValueOrDefault("comment_has_more"), bool.TrueString, StringComparison.OrdinalIgnoreCase),
                 Comments = comments,
             };
@@ -129,11 +134,11 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
         }
     }
 
-    private async Task<Bitmap?> LoadOptionalImageAsync(string? url, ParsedMedia media, string name, CancellationToken cancellationToken, double avatarSize = 0)
+    private async Task<Bitmap?> LoadOptionalImageAsync(string? url, ParsedMedia media, string name, CancellationToken cancellationToken, double avatarSize = 0, ConcurrentDictionary<string, bool>? animatedByName = null)
     {
         try
         {
-            return await LoadImageAsync(url, media, name, cancellationToken, avatarSize).ConfigureAwait(false);
+            return await LoadImageAsync(url, media, name, cancellationToken, avatarSize, animatedByName).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex)
@@ -143,7 +148,7 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
         }
     }
 
-    private async Task<Bitmap?> LoadImageAsync(string? url, ParsedMedia media, string name, CancellationToken cancellationToken, double avatarSize = 0)
+    private async Task<Bitmap?> LoadImageAsync(string? url, ParsedMedia media, string name, CancellationToken cancellationToken, double avatarSize = 0, ConcurrentDictionary<string, bool>? animatedByName = null)
     {
         if (string.IsNullOrWhiteSpace(url)) return null;
         var image = await context.HostServices.BuildProviderImageAsync(new ProviderImageBuildRequest(
@@ -152,6 +157,8 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
             return !string.IsNullOrWhiteSpace(image.LocalPath)
                 ? AvatarBitmapResizer.DecodeFile(image.LocalPath, avatarSize)
                 : AvatarBitmapResizer.DecodeBase64(image.Uri, avatarSize);
+        if (animatedByName is not null)
+            animatedByName[name] = MediaBitmapDecoder.IsAnimatedImage(image.LocalPath, image.Uri);
         return !string.IsNullOrWhiteSpace(image.LocalPath)
             ? context.HostServices.DecodeImageFileForRender(image.LocalPath)
             : context.HostServices.DecodeBase64ImageForRender(image.Uri);

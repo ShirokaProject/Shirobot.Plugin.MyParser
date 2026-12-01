@@ -107,7 +107,7 @@ public sealed class CommentCardItem
 
     public Bitmap? Image { get; init; }
     public bool HasImage => Image is not null;
-    public bool IsGif { get; init; }
+    public bool IsGif { get; set; }
 
     public string LikeText { get; init; } = "0";
     public bool HasLikes => LikeText is not ("" or "0");

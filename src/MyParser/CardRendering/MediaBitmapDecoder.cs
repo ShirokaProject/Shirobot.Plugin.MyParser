@@ -2,8 +2,47 @@ using Avalonia.Media.Imaging;
 
 namespace Shirobot.Plugin.MyParser.CardRendering;
 
-internal static class MediaBitmapDecoder
+public static class MediaBitmapDecoder
 {
+    public static bool IsAnimatedImage(string? localPath, string? uri)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(localPath) && File.Exists(localPath))
+            {
+                using var stream = File.OpenRead(localPath);
+                return IsAnimatedStream(stream);
+            }
+
+            if (!string.IsNullOrWhiteSpace(uri) && uri.StartsWith("base64://", StringComparison.OrdinalIgnoreCase))
+            {
+                var bytes = Convert.FromBase64String(uri[9..]);
+                using var stream = new MemoryStream(bytes);
+                return IsAnimatedStream(stream);
+            }
+        }
+        catch (Exception)
+        {
+            // Fall back to static when header/codec inspection fails.
+        }
+
+        return false;
+    }
+
+    private static bool IsAnimatedStream(Stream stream)
+    {
+        Span<byte> header = stackalloc byte[6];
+        var read = stream.Read(header);
+        if (read == 6 && header[0] == (byte)'G' && header[1] == (byte)'I' && header[2] == (byte)'F'
+            && header[3] == (byte)'8' && (header[4] == (byte)'7' || header[4] == (byte)'9') && header[5] == (byte)'a')
+        {
+            return true;
+        }
+
+        stream.Position = 0;
+        using var codec = SkiaSharp.SKCodec.Create(stream);
+        return codec is not null && codec.FrameCount > 1;
+    }
     public static Bitmap? DecodeBase64ImageForRender(string uri)
     {
         if (!uri.StartsWith("base64://", StringComparison.OrdinalIgnoreCase))

@@ -246,16 +246,16 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
     private void RegisterCommentGifReply(MessageEvent message, string cardMessageId, ParsedMedia media)
     {
         if (BotContext?.Message is null) return;
-        var gifComments = media.Content
+        var imageComments = media.Content
             .Where(block => block.Attributes.GetValueOrDefault("category") == "comment"
-                && SelectCommentGifUrls(block).Count > 0)
+                && SelectCommentImageUrls(block).Count > 0)
             .Take(30)
             .ToArray();
         _contentReplies.Register(BotContext.Message, message, cardMessageId, TimeSpan.FromMinutes(30), async reply =>
         {
-            BotLog.Info($"MyParser 开始处理评论 GIF 请求: media_id={media.MediaId}, gif_count={gifComments.Length}, target={cardMessageId}");
-            await SendCommentMediaDirectlyAsync(reply, media, gifComments, SelectCommentGifUrls,
-                "comment_gif", includeText: false, emptyMessage: "当前页评论区没有 GIF 动图。", CancellationToken.None).ConfigureAwait(false);
+            BotLog.Info($"MyParser 开始处理评论 GIF 请求: media_id={media.MediaId}, candidates={imageComments.Length}, target={cardMessageId}");
+            await SendCommentMediaDirectlyAsync(reply, media, imageComments, SelectCommentImageUrls,
+                "comment_gif", includeText: false, emptyMessage: "当前页评论区没有 GIF 动图。", CancellationToken.None, onlyAnimated: true).ConfigureAwait(false);
         }, IsGifReplyKeyword);
     }
 
@@ -367,7 +367,8 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         string filePrefix,
         bool includeText,
         string emptyMessage,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool onlyAnimated = false)
     {
         if (comments.Count == 0)
         {
@@ -393,8 +394,9 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                 {
                     var image = await HostServices.BuildProviderImageAsync(new ProviderImageBuildRequest(
                         media.ProviderName, urls[i], media.SourceUrl, $"{media.ProviderId}_{media.MediaId}_{filePrefix}_{index:D2}_{i:D2}",
-                        request => ApplyHeaders(request, GetImageHeaders(media)), PersistLocalFile: false), cancellationToken).ConfigureAwait(false);
+                        request => ApplyHeaders(request, GetImageHeaders(media)), PersistLocalFile: onlyAnimated), cancellationToken).ConfigureAwait(false);
                     if (string.IsNullOrWhiteSpace(image.Uri)) continue;
+                    if (onlyAnimated && !MediaBitmapDecoder.IsAnimatedImage(image.LocalPath, image.Uri)) continue;
                     results.Add((i == 0 ? caption : null, image.Uri));
                 }
                 return results.ToArray();
@@ -469,7 +471,6 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
     private static bool IsGifMediaUrl(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri)
         && (uri.AbsolutePath.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)
-            || uri.Query.Contains("sc=sticker_heif", StringComparison.OrdinalIgnoreCase)
             || uri.Query.Contains("format=gif", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsGifReplyKeyword(string text)

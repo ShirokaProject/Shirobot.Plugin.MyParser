@@ -291,11 +291,7 @@ internal sealed class DouyinCommentService(
             {
                 hasSticker = true;
                 urls.Add(stickerUrl);
-                if (animateUrl is not null)
-                {
-                    gifUrls.Add(animateUrl);
-                }
-                else if (IsGifUrl(stickerUrl))
+                if (IsGifUrl(stickerUrl))
                 {
                     gifUrls.Add(stickerUrl);
                 }
@@ -320,7 +316,6 @@ internal sealed class DouyinCommentService(
     private static bool IsGifUrl(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri)
         && (uri.AbsolutePath.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)
-            || uri.Query.Contains("sc=sticker_heif", StringComparison.OrdinalIgnoreCase)
             || uri.Query.Contains("format=gif", StringComparison.OrdinalIgnoreCase));
 
     private static IEnumerable<string> EnumerateCommentImageUrls(JsonElement value)
