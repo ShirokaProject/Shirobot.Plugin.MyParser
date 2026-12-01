@@ -109,6 +109,11 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
             {
                 if (animatedByName.TryGetValue($"comment_{item.Floor}_image", out var isAnimated))
                     item.IsGif = isAnimated;
+                for (var replyIndex = 0; replyIndex < item.ReplyPreviews.Count; replyIndex++)
+                {
+                    if (animatedByName.TryGetValue($"comment_{item.Floor}_reply_{replyIndex + 1}_image", out var isReplyAnimated))
+                        item.ReplyPreviews[replyIndex].IsGif = isReplyAnimated;
+                }
             }
             var cover = await coverTask.ConfigureAwait(false);
             if (cover is not null) bitmaps.Add(cover);
@@ -122,7 +127,7 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
                 CountText = $"热评 {comments.Count}",
                 SourceMeta = long.TryParse(total, out var totalCount) && totalCount > 0
                     ? $"共 {MediaCardViewModel.FormatCount(total)} 条评论" : string.Empty,
-                HasGif = comments.Any(item => item.IsGif),
+                HasGif = comments.Any(item => item.IsGif || item.ReplyPreviews.Any(reply => reply.IsGif)),
                 HasMoreComments = string.Equals(media.Attributes.GetValueOrDefault("comment_has_more"), bool.TrueString, StringComparison.OrdinalIgnoreCase),
                 Comments = comments,
             };

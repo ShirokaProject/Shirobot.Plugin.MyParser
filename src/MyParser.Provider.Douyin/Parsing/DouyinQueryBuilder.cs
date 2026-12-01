@@ -85,6 +85,42 @@ public static class DouyinQueryBuilder
         return Build(pairs);
     }
 
+    public static string BuildCommentReplyQuery(
+        string itemId,
+        string commentId,
+        long cursor,
+        int count,
+        string? msToken,
+        string? webId,
+        string? verifyFp,
+        string? uifid = null)
+    {
+        var pairs = CreateCommonWebPairs();
+        pairs["item_id"] = itemId;
+        pairs["comment_id"] = commentId;
+        pairs["cut_version"] = "1";
+        pairs["cursor"] = cursor.ToString();
+        pairs["count"] = Math.Clamp(count, 1, 20).ToString();
+        pairs["item_type"] = "0";
+        pairs["update_version_code"] = "170400";
+        pairs["webid"] = string.IsNullOrWhiteSpace(webId) ? GenerateNumericId() : webId;
+        if (!string.IsNullOrWhiteSpace(uifid))
+        {
+            pairs["uifid"] = uifid;
+        }
+        if (!string.IsNullOrWhiteSpace(msToken))
+        {
+            pairs["msToken"] = msToken;
+        }
+        if (!string.IsNullOrWhiteSpace(verifyFp))
+        {
+            pairs["verifyFp"] = verifyFp;
+            pairs["fp"] = verifyFp;
+        }
+        AddNetworkFields(pairs);
+        return Build(pairs);
+    }
+
     public static string BuildHjDetailQuery(string awemeId, string? msToken = null, string? webId = null, string? verifyFp = null)
     {
         var fp = string.IsNullOrWhiteSpace(verifyFp) ? GenerateVerifyFp() : verifyFp;

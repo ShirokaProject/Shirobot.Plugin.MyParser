@@ -188,16 +188,28 @@
                                                         </ItemsControl.ItemsPanel>
                                                         <ItemsControl.ItemTemplate>
                                                             <DataTemplate x:DataType="vm:CommentReplyLine">
-                                                                <Panel>
-                                                                    <!-- 普通用户：昵称：内容（Run 写在一行，避免 XAML 空白变成空格） -->
-                                                                    <TextBlock IsVisible="{Binding !IsAuthor}" FontSize="10" LineHeight="15"
-                                                                               TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
-                                                                               Foreground="{DynamicResource TextBody}"><Run Text="{Binding UserName}" FontWeight="SemiBold" Foreground="{DynamicResource TextName}" /><Run Text="：" Foreground="{DynamicResource TextName}" /><Run Text="{Binding Text}" /></TextBlock>
-                                                                    <!-- 作者：昵称 作者：内容（"作者"用平台主色；不用 InlineUIContainer，headless 渲染下会抛 invalidated during render） -->
-                                                                    <TextBlock IsVisible="{Binding IsAuthor}" FontSize="10" LineHeight="15"
-                                                                               TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
-                                                                               Foreground="{DynamicResource TextBody}"><Run Text="{Binding UserName}" FontWeight="SemiBold" Foreground="{DynamicResource TextName}" /><Run Text=" 作者" FontSize="8.5" FontWeight="Bold"><Run.Foreground><MultiBinding Converter="{x:Static vm:AuthorAccentConverter.Instance}" ConverterParameter="text"><Binding Path="$parent[UserControl].ActualThemeVariant" /><Binding Path="$parent[UserControl].((vm:CommentCardViewModel)DataContext).Platform" /></MultiBinding></Run.Foreground></Run><Run Text="：" Foreground="{DynamicResource TextName}" /><Run Text="{Binding Text}" /></TextBlock>
-                                                                </Panel>
+                                                                <StackPanel Spacing="4">
+                                                                    <Panel>
+                                                                        <!-- 普通用户：昵称：内容（Run 写在一行，避免 XAML 空白变成空格） -->
+                                                                        <TextBlock IsVisible="{Binding !IsAuthor}" FontSize="10" LineHeight="15"
+                                                                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                                                                                   Foreground="{DynamicResource TextBody}"><Run Text="{Binding UserName}" FontWeight="SemiBold" Foreground="{DynamicResource TextName}" /><Run Text="：" Foreground="{DynamicResource TextName}" /><Run Text="{Binding Text}" /></TextBlock>
+                                                                        <!-- 作者：昵称 作者：内容（"作者"用平台主色；不用 InlineUIContainer，headless 渲染下会抛 invalidated during render） -->
+                                                                        <TextBlock IsVisible="{Binding IsAuthor}" FontSize="10" LineHeight="15"
+                                                                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                                                                                   Foreground="{DynamicResource TextBody}"><Run Text="{Binding UserName}" FontWeight="SemiBold" Foreground="{DynamicResource TextName}" /><Run Text=" 作者" FontSize="8.5" FontWeight="Bold"><Run.Foreground><MultiBinding Converter="{x:Static vm:AuthorAccentConverter.Instance}" ConverterParameter="text"><Binding Path="$parent[UserControl].ActualThemeVariant" /><Binding Path="$parent[UserControl].((vm:CommentCardViewModel)DataContext).Platform" /></MultiBinding></Run.Foreground></Run><Run Text="：" Foreground="{DynamicResource TextName}" /><Run Text="{Binding Text}" /></TextBlock>
+                                                                    </Panel>
+                                                                    <Border IsVisible="{Binding HasImage}" CornerRadius="6" ClipToBounds="True"
+                                                                            HorizontalAlignment="Left" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0.75">
+                                                                        <Panel>
+                                                                            <Image Source="{Binding Image}" Stretch="Uniform" MaxWidth="96" MaxHeight="96" />
+                                                                            <Border IsVisible="{Binding IsGif}" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                                                    Margin="4" Padding="4,1" CornerRadius="5" Background="#A6000000">
+                                                                                <TextBlock Text="GIF" Foreground="#FFFFFF" FontSize="7.5" FontWeight="Bold" />
+                                                                            </Border>
+                                                                        </Panel>
+                                                                    </Border>
+                                                                </StackPanel>
                                                             </DataTemplate>
                                                         </ItemsControl.ItemTemplate>
                                                     </ItemsControl>

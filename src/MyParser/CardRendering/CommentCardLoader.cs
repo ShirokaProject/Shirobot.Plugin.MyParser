@@ -29,21 +29,32 @@ public static class CommentCardLoader
             {
                 var avatarTask = loadImage(block.Attributes.GetValueOrDefault("avatar_url"), $"comment_{index + 1}_avatar", AvatarDecodeSize, cancellationToken);
                 var imageTask = loadImage(block.Attributes.GetValueOrDefault("image_url"), $"comment_{index + 1}_image", 0, cancellationToken);
-                try { await Task.WhenAll(avatarTask, imageTask).ConfigureAwait(false); }
+                var replies = CommentReplies.Decode(block);
+                var replyImageTasks = replies.Select((reply, replyIndex) =>
+                    !string.IsNullOrWhiteSpace(reply.ImageUrl)
+                        ? loadImage(reply.ImageUrl, $"comment_{index + 1}_reply_{replyIndex + 1}_image", 0, cancellationToken)
+                        : Task.FromResult<Bitmap?>(null)).ToArray();
+                try
+                {
+                    await Task.WhenAll(new Task[] { avatarTask, imageTask }.Concat(replyImageTasks)).ConfigureAwait(false);
+                }
                 finally
                 {
                     if (avatarTask.IsCompletedSuccessfully && avatarTask.Result is { } avatarBitmap) bitmaps.Add(avatarBitmap);
                     if (imageTask.IsCompletedSuccessfully && imageTask.Result is { } imageBitmap) bitmaps.Add(imageBitmap);
+                    foreach (var task in replyImageTasks)
+                        if (task.IsCompletedSuccessfully && task.Result is { } replyBitmap) bitmaps.Add(replyBitmap);
                 }
 
-                return CreateItem(block, index, await avatarTask.ConfigureAwait(false), await imageTask.ConfigureAwait(false), now);
+                var replyImages = replyImageTasks.Select(task => task.Result).ToArray();
+                return CreateItem(block, index, await avatarTask.ConfigureAwait(false), await imageTask.ConfigureAwait(false), now, replyImages);
             }
             finally { slots.Release(); }
         }).ToArray();
         return await Task.WhenAll(tasks).ConfigureAwait(false);
     }
 
-    public static CommentCardItem CreateItem(MediaContentBlock block, int index, Bitmap? avatar, Bitmap? image, DateTimeOffset? now = null)
+    public static CommentCardItem CreateItem(MediaContentBlock block, int index, Bitmap? avatar, Bitmap? image, DateTimeOffset? now = null, IReadOnlyList<Bitmap?>? replyImages = null)
     {
         var timeText = long.TryParse(block.Attributes.GetValueOrDefault("created"), out var timestamp) && timestamp > 0
             ? CommentCardViewModel.FormatRelativeTime(DateTimeOffset.FromUnixTimeSeconds(timestamp).ToOffset(TimeSpan.FromHours(8)), now)
@@ -71,12 +82,21 @@ public static class CommentCardLoader
             ReplyText = replies > 0 ? $"{MediaCardViewModel.FormatCount(replies.ToString())} 条回复" : string.Empty,
             ShowDivider = index > 0,
             ReplyPreviews = CommentReplies.Decode(block)
-                .Where(reply => !string.IsNullOrWhiteSpace(reply.Text))
-                .Select(reply => new CommentReplyLine
+                .Select((reply, replyIndex) => (reply, replyImage: replyImages is not null && replyIndex < replyImages.Count ? replyImages[replyIndex] : null))
+                .Where(entry => !string.IsNullOrWhiteSpace(entry.reply.Text) || entry.replyImage is not null)
+                .Select(entry =>
                 {
-                    UserName = string.IsNullOrWhiteSpace(reply.UserName) ? "未知用户" : reply.UserName.Trim(),
-                    Text = reply.Text.Trim(),
-                    IsAuthor = reply.IsAuthor,
+                    var replyText = entry.reply.Text.Trim();
+                    if (entry.replyImage is not null && replyText is ("[表情]" or "[图片]"))
+                        replyText = string.Empty;
+                    return new CommentReplyLine
+                    {
+                        UserName = string.IsNullOrWhiteSpace(entry.reply.UserName) ? "未知用户" : entry.reply.UserName.Trim(),
+                        Text = replyText,
+                        IsAuthor = entry.reply.IsAuthor,
+                        Image = entry.replyImage,
+                        IsGif = entry.reply.ImageUrl is { Length: > 0 } rUrl && rUrl.Contains(".gif", StringComparison.OrdinalIgnoreCase),
+                    };
                 })
                 .ToArray(),
         };
