@@ -4,7 +4,7 @@ using Shirobot.Plugin.MyParser.Parsing;
 using MyParser.Provider.Douyin.Parsing;
 namespace MyParser.Provider.Douyin.Parsing;
 
-public sealed class DouyinParseProvider(DouyinParser parser) : IParseProviderWithParser, IProviderPriority, IDisposable
+public sealed class DouyinParseProvider(DouyinParser parser) : IParseProviderWithParser, IProviderPriority, IProviderCommentPaginator, IDisposable
 {
     public DouyinParser Parser { get; } = parser;
     public object ParserObject => Parser;
@@ -39,6 +39,10 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IParseProviderWit
             ["author_avatar_url"] = result.AuthorAvatarUrl ?? string.Empty,
             ["author_followers"] = result.AuthorFollowerCount.ToString(), ["author_region"] = result.AuthorRegion ?? string.Empty,
             ["create_time"] = result.CreateTimeUnixSeconds.ToString(), ["collects"] = result.CollectCount.ToString(),
+            ["comment_cursor"] = result.CommentNextCursor.ToString(),
+            ["comment_has_more"] = result.CommentHasMore.ToString(),
+            ["is_gallery"] = result.IsGallery.ToString(),
+            ["author_id"] = result.AuthorId ?? string.Empty,
         };
         for (var index = 0; index < result.Images.Count; index++)
         {
@@ -84,27 +88,53 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IParseProviderWit
                     : [])
                 .ToArray(),
             Attributes = attributes,
-            Content = result.Comments.Select(comment => new MediaContentBlock
-            {
-                Kind = MediaContentKind.Text,
-                Text = comment.Text,
-                Caption = comment.UserName,
-                Attributes = new Dictionary<string, string>
-                {
-                    ["category"] = "comment",
-                    ["user_id"] = comment.DisplayUserId ?? comment.UserId ?? string.Empty,
-                    ["ip"] = comment.IpLabel ?? string.Empty,
-                    ["likes"] = comment.LikeCount.ToString(),
-                    ["replies"] = comment.ReplyCount.ToString(),
-                    ["created"] = comment.CreateTimeUnixSeconds.ToString(),
-                    ["is_author"] = comment.IsAuthor.ToString(),
-                    ["avatar_url"] = comment.UserAvatarUrl ?? string.Empty,
-                    ["image_url"] = comment.ImageUrls.FirstOrDefault() ?? string.Empty,
-                    [CommentReplies.AttributeName] = CommentReplies.Encode(comment.ReplyPreviews),
-                },
-            }).ToArray(),
+            Content = result.Comments.Select(ToCommentBlock).ToArray(),
         };
     }
+
+    public async Task<CommentPageResult?> FetchCommentsPageAsync(
+        ParsedMedia media,
+        long cursor,
+        int count,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(media.MediaId)) return null;
+        var isGallery = string.Equals(media.Attributes.GetValueOrDefault("is_gallery"), bool.TrueString, StringComparison.OrdinalIgnoreCase);
+        var authorId = media.Attributes.GetValueOrDefault("author_id");
+        var fetched = await Parser.FetchCommentsPageAsync(
+            media.MediaId,
+            string.IsNullOrWhiteSpace(authorId) ? media.AuthorId : authorId,
+            media.SourceUrl,
+            isGallery,
+            cursor,
+            count,
+            cancellationToken);
+        return new CommentPageResult(
+            fetched.Comments.Select(ToCommentBlock).ToArray(),
+            fetched.NextCursor,
+            fetched.HasMore);
+    }
+
+    private static MediaContentBlock ToCommentBlock(DouyinCommentInfo comment) => new()
+    {
+        Kind = MediaContentKind.Text,
+        Text = comment.Text,
+        Caption = comment.UserName,
+        Attributes = new Dictionary<string, string>
+        {
+            ["category"] = "comment",
+            ["user_id"] = comment.DisplayUserId ?? comment.UserId ?? string.Empty,
+            ["ip"] = comment.IpLabel ?? string.Empty,
+            ["likes"] = comment.LikeCount.ToString(),
+            ["replies"] = comment.ReplyCount.ToString(),
+            ["created"] = comment.CreateTimeUnixSeconds.ToString(),
+            ["is_author"] = comment.IsAuthor.ToString(),
+            ["avatar_url"] = comment.UserAvatarUrl ?? string.Empty,
+            ["image_url"] = comment.ImageUrls.FirstOrDefault() ?? string.Empty,
+            ["gif_url"] = comment.GifUrl ?? string.Empty,
+            [CommentReplies.AttributeName] = CommentReplies.Encode(comment.ReplyPreviews),
+        },
+    };
 
     public void Dispose() => Parser.Dispose();
 

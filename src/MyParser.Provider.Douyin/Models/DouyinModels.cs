@@ -31,6 +31,8 @@ public sealed record DouyinParseResult
     public List<DouyinVideoQuality> Qualities { get; init; } = [];
     public List<DouyinImageInfo> Images { get; init; } = [];
     public List<DouyinCommentInfo> Comments { get; init; } = [];
+    public long CommentNextCursor { get; init; }
+    public bool CommentHasMore { get; init; }
     public bool IsGallery => Images.Count > 0;
     public bool IsVideo => !string.IsNullOrWhiteSpace(VideoUrl);
 
@@ -74,6 +76,7 @@ public sealed record DouyinCommentInfo
     public string? DisplayUserId { get; init; }
     public string? UserAvatarUrl { get; init; }
     public List<string> ImageUrls { get; init; } = [];
+    public string? GifUrl { get; init; }
     public string? IpLabel { get; init; }
     public long LikeCount { get; init; }
     public long ReplyCount { get; init; }

@@ -146,6 +146,20 @@ public interface IProviderReplyParseTextBuilder
     bool IsDeferredParseText(string text);
 }
 
+public sealed record CommentPageResult(
+    IReadOnlyList<MediaContentBlock> Comments,
+    long NextCursor,
+    bool HasMore);
+
+public interface IProviderCommentPaginator
+{
+    Task<CommentPageResult?> FetchCommentsPageAsync(
+        ParsedMedia media,
+        long cursor,
+        int count,
+        CancellationToken cancellationToken = default);
+}
+
 public interface IProviderHostServices
 {
     Task ReactAsync(MessageEvent message, string faceId, string platformName);

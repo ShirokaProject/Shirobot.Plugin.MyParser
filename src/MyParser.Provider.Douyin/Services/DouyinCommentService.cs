@@ -9,6 +9,11 @@ using static MyParser.Provider.Douyin.Parsing.DouyinQueryBuilder;
 
 namespace MyParser.Provider.Douyin.Services;
 
+internal sealed record DouyinCommentFetchResult(
+    List<DouyinCommentInfo> Comments,
+    long NextCursor,
+    bool HasMore);
+
 internal sealed class DouyinCommentService(
     HttpClient http,
     DouyinGuestSession guestSession,
@@ -19,7 +24,20 @@ internal sealed class DouyinCommentService(
         int maxCount,
         CancellationToken cancellationToken,
         int replyPreviewCount = 0,
-        bool preferWithImages = false)
+        bool preferWithImages = false,
+        long startCursor = 0)
+    {
+        var fetched = await FetchWithCursorAsync(result, maxCount, cancellationToken, replyPreviewCount, preferWithImages, startCursor);
+        return fetched.Comments;
+    }
+
+    public async Task<DouyinCommentFetchResult> FetchWithCursorAsync(
+        DouyinParseResult result,
+        int maxCount,
+        CancellationToken cancellationToken,
+        int replyPreviewCount = 0,
+        bool preferWithImages = false,
+        long startCursor = 0)
     {
         // 优先带图时多拉候选，挑完再截到 maxCount。
         var candidateCount = CommentReplies.CandidateCount(maxCount, preferWithImages);
@@ -41,11 +59,12 @@ internal sealed class DouyinCommentService(
                        ?? guestSession.Get("verifyFp");
         var comments = new List<DouyinCommentInfo>(candidateCount);
         var commentIds = new HashSet<string>(StringComparer.Ordinal);
-        long cursor = 0;
+        long cursor = Math.Max(0, startCursor);
+        var hasMore = false;
         var pageCount = 0;
-        global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音评论接口请求开始: aweme_id={result.AwemeId}, max_count={maxCount}, ms_token_present={!string.IsNullOrWhiteSpace(msToken)}, web_id={webId}");
+        global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音评论接口请求开始: aweme_id={result.AwemeId}, start_cursor={cursor}, max_count={maxCount}, ms_token_present={!string.IsNullOrWhiteSpace(msToken)}, web_id={webId}");
 
-        while (comments.Count < candidateCount && pageCount++ < 5)
+        while (comments.Count < candidateCount && pageCount++ < 10)
         {
             using var doc = await FetchPageAsync(
                 result.AwemeId,
@@ -59,7 +78,9 @@ internal sealed class DouyinCommentService(
             var root = doc.RootElement;
             TryGetProperty(root, "comments", out var items);
             var responseCount = items.ValueKind == JsonValueKind.Array ? items.GetArrayLength() : 0;
-            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音评论接口分页返回: aweme_id={result.AwemeId}, page={pageCount}, cursor={cursor}, response_count={responseCount}, has_more={GetBool(root, "has_more")}, next_cursor={GetLong(root, "cursor")}");
+            var apiHasMore = GetBool(root, "has_more");
+            var nextCursor = GetLong(root, "cursor");
+            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音评论接口分页返回: aweme_id={result.AwemeId}, page={pageCount}, cursor={cursor}, response_count={responseCount}, has_more={apiHasMore}, next_cursor={nextCursor}");
 
             foreach (var item in items.EnumerateArray())
             {
@@ -67,7 +88,7 @@ internal sealed class DouyinCommentService(
                 if (comment is not null
                     && (string.IsNullOrWhiteSpace(comment.CommentId) || commentIds.Add(comment.CommentId)))
                 {
-                    global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音评论模型解析: aweme_id={result.AwemeId}, comment_id={comment.CommentId}, user={comment.UserName}, images={comment.ImageUrls.Count}, likes={comment.LikeCount}, replies={comment.ReplyCount}, create_time={comment.CreateTimeUnixSeconds}");
+                    global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音评论模型解析: aweme_id={result.AwemeId}, comment_id={comment.CommentId}, user={comment.UserName}, images={comment.ImageUrls.Count}, gif={!string.IsNullOrWhiteSpace(comment.GifUrl)}, likes={comment.LikeCount}, replies={comment.ReplyCount}, create_time={comment.CreateTimeUnixSeconds}");
                     comments.Add(comment);
                     if (comments.Count >= candidateCount)
                     {
@@ -76,19 +97,26 @@ internal sealed class DouyinCommentService(
                 }
             }
 
-            var nextCursor = GetLong(root, "cursor");
-            if (!GetBool(root, "has_more") || nextCursor <= cursor)
+            hasMore = apiHasMore && nextCursor > cursor;
+            if (!hasMore)
             {
+                cursor = nextCursor > cursor ? nextCursor : cursor;
                 break;
             }
 
             cursor = nextCursor;
+            if (comments.Count >= candidateCount)
+            {
+                break;
+            }
+
             await Task.Delay(350, cancellationToken);
         }
 
-        return preferWithImages
+        var selected = preferWithImages
             ? CommentReplies.SelectPreferringImages(comments, maxCount, comment => comment.ImageUrls.Count > 0)
             : comments;
+        return new DouyinCommentFetchResult(selected, cursor, hasMore);
     }
 
     private async Task<JsonDocument> FetchPageAsync(
@@ -172,7 +200,7 @@ internal sealed class DouyinCommentService(
     private static DouyinCommentInfo? ParseComment(JsonElement item, string? authorId, int replyPreviewCount = 0)
     {
         var text = GetString(item, "text")?.Trim();
-        var imageUrls = ExtractCommentImageUrls(item);
+        var (imageUrls, gifUrl, hasSticker) = ExtractCommentMedia(item);
         if (string.IsNullOrWhiteSpace(text) && imageUrls.Count == 0)
         {
             return null;
@@ -190,7 +218,7 @@ internal sealed class DouyinCommentService(
         return new DouyinCommentInfo
         {
             CommentId = GetString(item, "cid") ?? string.Empty,
-            Text = string.IsNullOrWhiteSpace(text) ? "[图片]" : text,
+            Text = string.IsNullOrWhiteSpace(text) ? (hasSticker ? "[表情]" : "[图片]") : text,
             UserName = user.ValueKind == JsonValueKind.Object
                 ? GetString(user, "nickname") ?? "未知用户"
                 : "未知用户",
@@ -200,6 +228,7 @@ internal sealed class DouyinCommentService(
                 : null,
             UserAvatarUrl = avatarUrl,
             ImageUrls = imageUrls,
+            GifUrl = gifUrl,
             IpLabel = GetString(item, "ip_label"),
             LikeCount = GetLong(item, "digg_count"),
             ReplyCount = GetLong(item, "reply_comment_total"),
@@ -220,43 +249,66 @@ internal sealed class DouyinCommentService(
         };
     }
 
-    private static List<string> ExtractCommentImageUrls(JsonElement item)
+    private static (List<string> ImageUrls, string? GifUrl, bool HasSticker) ExtractCommentMedia(JsonElement item)
     {
         var urls = new List<string>();
-        if (!TryGetProperty(item, "image_list", out var images) || images.ValueKind != JsonValueKind.Array)
-        {
-            return urls;
-        }
+        string? gifUrl = null;
+        var hasSticker = false;
 
-        foreach (var image in images.EnumerateArray())
+        if (TryGetProperty(item, "image_list", out var images) && images.ValueKind == JsonValueKind.Array)
         {
-            string? selectedUrl = null;
-            foreach (var propertyName in new[]
-                     {
-                         "origin_url", "medium_url", "label_large", "download_url", "image_url", "url_default",
-                     })
+            foreach (var image in images.EnumerateArray())
             {
-                if (!TryGetProperty(image, propertyName, out var resource)) continue;
-                selectedUrl = EnumerateCommentImageUrls(resource).FirstOrDefault();
-                if (selectedUrl is not null) break;
+                var selectedUrl = SelectPreferredMediaUrl(image,
+                    "origin_url", "medium_url", "label_large", "download_url", "image_url", "url_default");
+                if (selectedUrl is null) continue;
+                urls.Add(selectedUrl);
+                if (gifUrl is null && IsGifUrl(selectedUrl))
+                {
+                    gifUrl = selectedUrl;
+                }
             }
 
-            selectedUrl ??= EnumerateCommentImageUrls(image).FirstOrDefault();
-            if (selectedUrl is not null) urls.Add(selectedUrl);
+            if (images.GetArrayLength() > 0 && urls.Count == 0)
+            {
+                var shapes = images.EnumerateArray()
+                    .Select(image => image.ValueKind == JsonValueKind.Object
+                        ? string.Join(',', image.EnumerateObject().Select(property => property.Name))
+                        : image.ValueKind.ToString());
+                global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser 抖音评论附图字段存在但 URL 未命中: image_count={images.GetArrayLength()}, image_shapes={string.Join('|', shapes)}");
+            }
         }
 
-        var result = urls.Distinct(StringComparer.Ordinal).ToList();
-        if (images.GetArrayLength() > 0 && result.Count == 0)
+        if (TryGetProperty(item, "sticker", out var sticker) && sticker.ValueKind == JsonValueKind.Object)
         {
-            var shapes = images.EnumerateArray()
-                .Select(image => image.ValueKind == JsonValueKind.Object
-                    ? string.Join(',', image.EnumerateObject().Select(property => property.Name))
-                    : image.ValueKind.ToString());
-            global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser 抖音评论附图字段存在但 URL 未命中: image_count={images.GetArrayLength()}, image_shapes={string.Join('|', shapes)}");
+            var animateUrl = SelectPreferredMediaUrl(sticker, "animate_url");
+            var stickerUrl = animateUrl ?? SelectPreferredMediaUrl(sticker, "static_url", "origin_url", "url_list");
+            if (stickerUrl is not null)
+            {
+                hasSticker = true;
+                urls.Add(stickerUrl);
+                gifUrl ??= animateUrl ?? (IsGifUrl(stickerUrl) ? stickerUrl : null);
+            }
         }
 
-        return result;
+        return (urls.Distinct(StringComparer.Ordinal).ToList(), gifUrl, hasSticker);
     }
+
+    private static string? SelectPreferredMediaUrl(JsonElement container, params string[] propertyNames)
+    {
+        foreach (var propertyName in propertyNames)
+        {
+            if (!TryGetProperty(container, propertyName, out var resource)) continue;
+            var url = EnumerateCommentImageUrls(resource).FirstOrDefault();
+            if (url is not null) return url;
+        }
+
+        return EnumerateCommentImageUrls(container).FirstOrDefault();
+    }
+
+    private static bool IsGifUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && uri.AbsolutePath.EndsWith(".gif", StringComparison.OrdinalIgnoreCase);
 
     private static IEnumerable<string> EnumerateCommentImageUrls(JsonElement value)
     {
