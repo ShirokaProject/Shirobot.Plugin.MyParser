@@ -1,4 +1,5 @@
 using ShiroBot.SDK.Config;
+using Shirobot.Plugin.MyParser.Parsing;
 
 namespace Shirobot.Plugin.MyParser;
 
@@ -37,6 +38,48 @@ public sealed class PluginConfig
 
     [ConfigField("解析和媒体下载遇到连接重置、网络超时等瞬时错误时的额外静默重试次数。0 = 关闭；不重发已发送的消息。", Label = "网络失败静默重试次数", Min = 0, Max = 5)]
     public int NetworkRetryCount { get; set; } = 2;
+
+    [ConfigField("Bilibili 主域名，逗号分隔，包含其子域名。", Label = "【Bilibili】主域名")]
+    public string BilibiliLinkDomains { get; set; } = ShareLinkDomains.BilibiliSites;
+
+    [ConfigField("Bilibili 短链域名，逗号分隔，仅填域名；留空禁用短链，不影响普通链接。", Label = "【Bilibili】短链域名")]
+    public string BilibiliShortLinkDomains { get; set; } = ShareLinkDomains.DefaultBilibili;
+
+    [ConfigField("抖音主域名，逗号分隔，包含其子域名。", Label = "【抖音】主域名")]
+    public string DouyinLinkDomains { get; set; } = ShareLinkDomains.DouyinSites;
+
+    [ConfigField("抖音短链域名，逗号分隔，仅填域名；留空禁用短链。", Label = "【抖音】短链域名")]
+    public string DouyinShortLinkDomains { get; set; } = ShareLinkDomains.DefaultDouyin;
+
+    [ConfigField("小黑盒主域名，逗号分隔，包含其子域名。", Label = "【小黑盒】主域名")]
+    public string HeyboxLinkDomains { get; set; } = ShareLinkDomains.HeyboxSites;
+
+    [ConfigField("小黑盒短链域名，逗号分隔，仅填域名。", Label = "【小黑盒】短链域名")]
+    public string HeyboxShortLinkDomains { get; set; } = string.Empty;
+
+    [ConfigField("网易云音乐主域名，逗号分隔。", Label = "【网易云音乐】主域名")]
+    public string NetEaseLinkDomains { get; set; } = ShareLinkDomains.NetEaseSites;
+
+    [ConfigField("网易云音乐短链域名，逗号分隔，仅填域名。", Label = "【网易云音乐】短链域名")]
+    public string NetEaseShortLinkDomains { get; set; } = ShareLinkDomains.DefaultNetEase;
+
+    [ConfigField("微信视频号主域名，逗号分隔。", Label = "【微信视频号】主域名")]
+    public string WeixinLinkDomains { get; set; } = ShareLinkDomains.WeixinSites;
+
+    [ConfigField("微信视频号自定义短链域名，逗号分隔，仅填域名。", Label = "【微信视频号】短链域名")]
+    public string WeixinShortLinkDomains { get; set; } = string.Empty;
+
+    [ConfigField("YouTube 主域名，逗号分隔。", Label = "【YouTube】主域名")]
+    public string YouTubeLinkDomains { get; set; } = ShareLinkDomains.YouTubeSites;
+
+    [ConfigField("YouTube 短链域名，逗号分隔，仅填域名。", Label = "【YouTube】短链域名")]
+    public string YouTubeShortLinkDomains { get; set; } = ShareLinkDomains.DefaultYouTube;
+
+    [ConfigField("X 主域名，逗号分隔。", Label = "【X】主域名")]
+    public string XLinkDomains { get; set; } = ShareLinkDomains.XSites;
+
+    [ConfigField("X 短链域名，逗号分隔，仅填域名。", Label = "【X】短链域名")]
+    public string XShortLinkDomains { get; set; } = ShareLinkDomains.DefaultX;
 
     [ConfigField("回复解析结果时是否引用原消息。", Label = "引用回复")]
     public bool QuoteReply { get; set; } = false;

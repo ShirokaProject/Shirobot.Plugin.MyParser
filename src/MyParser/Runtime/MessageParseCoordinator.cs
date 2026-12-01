@@ -1,3 +1,5 @@
+using MyParser.Provider.BiliBili.Parsing;
+using ShiroBot.Model.QQ;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser.Parsing;
@@ -31,6 +33,8 @@ internal sealed class MessageParseCoordinator(
 
         if (!string.IsNullOrWhiteSpace(catalog.GetStrictAutoParseText(message))) return true;
         if (ContainsHttpUrl(text)) return true;
+        if (ShareLinkDomains.ExtractConfiguredLink(text) is not null) return true;
+        if (CanReadQuotedBilibiliCard(message)) return true;
 
         return message.Segments.Any(segment => segment is not TextSegment and not QuoteSegment
             and not MentionSegment and not MentionAllSegment);
@@ -59,12 +63,46 @@ internal sealed class MessageParseCoordinator(
         }
 
         var plainText = GetPlainText(message);
+        if (ShareLinkDomains.ExtractConfiguredLink(plainText) is { } configuredLink && !ContainsHttpUrl(plainText))
+            return QueueParse(message, configuredLink, silentProviderMismatch: true, isAutoParse: true);
         if (ContainsHttpUrl(plainText))
         {
             return QueueParse(message, plainText, silentProviderMismatch: true, isAutoParse: true);
         }
 
-        return Task.CompletedTask;
+        return CanReadQuotedBilibiliCard(message)
+            ? taskManager.QueueAsync(message, cancellationToken => ParseQuotedBilibiliCardAsync(message, cancellationToken))
+            : Task.CompletedTask;
+    }
+
+    private bool CanReadQuotedBilibiliCard(MessageEvent message) =>
+        config.AutoParseBilibiliLinks
+        && message.Channel.Type == ChannelType.Group
+        && message.GetQuote() is { MessageId.Length: > 0 }
+        && botContext.GetAdapterExtension<IQMessageApi>() is not null;
+
+    private async Task ParseQuotedBilibiliCardAsync(MessageEvent message, CancellationToken cancellationToken)
+    {
+        if (taskManager.IsResponseSuppressed(message)
+            || message.GetQuote() is not { MessageId.Length: > 0 } quote
+            || botContext.GetAdapterExtension<IQMessageApi>() is not { } api)
+            return;
+
+        QIncomingMessage? quoted;
+        try
+        {
+            quoted = await api.GetMessageAsync(QMessageScene.Group, message.Channel.Id, quote.MessageId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 无法读取引用消息：{ex.GetType().Name}");
+            return;
+        }
+
+        if (quoted is not null && BilibiliLightAppUrlExtractor.ExtractCardUrl(quoted) is { } url)
+            await DispatchParseAsync(message, url, silentProviderMismatch: true, isAutoParse: true, cancellationToken)
+                .ConfigureAwait(false);
     }
 
     public bool IsProviderCommand(MessageEvent message, ProviderCommandDescriptor descriptor) =>

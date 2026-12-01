@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Shirobot.Plugin.MyParser.Parsing;
 
 namespace MyParser.Provider.WeixinChannels.Parsing;
 
@@ -14,11 +15,9 @@ internal static partial class WeixinChannelsUrlMatcher
             return false;
         }
 
-        foreach (Match match in SphUrlRegex().Matches(text))
+        foreach (var uri in ShareLinkDomains.EnumerateLinks(text))
         {
-            var candidate = NormalizeUrl(match.Value);
-            if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri)
-                || !string.Equals(uri.Host, "weixin.qq.com", StringComparison.OrdinalIgnoreCase)
+            if (!ShareLinkDomains.IsSiteHost(SharePlatform.Weixin, uri.IdnHost)
                 || !SphPathRegex().IsMatch(uri.AbsolutePath))
             {
                 continue;
@@ -30,20 +29,6 @@ internal static partial class WeixinChannelsUrlMatcher
 
         return false;
     }
-
-    private static string NormalizeUrl(string url)
-    {
-        url = url.Trim().TrimEnd('，', '。', ',', '.', ')', '）', ']', '】', '>', '》');
-        if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-        {
-            url = "https://" + url;
-        }
-
-        return url;
-    }
-
-    [GeneratedRegex(@"(?:https?://)?(?<![A-Za-z0-9.-])weixin\.qq\.com/sph/[A-Za-z0-9_-]+", RegexOptions.IgnoreCase)]
-    private static partial Regex SphUrlRegex();
 
     [GeneratedRegex(@"^/sph/[A-Za-z0-9_-]+/?$", RegexOptions.IgnoreCase)]
     private static partial Regex SphPathRegex();

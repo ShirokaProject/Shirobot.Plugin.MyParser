@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Shirobot.Plugin.MyParser.Parsing;
 
 namespace MyParser.Provider.Heybox.Parsing;
 
@@ -13,11 +14,9 @@ internal static partial class HeyboxUrlMatcher
             return null;
         }
 
-        foreach (Match match in HttpUrlRegex().Matches(text))
+        foreach (var uri in ShareLinkDomains.EnumerateLinks(text))
         {
-            var candidate = match.Value.TrimEnd(')', ']', '}', '。', '，', ',', '.', ';');
-            if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri) || !IsSupportedHeyboxUri(uri))
-                continue;
+            if (!IsSupportedHeyboxUri(uri)) continue;
             return uri.ToString();
         }
 
@@ -27,10 +26,7 @@ internal static partial class HeyboxUrlMatcher
     public static bool IsSupportedHeyboxUri(Uri uri)
     {
         if (!uri.IsAbsoluteUri || uri.Scheme is not ("http" or "https")) return false;
-        var host = uri.Host;
-        if (!IsHostOrSubdomain(host, "xiaoheihe.cn")
-            && !IsHostOrSubdomain(host, "heybox.cn")
-            && !IsHostOrSubdomain(host, "maxjia.com")) return false;
+        if (!ShareLinkDomains.IsPlatformHost(SharePlatform.Heybox, uri.IdnHost)) return false;
 
         if (LinkIdPathRegex().IsMatch(uri.AbsolutePath)) return true;
         return uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
@@ -40,10 +36,6 @@ internal static partial class HeyboxUrlMatcher
                              || string.Equals(Uri.UnescapeDataString(pair[0]), "linkid", StringComparison.OrdinalIgnoreCase))
                          && LinkIdValueRegex().IsMatch(Uri.UnescapeDataString(pair[1])));
     }
-
-    private static bool IsHostOrSubdomain(string host, string domain) =>
-        string.Equals(host, domain, StringComparison.OrdinalIgnoreCase)
-        || host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase);
 
     public static IEnumerable<string> ExtractHttpUrls(string text)
     {

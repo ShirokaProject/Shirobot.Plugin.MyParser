@@ -1,6 +1,8 @@
 using System.Reflection;
 using MyParser.Provider.BiliBili.Views;
+using ShiroBot.Model.QQ;
 using ShiroBot.SDK.Models;
+using Shirobot.Plugin.MyParser;
 
 var managerType = typeof(BiliArticleDocument).Assembly.GetType("Shirobot.Plugin.MyParser.ParseTaskManager", true)!;
 var manager = Activator.CreateInstance(managerType, nonPublic: true)!;
@@ -28,6 +30,78 @@ Check(!Try("telegram", groupA).Blocked, "Matching group IDs on different platfor
 Check(!Try("qq", new Channel("100", ChannelType.Direct)).Blocked, "Direct messages must not share group cooldowns.");
 Check(!Try("qq", groupA, provider: "other").Blocked, "Different providers must remain independent.");
 Check(!Try("qq", groupA, "https://www.bilibili.com/video/BV1JLpY6DEWU").Blocked, "Different works in the same group must pass.");
+
+const string localizedShare = "https://www.bilibili.com/zh-Hans/video/BV1YSsG69Exn/?p=2";
+var urlParser = typeof(BiliArticleDocument).Assembly.GetType("MyParser.Provider.BiliBili.Parsing.BilibiliUrlParser", true)!;
+object? ParseUrl(string method, string url) => urlParser.GetMethod(method)!.Invoke(null, [url]);
+Check(ParseUrl("ClassifyLink", localizedShare)?.ToString() == "Video", "Localized share links must match the video provider.");
+Check((string?)ParseUrl("ExtractBvid", localizedShare) == "BV1YSsG69Exn", "Localized share links must preserve their BV ID.");
+Check((int?)ParseUrl("ExtractVideoPage", localizedShare) == 2, "Localized share links must preserve the selected part.");
+Check((long?)ParseUrl("ExtractAid", "https://www.bilibili.com/zh-Hant/video/av123") == 123, "Traditional Chinese links must preserve AV IDs.");
+Check(ParseUrl("ClassifyLink", "https://www.bilibili.com/unknown/video/BV1YSsG69Exn/")?.ToString() == "Unknown",
+    "Arbitrary path prefixes must not be recognized.");
+Check(!Try("qq", groupA, localizedShare).Blocked, "The first localized link must pass.");
+Check(Try("qq", groupA, "https://www.bilibili.com/video/BV1YSsG69Exn/?p=2").Blocked,
+    "Localized and canonical links must share a cooldown.");
+
+var lightAppExtractor = typeof(BiliArticleDocument).Assembly
+    .GetType("MyParser.Provider.BiliBili.Parsing.BilibiliLightAppUrlExtractor", true)!
+    .GetMethod("ExtractParseText")!;
+string? ExtractCard(string payload) => (string?)lightAppExtractor.Invoke(null,
+    [new MessageEvent
+    {
+        Platform = "qq-official", MessageId = "card", Channel = groupA, Sender = new User("sender"),
+        Segments = [new RawSegment("qq-official", "light_app", new QIncomingLightApp("miniapp", payload))],
+    }]);
+Check(ExtractCard("""{"ark_type":"miniapp","fields":{"jump_url":"https://b23.tv/fiXZRMv"}}""") == "https://b23.tv/fiXZRMv",
+    "Official miniapp jump URLs must be extracted.");
+Check(ExtractCard("""{"ark_type":"miniapp","fields":{"jump_url":"bilibili://video/BV1YSsG69Exn"}}""")
+    == "https://www.bilibili.com/video/BV1YSsG69Exn/", "Bilibili video deep links must be normalized.");
+Check(ExtractCard("""{"ark_type":"miniapp","fields":{"source":"哔哩哔哩","preview":"https://qq.ugcimg.cn/cover"}}""") is null,
+    "A preview without a jump address must not be treated as a video link.");
+Check(ExtractCard("""
+    {"app":"com.tencent.miniapp_01","meta":{"detail_1":{"url":"m.q.qq.com/a/s/example",
+      "preview":"https:\/\/qq.ugcimg.cn\/cover","qqdocurl":"https:\/\/bili2233.cn\/vJKBsPh"}}}
+    """) == "https://bili2233.cn/vJKBsPh", "Milky miniapps must use the Bilibili share URL, not the QQ wrapper.");
+Check((string?)ParseUrl("ExtractStrictBilibiliUrl", """https:\/\/b23.tv\/cPg3uTz""") == "https://b23.tv/cPg3uTz",
+    "Escaped short links must be normalized before redirect resolution.");
+
+var domains = typeof(PluginConfig).Assembly.GetType("Shirobot.Plugin.MyParser.Parsing.ShareLinkDomains", true)!;
+var configureDomains = domains.GetMethod("Configure")!;
+string? ConfiguredLink(string text) => (string?)domains.GetMethod("ExtractConfiguredLink")!.Invoke(null, [text]);
+var domainConfig = new PluginConfig
+{
+    BilibiliLinkDomains = "video.example.org",
+    BilibiliShortLinkDomains = "go.example.org",
+    DouyinShortLinkDomains = "",
+    HeyboxLinkDomains = "box.example.org",
+    WeixinLinkDomains = "channels.example.org",
+};
+try
+{
+    configureDomains.Invoke(null, [domainConfig]);
+    Check(ConfiguredLink("分享 go.example.org/demo") == "https://go.example.org/demo", "A configured bare short link must be recognized.");
+    Check(ExtractCard("""{"ark_type":"miniapp","fields":{"jump_url":"https://go.example.org/demo"}}""")
+        == "https://go.example.org/demo", "Card links must use the same configured domain list.");
+    Check(ConfiguredLink("https://go.example.org.evil.test/demo") is null, "Short domains must match the exact hostname.");
+    Check(ConfiguredLink("https://v.douyin.com/demo") is null, "Disabling a short subdomain must not fall through to the parent domain.");
+    Check(ConfiguredLink("https://www.douyin.com/video/1234567890123456") is not null, "Disabling a short domain must not disable the main domain.");
+    Check(ConfiguredLink("https://b23.tv/demo") is null && ConfiguredLink(localizedShare) is null,
+        "Replacing Bilibili domains must remove the former defaults.");
+    Check(ParseUrl("ClassifyLink", "https://video.example.org/video/BV1YSsG69Exn/")?.ToString() == "Video",
+        "Bilibili route classification must honor the configured main domain.");
+    var assembly = typeof(BiliArticleDocument).Assembly;
+    Check((bool)assembly.GetType("MyParser.Provider.Heybox.Parsing.HeyboxUrlMatcher", true)!
+        .GetMethod("ContainsHeyboxUrl")!.Invoke(null, ["https://m.box.example.org/bbs/link/abc"])!,
+        "Heybox route matching must honor the configured main domain and its subdomains.");
+    Check((bool)assembly.GetType("MyParser.Provider.WeixinChannels.Parsing.WeixinChannelsUrlMatcher", true)!
+        .GetMethod("ContainsWeixinChannelsUrl")!.Invoke(null, ["https://channels.example.org/sph/abc"])!,
+        "Weixin Channels route matching must honor the configured main domain.");
+}
+finally
+{
+    domains.GetMethod("Reset")!.Invoke(null, null);
+}
 
 var accepted = 0;
 Parallel.For(0, 32, _ =>

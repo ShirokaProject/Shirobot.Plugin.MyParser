@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Shirobot.Plugin.MyParser.Parsing;
 
 namespace MyParser.Provider.NetEaseCloudMusic.Parsing;
 
@@ -11,9 +12,9 @@ internal static partial class NetEaseUrlMatcher
 
     public static long? ExtractSongIdFromUrl(string text)
     {
-        foreach (Match match in SongUrlRegex().Matches(text))
+        foreach (var uri in ShareLinkDomains.EnumerateLinks(text))
         {
-            if (!Uri.TryCreate(match.Value, UriKind.Absolute, out var uri) || !IsSongRoute(uri)) continue;
+            if (!IsSongRoute(uri)) continue;
             var id = GetSongQueryValue(uri);
             if (long.TryParse(id, out var songId) && songId > 0) return songId;
         }
@@ -29,10 +30,9 @@ internal static partial class NetEaseUrlMatcher
             return NetEaseUrlParser.BuildSongUrl(id.Value);
         }
 
-        foreach (Match match in SongUrlRegex().Matches(text))
+        foreach (var uri in ShareLinkDomains.EnumerateLinks(text))
         {
-            if (Uri.TryCreate(match.Value, UriKind.Absolute, out var uri) && IsSongRoute(uri))
-                return match.Value;
+            if (IsSongRoute(uri)) return uri.AbsoluteUri;
         }
 
         return null;
@@ -40,10 +40,9 @@ internal static partial class NetEaseUrlMatcher
 
     public static string? ExtractShortUrl(string text)
     {
-        foreach (Match match in ShortUrlRegex().Matches(text))
+        foreach (var uri in ShareLinkDomains.EnumerateLinks(text))
         {
-            if (!Uri.TryCreate(match.Value, UriKind.Absolute, out var uri)
-                || !string.Equals(uri.Host, "163cn.tv", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!ShareLinkDomains.IsShortHost(SharePlatform.NetEase, uri.IdnHost)) continue;
             var token = uri.AbsolutePath.Trim('/');
             if (ShortCodeRegex().IsMatch(token)) return uri.ToString();
         }
@@ -53,7 +52,7 @@ internal static partial class NetEaseUrlMatcher
 
     private static bool IsSongRoute(Uri uri)
     {
-        if (uri.Host is not ("music.163.com" or "y.music.163.com")) return false;
+        if (!ShareLinkDomains.IsSiteHost(SharePlatform.NetEase, uri.IdnHost)) return false;
         var path = uri.AbsolutePath.TrimEnd('/');
         return path is "/song" or "/m/song"
                || uri.Fragment.StartsWith("#/song", StringComparison.OrdinalIgnoreCase)
@@ -75,12 +74,6 @@ internal static partial class NetEaseUrlMatcher
 
         return null;
     }
-
-    [GeneratedRegex(@"https?://(?:y\.)?music\.163\.com/(?:m/|#/)?song\?(?:[^\s\]\)）>&]*&)*id=(\d+)(?:&[^\s\]\)）>]*)?", RegexOptions.IgnoreCase)]
-    private static partial Regex SongUrlRegex();
-
-    [GeneratedRegex(@"https?://163cn\.tv/[0-9A-Za-z]+", RegexOptions.IgnoreCase)]
-    private static partial Regex ShortUrlRegex();
 
     [GeneratedRegex(@"^[0-9A-Za-z]+$")]
     private static partial Regex ShortCodeRegex();

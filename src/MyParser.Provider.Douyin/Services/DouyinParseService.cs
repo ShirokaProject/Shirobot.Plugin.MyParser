@@ -40,7 +40,7 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
     public async Task<DouyinParseResult> ParseAsync(string text, CancellationToken cancellationToken = default)
     {
         var entryStopwatch = System.Diagnostics.Stopwatch.StartNew();
-        var inputUrl = ExtractDouyinUrl(text) ?? throw new DouyinParseException("未检测到抖音链接。请发送 v.douyin.com 或 douyin.com 链接。");
+        var inputUrl = ExtractDouyinUrl(text) ?? throw new DouyinParseException("未检测到抖音链接。请发送作品链接或已配置的短链。");
         var sourceUrl = inputUrl;
         if (IsLiveUrl(sourceUrl))
         {
@@ -50,6 +50,9 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
         var awemeId = ExtractAwemeId(sourceUrl);
         if (awemeId is null)
         {
+            if (!Uri.TryCreate(sourceUrl, UriKind.Absolute, out var landingUri)
+                || !ShareLinkDomains.IsBuiltInHost(SharePlatform.Douyin, landingUri.IdnHost))
+                throw new DouyinParseException("自定义抖音链接未跳转到可识别的作品地址。");
             var landingPage = await InspectLandingPageAsync(sourceUrl, cancellationToken);
             sourceUrl = landingPage.FinalUrl;
             awemeId = landingPage.AwemeId;

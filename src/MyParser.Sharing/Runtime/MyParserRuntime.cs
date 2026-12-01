@@ -82,6 +82,7 @@ internal static class MyParserRuntime
         }
 
         DiagnosticLog.Configure(null);
+        ShareLinkDomains.Reset();
         TemporaryDirectoryFactory = null;
         TemporaryDirectories.Clear();
         VideoDownloadCache.Clear();

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Shirobot.Plugin.MyParser.Parsing;
 
 namespace MyParser.Provider.Douyin.Parsing;
 
@@ -13,15 +14,9 @@ internal static partial class DouyinUrlMatcher
             return null;
         }
 
-        foreach (Match match in UrlRegex().Matches(text))
+        foreach (var uri in ShareLinkDomains.EnumerateLinks(text))
         {
-            var url = match.Value.Trim().TrimEnd('，', '。', '、', ',', '.', ';', '；', ')', '）', ']', '】', '>', '》', '"', '\'');
-            if (!url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-            {
-                url = "https://" + url;
-            }
-
-            if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && IsSupportedDouyinUrl(uri))
+            if (IsSupportedDouyinUrl(uri))
             {
                 return uri.ToString();
             }
@@ -33,14 +28,10 @@ internal static partial class DouyinUrlMatcher
     private static bool IsSupportedDouyinUrl(Uri uri)
     {
         var host = uri.Host;
-        var isDouyinHost = IsHostOrSubdomain(host, "douyin.com")
-                           || IsHostOrSubdomain(host, "iesdouyin.com")
-                           || string.Equals(host, "webcast.amemv.com", StringComparison.OrdinalIgnoreCase);
-        if (!isDouyinHost) return false;
-
         var path = uri.AbsolutePath;
-        if (string.Equals(host, "v.douyin.com", StringComparison.OrdinalIgnoreCase))
+        if (ShareLinkDomains.IsShortHost(SharePlatform.Douyin, uri.IdnHost))
             return path.Split('/', StringSplitOptions.RemoveEmptyEntries).Length == 1;
+        if (!ShareLinkDomains.IsSiteHost(SharePlatform.Douyin, uri.IdnHost)) return false;
 
         if (string.Equals(host, "live.douyin.com", StringComparison.OrdinalIgnoreCase)
             || string.Equals(host, "webcast.amemv.com", StringComparison.OrdinalIgnoreCase))
@@ -72,13 +63,6 @@ internal static partial class DouyinUrlMatcher
 
         return false;
     }
-
-    private static bool IsHostOrSubdomain(string host, string domain) =>
-        string.Equals(host, domain, StringComparison.OrdinalIgnoreCase)
-        || host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase);
-
-    [GeneratedRegex("(?:(?:https?://)?(?<![A-Za-z0-9.-])(?:[A-Za-z0-9-]+\\.)*(?:douyin\\.com|iesdouyin\\.com|webcast\\.amemv\\.com)/[^\\s<>\"']+)", RegexOptions.IgnoreCase)]
-    private static partial Regex UrlRegex();
 
     [GeneratedRegex(@"^/video/(\d{15,25})(?:/|$)", RegexOptions.IgnoreCase)]
     private static partial Regex VideoPathRegex();

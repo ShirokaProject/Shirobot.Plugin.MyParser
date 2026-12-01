@@ -1,3 +1,4 @@
+using MyParser.Provider.BiliBili.Parsing;
 using Shirobot.Plugin.MyParser.Parsing;
 
 namespace Shirobot.Plugin.MyParser;
@@ -18,7 +19,7 @@ internal static class ProviderWorkIdentity
                 : string.Empty,
             Fragment = string.Empty,
         };
-        builder.Path = builder.Path.TrimEnd('/');
+        builder.Path = BilibiliUrlParser.GetWebRoutePath(uri).TrimEnd('/');
         if (string.Equals(providerId, "bilibili", StringComparison.OrdinalIgnoreCase))
         {
             var page = uri.Query.TrimStart('?').Split('&').Select(part => part.Split('=', 2))

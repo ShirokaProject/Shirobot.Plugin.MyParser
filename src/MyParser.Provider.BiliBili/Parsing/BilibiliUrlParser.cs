@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Shirobot.Plugin.MyParser.Parsing;
 
 namespace MyParser.Provider.BiliBili.Parsing;
 
@@ -46,14 +47,14 @@ internal static partial class BilibiliUrlParser
     private static BilibiliLinkKind ClassifyUri(Uri uri)
     {
         var host = uri.Host;
-        var path = uri.AbsolutePath;
         if (string.Equals(host, "live.bilibili.com", StringComparison.OrdinalIgnoreCase)
-            && LiveRoomPathRegex().IsMatch(path))
+            && LiveRoomPathRegex().IsMatch(uri.AbsolutePath))
         {
             return BilibiliLinkKind.Live;
         }
 
         if (!IsBilibiliWebHost(host)) return BilibiliLinkKind.Unknown;
+        var path = GetWebRoutePath(uri);
         if (VideoPathRegex().IsMatch(path)) return BilibiliLinkKind.Video;
         if (ArticleOpusPathRegex().IsMatch(path) || ArticleCvidPathRegex().IsMatch(path)) return BilibiliLinkKind.Article;
         if (BangumiEpisodePathRegex().IsMatch(path)
@@ -67,15 +68,24 @@ internal static partial class BilibiliUrlParser
     }
 
     private static bool IsBilibiliWebHost(string host) =>
-        string.Equals(host, "bilibili.com", StringComparison.OrdinalIgnoreCase)
-        || host.EndsWith(".bilibili.com", StringComparison.OrdinalIgnoreCase);
+        ShareLinkDomains.IsSiteHost(SharePlatform.Bilibili, host);
+
+    internal static string GetWebRoutePath(Uri uri)
+    {
+        var path = uri.AbsolutePath;
+        return IsBilibiliWebHost(uri.Host)
+               && (path.StartsWith("/zh-Hans/", StringComparison.OrdinalIgnoreCase)
+                   || path.StartsWith("/zh-Hant/", StringComparison.OrdinalIgnoreCase))
+            ? path["/zh-Hans".Length..]
+            : path;
+    }
 
     private static string GetIdentitySearchText(string text)
     {
         var strictUrl = ExtractStrictBilibiliUrl(text);
         if (strictUrl is not null && Uri.TryCreate(strictUrl, UriKind.Absolute, out var uri))
         {
-            return IsBilibiliWebHost(uri.Host) ? uri.AbsolutePath : string.Empty;
+            return IsBilibiliWebHost(uri.Host) ? GetWebRoutePath(uri) : string.Empty;
         }
 
         if (text.Contains("://", StringComparison.Ordinal)) return string.Empty;
@@ -140,7 +150,7 @@ internal static partial class BilibiliUrlParser
 
     public static bool ContainsBilibiliUrl(string text)
     {
-        return ClassifyLink(text) != BilibiliLinkKind.Unknown || ExtractB23Url(text) is not null;
+        return ClassifyLink(text) != BilibiliLinkKind.Unknown || BilibiliUrlMatcher.ExtractShortUrl(text) is not null;
     }
 
     public static string? ExtractBvid(string text)
@@ -154,7 +164,7 @@ internal static partial class BilibiliUrlParser
         if (strictUrl is not null && Uri.TryCreate(strictUrl, UriKind.Absolute, out var uri))
         {
             if (ClassifyUri(uri) != BilibiliLinkKind.Video) return null;
-            var routeMatch = VideoPathRegex().Match(uri.AbsolutePath);
+            var routeMatch = VideoPathRegex().Match(GetWebRoutePath(uri));
             return routeMatch.Success && routeMatch.Groups[1].Value.StartsWith("BV", StringComparison.OrdinalIgnoreCase)
                 ? routeMatch.Groups[1].Value
                 : null;
@@ -177,7 +187,7 @@ internal static partial class BilibiliUrlParser
         if (strictUrl is not null && Uri.TryCreate(strictUrl, UriKind.Absolute, out var uri))
         {
             if (ClassifyUri(uri) != BilibiliLinkKind.Article) return null;
-            var routeMatch = ArticleCvidPathRegex().Match(uri.AbsolutePath);
+            var routeMatch = ArticleCvidPathRegex().Match(GetWebRoutePath(uri));
             return routeMatch.Success && long.TryParse(routeMatch.Groups[1].Value, out var routeCvid) ? routeCvid : null;
         }
 
@@ -196,7 +206,7 @@ internal static partial class BilibiliUrlParser
         if (strictUrl is not null && Uri.TryCreate(strictUrl, UriKind.Absolute, out var uri))
         {
             if (ClassifyUri(uri) != BilibiliLinkKind.Article) return null;
-            var routeMatch = ArticleOpusPathRegex().Match(uri.AbsolutePath);
+            var routeMatch = ArticleOpusPathRegex().Match(GetWebRoutePath(uri));
             return routeMatch.Success ? routeMatch.Groups[1].Value : null;
         }
 
@@ -258,7 +268,7 @@ internal static partial class BilibiliUrlParser
         if (strictUrl is not null && Uri.TryCreate(strictUrl, UriKind.Absolute, out var uri))
         {
             if (ClassifyUri(uri) != BilibiliLinkKind.Bangumi) return new BilibiliBangumiIds(null, null, null);
-            var path = uri.AbsolutePath;
+            var path = GetWebRoutePath(uri);
             var epPath = BangumiEpisodePathRegex().Match(path);
             var ssPath = BangumiSeasonPathRegex().Match(path);
             var mdPath = BangumiMediaPathRegex().Match(path);
@@ -276,11 +286,6 @@ internal static partial class BilibiliUrlParser
             ep.Success && long.TryParse(ep.Groups[1].Value, out var epId) ? epId : null,
             ss.Success && long.TryParse(ss.Groups[1].Value, out var seasonId) ? seasonId : null,
             md.Success && long.TryParse(md.Groups[1].Value, out var mediaId) ? mediaId : null);
-    }
-
-    public static string? ExtractB23Url(string text)
-    {
-        return BilibiliUrlMatcher.ExtractB23Url(text);
     }
 
     public static string? ExtractBilibiliUrl(string text)
@@ -303,7 +308,7 @@ internal static partial class BilibiliUrlParser
             return $"https://www.bilibili.com/video/{bvid}/";
         }
 
-        return ExtractB23Url(text);
+        return BilibiliUrlMatcher.ExtractShortUrl(text);
     }
 
     public static long? ExtractAid(string text)
@@ -317,7 +322,7 @@ internal static partial class BilibiliUrlParser
         if (strictUrl is not null && Uri.TryCreate(strictUrl, UriKind.Absolute, out var uri))
         {
             if (ClassifyUri(uri) != BilibiliLinkKind.Video) return null;
-            var routeMatch = VideoPathRegex().Match(uri.AbsolutePath);
+            var routeMatch = VideoPathRegex().Match(GetWebRoutePath(uri));
             var routeId = routeMatch.Success ? routeMatch.Groups[1].Value : string.Empty;
             return routeId.StartsWith("av", StringComparison.OrdinalIgnoreCase)
                    && long.TryParse(routeId[2..], out var routeAid)

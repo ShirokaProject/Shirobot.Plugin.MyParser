@@ -61,43 +61,41 @@ public sealed class NetEaseParser : IParserHttpClientAccessor, IDisposable
         return list;
     }
 
-    public async Task<NetEaseParseResult> ParseAsync(string text, CancellationToken cancellationToken = default)
+    private const string MissingAudioUrlReason = "无法获取音频直链，可能是版权限制、Cookie 失效或音质不支持。";
+
+    public async Task<(NetEaseParseResult? Media, string? FailureReason)> ParseAsync(
+        string text, CancellationToken cancellationToken = default)
     {
         if (NetEaseUrlParser.TryParseInternalPickUri(text, out var startIndex, out var songIds))
         {
-            return await ParseFirstAvailableAsync(songIds, startIndex, cancellationToken).ConfigureAwait(false);
+            var candidate = await ParseFirstAvailableAsync(songIds, startIndex, cancellationToken).ConfigureAwait(false);
+            return candidate is null ? (null, $"候选列表均无法播放：{MissingAudioUrlReason}") : (candidate, null);
         }
 
         var songId = NetEaseUrlParser.ExtractSongId(text) ?? throw new NetEaseParseException("无法从输入中提取网易云歌曲 ID。");
-        return await ParseSongByIdAsync(songId, cancellationToken).ConfigureAwait(false);
+        var result = await ParseSongByIdAsync(songId, cancellationToken).ConfigureAwait(false);
+        return result is null ? (null, MissingAudioUrlReason) : (result, null);
     }
 
-    private async Task<NetEaseParseResult> ParseFirstAvailableAsync(IReadOnlyList<long> songIds, int startIndex, CancellationToken cancellationToken)
+    private async Task<NetEaseParseResult?> ParseFirstAvailableAsync(IReadOnlyList<long> songIds, int startIndex, CancellationToken cancellationToken)
     {
-        Exception? lastError = null;
         for (var offset = 0; offset < songIds.Count; offset++)
         {
             var index = (startIndex + offset) % songIds.Count;
             var songId = songIds[index];
-            try
+            if (offset > 0)
             {
-                if (offset > 0)
-                {
-                    global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 网易云音乐候选回退: start_index={startIndex + 1}, try_index={index + 1}, song_id={songId}");
-                }
+                global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 网易云音乐候选回退: start_index={startIndex + 1}, try_index={index + 1}, song_id={songId}");
+            }
 
-                return await ParseSongByIdAsync(songId, cancellationToken).ConfigureAwait(false);
-            }
-            catch (NetEaseParseException ex) when (ex.Message.Contains("无法获取音频直链", StringComparison.OrdinalIgnoreCase))
-            {
-                lastError = ex;
-            }
+            var result = await ParseSongByIdAsync(songId, cancellationToken).ConfigureAwait(false);
+            if (result is not null) return result;
         }
 
-        throw new NetEaseParseException($"候选列表均无法获取音频直链：{lastError?.Message ?? "未知错误"}");
+        return null;
     }
 
-    private async Task<NetEaseParseResult> ParseSongByIdAsync(long songId, CancellationToken cancellationToken)
+    private async Task<NetEaseParseResult?> ParseSongByIdAsync(long songId, CancellationToken cancellationToken)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(_apiTimeout + TimeSpan.FromSeconds(8));
@@ -109,7 +107,7 @@ public sealed class NetEaseParser : IParserHttpClientAccessor, IDisposable
         var detail = await detailTask.ConfigureAwait(false);
         var lyric = await lyricTask.ConfigureAwait(false);
         var url = await urlTask.ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(url.AudioUrl)) throw new NetEaseParseException("无法获取音频直链，可能是版权限制、Cookie 失效或音质不支持。");
+        if (string.IsNullOrWhiteSpace(url.AudioUrl)) return null;
         return detail with
         {
             AudioUrl = url.AudioUrl,
