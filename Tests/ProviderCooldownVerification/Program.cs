@@ -1,6 +1,7 @@
 using System.Reflection;
 using MyParser.Provider.BiliBili.Views;
 using ShiroBot.SDK.Models;
+using Shirobot.Plugin.MyParser;
 
 var managerType = typeof(BiliArticleDocument).Assembly.GetType("Shirobot.Plugin.MyParser.ParseTaskManager", true)!;
 var manager = Activator.CreateInstance(managerType, nonPublic: true)!;
@@ -28,6 +29,46 @@ Check(!Try("telegram", groupA).Blocked, "Matching group IDs on different platfor
 Check(!Try("qq", new Channel("100", ChannelType.Direct)).Blocked, "Direct messages must not share group cooldowns.");
 Check(!Try("qq", groupA, provider: "other").Blocked, "Different providers must remain independent.");
 Check(!Try("qq", groupA, "https://www.bilibili.com/video/BV1JLpY6DEWU").Blocked, "Different works in the same group must pass.");
+
+var urlParser = typeof(BiliArticleDocument).Assembly.GetType("MyParser.Provider.BiliBili.Parsing.BilibiliUrlParser", true)!;
+object? ParseUrl(string method, string url) => urlParser.GetMethod(method)!.Invoke(null, [url]);
+Check((string?)ParseUrl("ExtractStrictBilibiliUrl", """https:\/\/b23.tv\/cPg3uTz""") == "https://b23.tv/cPg3uTz",
+    "Escaped short links must be normalized before redirect resolution.");
+
+var domains = typeof(PluginConfig).Assembly.GetType("Shirobot.Plugin.MyParser.Parsing.ShareLinkDomains", true)!;
+var configureDomains = domains.GetMethod("Configure")!;
+string? ConfiguredLink(string text) => (string?)domains.GetMethod("ExtractConfiguredLink")!.Invoke(null, [text]);
+var domainConfig = new PluginConfig
+{
+    BilibiliLinkDomains = "video.example.org",
+    BilibiliShortLinkDomains = "go.example.org",
+    DouyinShortLinkDomains = "",
+    HeyboxLinkDomains = "box.example.org",
+    WeixinLinkDomains = "channels.example.org",
+};
+try
+{
+    configureDomains.Invoke(null, [domainConfig]);
+    Check(ConfiguredLink("分享 go.example.org/demo") == "https://go.example.org/demo", "A configured bare short link must be recognized.");
+    Check(ConfiguredLink("https://go.example.org.evil.test/demo") is null, "Short domains must match the exact hostname.");
+    Check(ConfiguredLink("https://v.douyin.com/demo") is null, "Disabling a short subdomain must not fall through to the parent domain.");
+    Check(ConfiguredLink("https://www.douyin.com/video/1234567890123456") is not null, "Disabling a short domain must not disable the main domain.");
+    Check(ConfiguredLink("https://b23.tv/demo") is null && ConfiguredLink("https://www.bilibili.com/video/BV1YSsG69Exn/") is null,
+        "Replacing Bilibili domains must remove the former defaults.");
+    Check(ParseUrl("ClassifyLink", "https://video.example.org/video/BV1YSsG69Exn/")?.ToString() == "Video",
+        "Bilibili route classification must honor the configured main domain.");
+    var assembly = typeof(BiliArticleDocument).Assembly;
+    Check((bool)assembly.GetType("MyParser.Provider.Heybox.Parsing.HeyboxUrlMatcher", true)!
+        .GetMethod("ContainsHeyboxUrl")!.Invoke(null, ["https://m.box.example.org/bbs/link/abc"])!,
+        "Heybox route matching must honor the configured main domain and its subdomains.");
+    Check((bool)assembly.GetType("MyParser.Provider.WeixinChannels.Parsing.WeixinChannelsUrlMatcher", true)!
+        .GetMethod("ContainsWeixinChannelsUrl")!.Invoke(null, ["https://channels.example.org/sph/abc"])!,
+        "Weixin Channels route matching must honor the configured main domain.");
+}
+finally
+{
+    domains.GetMethod("Reset")!.Invoke(null, null);
+}
 
 var accepted = 0;
 Parallel.For(0, 32, _ =>

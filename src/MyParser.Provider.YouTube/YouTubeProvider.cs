@@ -65,24 +65,15 @@ internal sealed partial class YouTubeParseProvider(PluginConfig config) : IParse
 
     private static string? TryExtractVideoId(string text)
     {
-        foreach (Match match in LinkRegex().Matches(text))
+        foreach (var uri in ShareLinkDomains.EnumerateLinks(text))
         {
-            var candidate = match.Value.Trim().TrimEnd('，', '。', ',', '.', ')', '）', ']', '】');
-            if (!candidate.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-                && !candidate.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-            {
-                candidate = "https://" + candidate;
-            }
-
-            if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri)
-                || !IsSupportedYouTubeHost(uri.Host)) continue;
-
             var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
             string? id = null;
-            if (string.Equals(uri.Host, "youtu.be", StringComparison.OrdinalIgnoreCase))
+            if (ShareLinkDomains.IsShortHost(SharePlatform.YouTube, uri.IdnHost))
             {
                 id = segments.FirstOrDefault();
             }
+            else if (!ShareLinkDomains.IsSiteHost(SharePlatform.YouTube, uri.IdnHost)) continue;
             else if (segments.Length >= 2 && segments[0] is "shorts" or "embed" or "live")
             {
                 id = segments[1];
@@ -98,9 +89,6 @@ internal sealed partial class YouTubeParseProvider(PluginConfig config) : IParse
         return null;
     }
 
-    private static bool IsSupportedYouTubeHost(string host) => host.ToLowerInvariant() is
-        "youtu.be" or "youtube.com" or "www.youtube.com" or "m.youtube.com" or "music.youtube.com";
-
     private static string? GetQueryValue(string query, string key)
     {
         foreach (var part in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
@@ -112,9 +100,6 @@ internal sealed partial class YouTubeParseProvider(PluginConfig config) : IParse
 
         return null;
     }
-
-    [GeneratedRegex(@"(?<![A-Za-z0-9.-])(?:(?:https?://)?(?:www\.|m\.|music\.)?youtube\.com/[^\s<>\""']+|(?:https?://)?youtu\.be/[^\s<>\""']+)", RegexOptions.IgnoreCase)]
-    private static partial Regex LinkRegex();
 
     [GeneratedRegex(@"^[A-Za-z0-9_-]{11}$")]
     private static partial Regex VideoIdRegex();

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Shirobot.Plugin.MyParser.Parsing;
 
 namespace MyParser.Provider.Douyin.Parsing;
 
@@ -15,7 +16,7 @@ internal static partial class DouyinUrlParser
     {
         if (Uri.TryCreate(input.Trim(), UriKind.Absolute, out var uri))
         {
-            if (uri.Scheme is not ("http" or "https") || !IsDouyinHost(uri.Host)) return null;
+            if (uri.Scheme is not ("http" or "https") || !ShareLinkDomains.IsSiteHost(SharePlatform.Douyin, uri.IdnHost)) return null;
 
             foreach (var pattern in AwemeIdPatterns())
             {
@@ -43,12 +44,6 @@ internal static partial class DouyinUrlParser
 
         return null;
     }
-
-    private static bool IsDouyinHost(string host) =>
-        string.Equals(host, "douyin.com", StringComparison.OrdinalIgnoreCase)
-        || host.EndsWith(".douyin.com", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(host, "iesdouyin.com", StringComparison.OrdinalIgnoreCase)
-        || host.EndsWith(".iesdouyin.com", StringComparison.OrdinalIgnoreCase);
 
     private static string? GetQueryValue(string query, string key)
     {

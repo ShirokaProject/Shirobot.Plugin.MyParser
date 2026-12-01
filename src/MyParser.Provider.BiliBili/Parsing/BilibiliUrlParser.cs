@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Shirobot.Plugin.MyParser.Parsing;
 
 namespace MyParser.Provider.BiliBili.Parsing;
 
@@ -46,14 +47,14 @@ internal static partial class BilibiliUrlParser
     private static BilibiliLinkKind ClassifyUri(Uri uri)
     {
         var host = uri.Host;
-        var path = uri.AbsolutePath;
         if (string.Equals(host, "live.bilibili.com", StringComparison.OrdinalIgnoreCase)
-            && LiveRoomPathRegex().IsMatch(path))
+            && LiveRoomPathRegex().IsMatch(uri.AbsolutePath))
         {
             return BilibiliLinkKind.Live;
         }
 
         if (!IsBilibiliWebHost(host)) return BilibiliLinkKind.Unknown;
+        var path = uri.AbsolutePath;
         if (VideoPathRegex().IsMatch(path)) return BilibiliLinkKind.Video;
         if (ArticleOpusPathRegex().IsMatch(path) || ArticleCvidPathRegex().IsMatch(path)) return BilibiliLinkKind.Article;
         if (BangumiEpisodePathRegex().IsMatch(path)
@@ -67,8 +68,7 @@ internal static partial class BilibiliUrlParser
     }
 
     private static bool IsBilibiliWebHost(string host) =>
-        string.Equals(host, "bilibili.com", StringComparison.OrdinalIgnoreCase)
-        || host.EndsWith(".bilibili.com", StringComparison.OrdinalIgnoreCase);
+        ShareLinkDomains.IsSiteHost(SharePlatform.Bilibili, host);
 
     private static string GetIdentitySearchText(string text)
     {
@@ -140,7 +140,7 @@ internal static partial class BilibiliUrlParser
 
     public static bool ContainsBilibiliUrl(string text)
     {
-        return ClassifyLink(text) != BilibiliLinkKind.Unknown || ExtractB23Url(text) is not null;
+        return ClassifyLink(text) != BilibiliLinkKind.Unknown || BilibiliUrlMatcher.ExtractShortUrl(text) is not null;
     }
 
     public static string? ExtractBvid(string text)
@@ -278,11 +278,6 @@ internal static partial class BilibiliUrlParser
             md.Success && long.TryParse(md.Groups[1].Value, out var mediaId) ? mediaId : null);
     }
 
-    public static string? ExtractB23Url(string text)
-    {
-        return BilibiliUrlMatcher.ExtractB23Url(text);
-    }
-
     public static string? ExtractBilibiliUrl(string text)
     {
         var strict = ExtractStrictBilibiliUrl(text);
@@ -303,7 +298,7 @@ internal static partial class BilibiliUrlParser
             return $"https://www.bilibili.com/video/{bvid}/";
         }
 
-        return ExtractB23Url(text);
+        return BilibiliUrlMatcher.ExtractShortUrl(text);
     }
 
     public static long? ExtractAid(string text)
