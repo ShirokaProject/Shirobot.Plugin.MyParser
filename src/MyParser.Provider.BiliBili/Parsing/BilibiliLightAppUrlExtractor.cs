@@ -1,6 +1,7 @@
 using System.Text.Json;
 using ShiroBot.SDK.Models;
 using ShiroBot.Model.QQ;
+using Shirobot.Plugin.MyParser.Parsing;
 
 namespace MyParser.Provider.BiliBili.Parsing;
 
@@ -18,6 +19,9 @@ internal static partial class BilibiliLightAppUrlExtractor
         return parts.Count == 0 ? null : string.Join(' ', parts.Where(i => !string.IsNullOrWhiteSpace(i)));
     }
 
+    internal static string? ExtractCardUrl(QIncomingMessage message) =>
+        message.Segments.OfType<QIncomingLightApp>().SelectMany(ExtractBilibiliUrls).FirstOrDefault();
+
     private static IEnumerable<string> ExtractBilibiliUrls(QIncomingLightApp app)
     {
         if (string.IsNullOrWhiteSpace(app.JsonPayload))
@@ -27,24 +31,60 @@ internal static partial class BilibiliLightAppUrlExtractor
 
         var preferred = new List<string>();
         var all = new List<string>();
+        string? officialUrl = null;
         try
         {
             using var json = JsonDocument.Parse(app.JsonPayload);
-            CollectUrls(json.RootElement, null, preferred, all);
+            if (json.RootElement.ValueKind == JsonValueKind.Object
+                && json.RootElement.TryGetProperty("ark_type", out var arkType)
+                && arkType.ValueKind == JsonValueKind.String
+                && arkType.ValueEquals("miniapp"))
+            {
+                officialUrl = ExtractOfficialMiniAppUrl(json.RootElement);
+            }
+            else
+            {
+                CollectUrls(json.RootElement, null, preferred, all);
+            }
         }
         catch (JsonException)
         {
             all.AddRange(ExtractUrls(app.JsonPayload));
         }
 
-        var source = preferred.Count > 0 ? preferred : all;
-        foreach (var url in source.Distinct(StringComparer.OrdinalIgnoreCase))
+        if (officialUrl is not null)
         {
-            if (BilibiliUrlParser.ContainsBilibiliUrl(url))
-            {
-                yield return url;
-            }
+            yield return officialUrl;
+            yield break;
         }
+
+        var matches = preferred.Where(BilibiliUrlParser.ContainsBilibiliUrl).ToArray();
+        var source = matches.Length > 0 ? matches : all.Where(BilibiliUrlParser.ContainsBilibiliUrl);
+        foreach (var url in source.Distinct(StringComparer.Ordinal))
+        {
+            yield return url;
+        }
+    }
+
+    private static string? ExtractOfficialMiniAppUrl(JsonElement ark)
+    {
+        if (!ark.TryGetProperty("fields", out var fields)
+            || fields.ValueKind != JsonValueKind.Object
+            || !fields.TryGetProperty("jump_url", out var jumpUrl)
+            || jumpUrl.ValueKind != JsonValueKind.String)
+            return null;
+
+        var target = jumpUrl.GetString()?.Trim();
+        if (string.IsNullOrEmpty(target)) return null;
+        if (Uri.TryCreate(target, UriKind.Absolute, out var uri)
+            && (uri.Scheme is "http" or "https")
+            && ShareLinkDomains.IsPlatformHost(SharePlatform.Bilibili, uri.IdnHost))
+            return target;
+
+        if (uri is not null && uri.Scheme == "bilibili" && uri.Host == "video")
+            return BilibiliUrlParser.NormalizeStandaloneVideoId(uri.AbsolutePath.Trim('/'));
+
+        return null;
     }
 
     private static void CollectUrls(JsonElement element, string? propertyName, List<string> preferred, List<string> all)

@@ -1,5 +1,6 @@
 using System.Reflection;
 using MyParser.Provider.BiliBili.Views;
+using ShiroBot.Model.QQ;
 using ShiroBot.SDK.Models;
 using Shirobot.Plugin.MyParser;
 
@@ -43,6 +44,25 @@ Check(!Try("qq", groupA, localizedShare).Blocked, "The first localized link must
 Check(Try("qq", groupA, "https://www.bilibili.com/video/BV1YSsG69Exn/?p=2").Blocked,
     "Localized and canonical links must share a cooldown.");
 
+var lightAppExtractor = typeof(BiliArticleDocument).Assembly
+    .GetType("MyParser.Provider.BiliBili.Parsing.BilibiliLightAppUrlExtractor", true)!
+    .GetMethod("ExtractParseText")!;
+string? ExtractCard(string payload) => (string?)lightAppExtractor.Invoke(null,
+    [new MessageEvent
+    {
+        Platform = "qq-official", MessageId = "card", Channel = groupA, Sender = new User("sender"),
+        Segments = [new RawSegment("qq-official", "light_app", new QIncomingLightApp("miniapp", payload))],
+    }]);
+Check(ExtractCard("""{"ark_type":"miniapp","fields":{"jump_url":"https://b23.tv/fiXZRMv"}}""") == "https://b23.tv/fiXZRMv",
+    "Official miniapp jump URLs must be extracted.");
+Check(ExtractCard("""{"ark_type":"miniapp","fields":{"jump_url":"bilibili://video/BV1YSsG69Exn"}}""")
+    == "https://www.bilibili.com/video/BV1YSsG69Exn/", "Bilibili video deep links must be normalized.");
+Check(ExtractCard("""{"ark_type":"miniapp","fields":{"source":"哔哩哔哩","preview":"https://qq.ugcimg.cn/cover"}}""") is null,
+    "A preview without a jump address must not be treated as a video link.");
+Check(ExtractCard("""
+    {"app":"com.tencent.miniapp_01","meta":{"detail_1":{"url":"m.q.qq.com/a/s/example",
+      "preview":"https:\/\/qq.ugcimg.cn\/cover","qqdocurl":"https:\/\/bili2233.cn\/vJKBsPh"}}}
+    """) == "https://bili2233.cn/vJKBsPh", "Milky miniapps must use the Bilibili share URL, not the QQ wrapper.");
 Check((string?)ParseUrl("ExtractStrictBilibiliUrl", """https:\/\/b23.tv\/cPg3uTz""") == "https://b23.tv/cPg3uTz",
     "Escaped short links must be normalized before redirect resolution.");
 
@@ -61,6 +81,8 @@ try
 {
     configureDomains.Invoke(null, [domainConfig]);
     Check(ConfiguredLink("分享 go.example.org/demo") == "https://go.example.org/demo", "A configured bare short link must be recognized.");
+    Check(ExtractCard("""{"ark_type":"miniapp","fields":{"jump_url":"https://go.example.org/demo"}}""")
+        == "https://go.example.org/demo", "Card links must use the same configured domain list.");
     Check(ConfiguredLink("https://go.example.org.evil.test/demo") is null, "Short domains must match the exact hostname.");
     Check(ConfiguredLink("https://v.douyin.com/demo") is null, "Disabling a short subdomain must not fall through to the parent domain.");
     Check(ConfiguredLink("https://www.douyin.com/video/1234567890123456") is not null, "Disabling a short domain must not disable the main domain.");
