@@ -89,6 +89,9 @@ public sealed class CommentReplyLine
     public string UserName { get; init; } = "未知用户";
     public string Text { get; init; } = string.Empty;
     public bool IsAuthor { get; init; }
+    public Bitmap? Image { get; init; }
+    public bool HasImage => Image is not null;
+    public bool IsGif { get; set; }
 }
 
 public sealed class CommentCardItem
@@ -104,6 +107,7 @@ public sealed class CommentCardItem
     public string Meta { get; init; } = string.Empty;
     public bool HasMeta => !string.IsNullOrWhiteSpace(Meta);
     public string Message { get; init; } = string.Empty;
+    public bool HasMessage => !string.IsNullOrWhiteSpace(Message);
 
     public Bitmap? Image { get; init; }
     public bool HasImage => Image is not null;

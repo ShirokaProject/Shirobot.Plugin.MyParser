@@ -117,12 +117,90 @@ internal sealed class DouyinCommentService(
         var selected = preferWithImages
             ? CommentReplies.SelectPreferringImages(comments, maxCount, comment => comment.ImageUrls.Count > 0)
             : comments.Take(maxCount).ToList();
+        if (replyPreviewCount > 0)
+        {
+            await PopulateReplyPreviewsAsync(
+                selected,
+                result.AwemeId,
+                result.AuthorId,
+                replyPreviewCount,
+                msToken,
+                webId,
+                verifyFp,
+                referer,
+                cancellationToken);
+        }
         var selectedSet = new HashSet<DouyinCommentInfo>(selected);
         var overflow = comments.Where(comment => !selectedSet.Contains(comment)).ToList();
         return new DouyinCommentFetchResult(selected, overflow, cursor, hasMore || overflow.Count > 0);
     }
 
-    private async Task<JsonDocument> FetchPageAsync(
+    private async Task PopulateReplyPreviewsAsync(
+        List<DouyinCommentInfo> comments,
+        string awemeId,
+        string? authorId,
+        int replyPreviewCount,
+        string? msToken,
+        string webId,
+        string? verifyFp,
+        string referer,
+        CancellationToken cancellationToken)
+    {
+        var targets = new List<int>();
+        for (var i = 0; i < comments.Count; i++)
+        {
+            var comment = comments[i];
+            if (comment.ReplyCount > 0 && comment.ReplyPreviews.Count == 0 && !string.IsNullOrWhiteSpace(comment.CommentId))
+            {
+                targets.Add(i);
+            }
+        }
+
+        if (targets.Count == 0) return;
+
+        global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音楼中楼开始补拉: aweme_id={awemeId}, targets={targets.Count}, preview_count={replyPreviewCount}");
+        using var gate = new SemaphoreSlim(2);
+        var tasks = targets.Select(async index =>
+        {
+            var comment = comments[index];
+            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                using var doc = await FetchReplyPageAsync(
+                    awemeId, comment.CommentId, 0, Math.Max(replyPreviewCount, 10), msToken, webId, verifyFp, referer, cancellationToken);
+                var root = doc.RootElement;
+                if (!TryGetProperty(root, "comments", out var items) || items.ValueKind != JsonValueKind.Array)
+                {
+                    global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音楼中楼返回为空: aweme_id={awemeId}, cid={comment.CommentId}");
+                    return;
+                }
+
+                var rawCount = items.GetArrayLength();
+                var previews = items.EnumerateArray()
+                    .Select(item => ParseReplyPreview(item, authorId, comment.CommentId))
+                    .OfType<CommentReplyPreview>()
+                    .Take(replyPreviewCount)
+                    .ToArray();
+                global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音楼中楼解析完成: aweme_id={awemeId}, cid={comment.CommentId}, raw={rawCount}, parsed={previews.Length}");
+                if (previews.Length > 0)
+                {
+                    comments[index] = comment with { ReplyPreviews = previews };
+                }
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested
+                                       && ex is HttpRequestException or IOException or JsonException or DouyinParseException or TaskCanceledException)
+            {
+                global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser 抖音楼中楼获取失败: aweme_id={awemeId}, cid={comment.CommentId}, error={ex.Message}");
+            }
+            finally
+            {
+                gate.Release();
+            }
+        });
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+    }
+
+    private Task<JsonDocument> FetchPageAsync(
         string awemeId,
         long cursor,
         int count,
@@ -133,8 +211,37 @@ internal sealed class DouyinCommentService(
         CancellationToken cancellationToken)
     {
         var query = BuildCommentListQuery(awemeId, cursor, count, msToken, webId, verifyFp);
+        return FetchSignedEndpointAsync("aweme/v1/web/comment/list/", query, referer, cancellationToken);
+    }
+
+    private Task<JsonDocument> FetchReplyPageAsync(
+        string awemeId,
+        string commentId,
+        long cursor,
+        int count,
+        string? msToken,
+        string webId,
+        string? verifyFp,
+        string referer,
+        CancellationToken cancellationToken)
+    {
+        var uifid = GetConfiguredCookie("UIFID")
+                    ?? GetConfiguredCookie("UIFID_TEMP")
+                    ?? guestSession.Get("uifid")
+                    ?? guestSession.Get("uifid_temp")
+                    ?? guestSession.Get("uifidtemp");
+        var query = BuildCommentReplyQuery(awemeId, commentId, cursor, count, msToken, webId, verifyFp, uifid);
+        return FetchSignedEndpointAsync("aweme/v1/web/comment/list/reply/", query, referer, cancellationToken);
+    }
+
+    private async Task<JsonDocument> FetchSignedEndpointAsync(
+        string endpoint,
+        string query,
+        string referer,
+        CancellationToken cancellationToken)
+    {
         var aBogus = ABogusSigner.Sign(query, DouyinConstants.UserAgent);
-        var path = "aweme/v1/web/comment/list/?" + query + "&a_bogus=" + Uri.EscapeDataString(aBogus);
+        var path = endpoint + "?" + query + "&a_bogus=" + Uri.EscapeDataString(aBogus);
         try
         {
             return await GetValidatedPageAsync("https://www.douyin.com/" + path, referer, cancellationToken);
@@ -238,17 +345,45 @@ internal sealed class DouyinCommentService(
             CreateTimeUnixSeconds = GetLong(item, "create_time"),
             IsAuthor = !string.IsNullOrWhiteSpace(authorId)
                        && string.Equals(userSecId, authorId, StringComparison.Ordinal),
-            // 列表接口在 reply_comment 里附带少量楼中楼预览（常见为作者回复），没有就不额外请求。
+            // 列表接口在 reply_comment 里附带少量楼中楼预览（常见为作者回复），没有时再由 PopulateReplyPreviewsAsync 补充。
             ReplyPreviews = replyPreviewCount > 0
                             && TryGetProperty(item, "reply_comment", out var replyItems)
                             && replyItems.ValueKind == JsonValueKind.Array
                 ? replyItems.EnumerateArray()
-                    .Select(reply => ParseComment(reply, authorId))
-                    .OfType<DouyinCommentInfo>()
+                    .Select(reply => ParseReplyPreview(reply, authorId, GetString(item, "cid")))
+                    .OfType<CommentReplyPreview>()
                     .Take(replyPreviewCount)
-                    .Select(reply => new CommentReplyPreview { UserName = reply.UserName, Text = reply.Text, IsAuthor = reply.IsAuthor })
                     .ToArray()
                 : [],
+        };
+    }
+
+    private static CommentReplyPreview? ParseReplyPreview(JsonElement item, string? authorId, string? rootCommentId)
+    {
+        var parsed = ParseComment(item, authorId);
+        if (parsed is null) return null;
+
+        var replyToReplyId = GetString(item, "reply_to_reply_id");
+        var isNestedSubReply = !string.IsNullOrWhiteSpace(replyToReplyId)
+                               && replyToReplyId != "0"
+                               && !string.Equals(replyToReplyId, rootCommentId, StringComparison.Ordinal);
+        var replyToUser = GetString(item, "reply_to_username");
+        if (string.IsNullOrWhiteSpace(replyToUser)
+            && TryGetProperty(item, "reply_to_user_info", out var replyToUserInfo))
+        {
+            replyToUser = GetString(replyToUserInfo, "nickname");
+        }
+
+        var text = isNestedSubReply && !string.IsNullOrWhiteSpace(replyToUser)
+            ? $"回复 @{replyToUser.Trim()}：{parsed.Text}"
+            : parsed.Text;
+
+        return new CommentReplyPreview
+        {
+            UserName = parsed.UserName,
+            Text = text,
+            IsAuthor = parsed.IsAuthor,
+            ImageUrl = parsed.ImageUrls.FirstOrDefault(),
         };
     }
 
