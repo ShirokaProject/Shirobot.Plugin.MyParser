@@ -53,8 +53,14 @@ public static class CommentCardLoader
         var likes = block.Attributes.GetValueOrDefault("likes", "0");
         return new CommentCardItem
         {
+            Floor = index + 1,
             Avatar = avatar,
             Image = image,
+            IsGif = !string.IsNullOrWhiteSpace(block.Attributes.GetValueOrDefault("gif_url"))
+                    || !string.IsNullOrWhiteSpace(block.Attributes.GetValueOrDefault("gif_urls"))
+                    || (block.Attributes.GetValueOrDefault("image_url") is { Length: > 0 } imgUrl
+                        && (imgUrl.Contains(".gif", StringComparison.OrdinalIgnoreCase)
+                            || imgUrl.Contains("sc=sticker_heif", StringComparison.OrdinalIgnoreCase))),
             UserName = string.IsNullOrWhiteSpace(block.Caption) ? "未知用户" : block.Caption.Trim(),
             IsAuthor = string.Equals(block.Attributes.GetValueOrDefault("is_author"), bool.TrueString, StringComparison.OrdinalIgnoreCase),
             Meta = string.Join(" · ", new[] { timeText, location }.Where(value => !string.IsNullOrWhiteSpace(value))),

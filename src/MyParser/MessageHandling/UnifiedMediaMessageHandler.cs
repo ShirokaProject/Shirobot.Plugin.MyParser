@@ -196,23 +196,51 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
 
     private void RegisterCommentCardInteractions(MessageEvent message, string cardMessageId, ParsedMedia media)
     {
+        RegisterCommentFloorReply(message, cardMessageId, media);
         RegisterCommentImagesReply(message, cardMessageId, media);
         RegisterCommentGifReply(message, cardMessageId, media);
         RegisterCommentPaginationReply(message, cardMessageId, media);
     }
 
+    private void RegisterCommentFloorReply(MessageEvent message, string cardMessageId, ParsedMedia media)
+    {
+        if (BotContext?.Message is null) return;
+        var allComments = media.Content
+            .Where(block => block.Attributes.GetValueOrDefault("category") == "comment")
+            .Take(30)
+            .ToArray();
+        if (allComments.Length == 0) return;
+
+        _contentReplies.Register(BotContext.Message, message, cardMessageId, TimeSpan.FromMinutes(60), async reply =>
+        {
+            var floors = ParseRequestedFloors(reply.GetPlainText());
+            BotLog.Info($"MyParser 开始处理评论楼层取图请求: media_id={media.MediaId}, floors={string.Join(',', floors)}, total={allComments.Length}, target={cardMessageId}");
+            var validFloors = floors.Where(f => f >= 1 && f <= allComments.Length).ToArray();
+            if (validFloors.Length == 0)
+            {
+                await ReplyAsync(reply, $"当前页共 {allComments.Length} 条评论，请回复 1~{allComments.Length} 的楼层号。").ConfigureAwait(false);
+                return;
+            }
+
+            var selected = validFloors.Select(f => allComments[f - 1]).ToArray();
+            var mediaComments = selected.Where(block => SelectCommentImageUrls(block).Count > 0).ToArray();
+            await SendCommentMediaDirectlyAsync(reply, media, mediaComments, SelectCommentImageUrls,
+                "comment_floor", includeText: false, emptyMessage: "该楼层没有图片或 GIF。", CancellationToken.None).ConfigureAwait(false);
+        }, IsFloorReplyKeyword);
+    }
+
     private void RegisterCommentImagesReply(MessageEvent message, string cardMessageId, ParsedMedia media)
     {
+        if (BotContext?.Message is null) return;
         var comments = media.Content.Where(block => block.Attributes.GetValueOrDefault("category") == "comment"
             && SelectCommentImageUrls(block).Count > 0).Take(30).ToArray();
         if (comments.Length == 0) return;
-        ForwardSender.RegisterReplyFor(message, cardMessageId, (reply, cancellationToken) =>
+        _contentReplies.Register(BotContext.Message, message, cardMessageId, TimeSpan.FromMinutes(60), async reply =>
         {
             BotLog.Info($"MyParser 开始处理评论原图请求: media_id={media.MediaId}, count={comments.Length}, target={cardMessageId}");
-            return BuildCommentMediaPackageAsync(reply, media, comments,
-                SelectCommentImageUrls,
-                "评论区图片", "评论区图片", "comment_original", cancellationToken);
-        });
+            await SendCommentMediaDirectlyAsync(reply, media, comments, SelectCommentImageUrls,
+                "comment_original", includeText: true, emptyMessage: "当前页评论区没有图片。", CancellationToken.None).ConfigureAwait(false);
+        }, text => text.Trim() == ForwardFallbackSender.ReplyKeyword);
     }
 
     private void RegisterCommentGifReply(MessageEvent message, string cardMessageId, ParsedMedia media)
@@ -226,22 +254,8 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         _contentReplies.Register(BotContext.Message, message, cardMessageId, TimeSpan.FromMinutes(30), async reply =>
         {
             BotLog.Info($"MyParser 开始处理评论 GIF 请求: media_id={media.MediaId}, gif_count={gifComments.Length}, target={cardMessageId}");
-            if (gifComments.Length == 0)
-            {
-                await ReplyAsync(reply, "当前页评论区没有 GIF 动图。").ConfigureAwait(false);
-                return;
-            }
-            try
-            {
-                var package = await BuildCommentMediaPackageAsync(reply, media, gifComments,
-                    SelectCommentGifUrls, "评论区 GIF", "评论区 GIF", "comment_gif", CancellationToken.None).ConfigureAwait(false);
-                if (package is not null)
-                    await ForwardSender.SendAsync(reply, package with { ReplyOnDemand = false }, CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                BotLog.Warning($"MyParser 评论 GIF 下载失败: media_id={media.MediaId}, error={ex.Message}");
-            }
+            await SendCommentMediaDirectlyAsync(reply, media, gifComments, SelectCommentGifUrls,
+                "comment_gif", includeText: false, emptyMessage: "当前页评论区没有 GIF 动图。", CancellationToken.None).ConfigureAwait(false);
         }, IsGifReplyKeyword);
     }
 
@@ -345,55 +359,78 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         return block with { Attributes = attributes };
     }
 
-    private async Task<ForwardPackage?> BuildCommentMediaPackageAsync(
+    private async Task SendCommentMediaDirectlyAsync(
         MessageEvent reply,
         ParsedMedia media,
         IReadOnlyList<MediaContentBlock> comments,
         Func<MediaContentBlock, IReadOnlyList<string>> selectUrls,
-        string title,
-        string promptSuffix,
         string filePrefix,
+        bool includeText,
+        string emptyMessage,
         CancellationToken cancellationToken)
     {
+        if (comments.Count == 0)
+        {
+            await ReplyAsync(reply, emptyMessage).ConfigureAwait(false);
+            return;
+        }
+
         using var gate = new SemaphoreSlim(4);
-        var nodes = await Task.WhenAll(comments.Select(async (block, index) =>
+        var items = await Task.WhenAll(comments.Select(async (block, index) =>
         {
             var urls = selectUrls(block);
-            if (urls.Count == 0) return null;
+            if (urls.Count == 0) return Array.Empty<(string? Caption, string Uri)>();
             await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                var segments = new List<MessageSegment>();
                 var name = string.IsNullOrWhiteSpace(block.Caption) ? media.ProviderName : block.Caption!;
-                if (!string.IsNullOrWhiteSpace(block.Text)) segments.Add(new TextSegment($"{name}：{block.Text!.Trim()}"));
-                var imageCount = 0;
+                var text = block.Text?.Trim();
+                var caption = includeText && !string.IsNullOrWhiteSpace(text) && text is not ("[图片]" or "[表情]")
+                    ? $"{name}：{text}"
+                    : null;
+                var results = new List<(string? Caption, string Uri)>(urls.Count);
                 for (var i = 0; i < urls.Count; i++)
                 {
                     var image = await HostServices.BuildProviderImageAsync(new ProviderImageBuildRequest(
                         media.ProviderName, urls[i], media.SourceUrl, $"{media.ProviderId}_{media.MediaId}_{filePrefix}_{index:D2}_{i:D2}",
                         request => ApplyHeaders(request, GetImageHeaders(media)), PersistLocalFile: false), cancellationToken).ConfigureAwait(false);
                     if (string.IsNullOrWhiteSpace(image.Uri)) continue;
-                    segments.Add(new ImageSegment(image.Uri));
-                    imageCount++;
+                    results.Add((i == 0 ? caption : null, image.Uri));
                 }
-                return imageCount == 0 ? null : new OutgoingForwardedMessage(reply.Sender.Id, name, segments);
+                return results.ToArray();
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 BotLog.Warning($"MyParser 评论媒体下载失败: media_id={media.MediaId}, index={index}, error={ex.Message}");
-                return null;
+                return Array.Empty<(string? Caption, string Uri)>();
             }
             finally { gate.Release(); }
         })).ConfigureAwait(false);
-        var content = nodes.OfType<OutgoingForwardedMessage>().ToArray();
-        return content.Length == 0 ? null : new ForwardPackage(content, title)
+
+        var flat = items.SelectMany(batch => batch).Take(30).ToArray();
+        if (flat.Length == 0)
         {
-            Preview = content.Take(4).Select(node => node.SenderName + "：[图片]").ToArray(),
-            Summary = $"共 {content.Length} 条", Prompt = $"{media.ProviderName}{promptSuffix}",
-            ProviderId = media.ProviderId, MediaId = media.MediaId + $"_{filePrefix}",
-            Platform = media.ProviderId.StartsWith("bilibili", StringComparison.Ordinal) ? MediaCardPlatform.Bilibili
-                : media.ProviderId == "douyin" ? MediaCardPlatform.Douyin : null,
-        };
+            await ReplyAsync(reply, emptyMessage).ConfigureAwait(false);
+            return;
+        }
+
+        var sentCount = 0;
+        foreach (var (caption, uri) in flat)
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(caption))
+                    await HostServices.SendSegmentsAsync(reply, [new TextSegment(caption), new ImageSegment(uri)]).ConfigureAwait(false);
+                else
+                    await SendImageAsync(reply, new ImageSegment(uri)).ConfigureAwait(false);
+                sentCount++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                BotLog.Warning($"MyParser 评论媒体发送失败: media_id={media.MediaId}, index={sentCount}, error={ex.Message}");
+            }
+        }
+        BotLog.Info($"MyParser 评论媒体直发完成: media_id={media.MediaId}, prefix={filePrefix}, sent={sentCount}/{flat.Length}");
     }
 
     private static IReadOnlyList<string> SelectCommentImageUrls(MediaContentBlock block)
@@ -457,6 +494,25 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         var value = text.Trim();
         return value.Equals("全部", StringComparison.OrdinalIgnoreCase)
             || value.Equals("all", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsFloorReplyKeyword(string text) => ParseRequestedFloors(text).Count > 0;
+
+    private static IReadOnlyList<int> ParseRequestedFloors(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return [];
+        var tokens = text.Trim().Split([' ', '\t', ',', '，', '、', '/'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length == 0 || tokens.Length > 10) return [];
+        var floors = new List<int>(tokens.Length);
+        foreach (var raw in tokens)
+        {
+            var token = raw.TrimStart('#');
+            if (token.EndsWith('楼')) token = token[..^1];
+            else if (token.EndsWith('f') || token.EndsWith('F')) token = token[..^1];
+            if (!int.TryParse(token, out var floor) || floor <= 0) return [];
+            if (!floors.Contains(floor)) floors.Add(floor);
+        }
+        return floors;
     }
 
     private async Task<string?> PrepareCommentsCardAsync(ParsedMedia media, CancellationToken cancellationToken)

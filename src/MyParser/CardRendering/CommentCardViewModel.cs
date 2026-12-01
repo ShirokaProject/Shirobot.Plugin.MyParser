@@ -37,6 +37,19 @@ public sealed class CommentCardViewModel
     public bool HasCountText => !string.IsNullOrWhiteSpace(CountText);
     /// <summary>评论里有图片时，底部提示「回复 原图 获取评论图片」。</summary>
     public bool HasImageHint => Comments.Any(comment => comment.Image is not null);
+    public bool HasGif { get; init; }
+    public bool HasMoreComments { get; init; }
+    public bool HasActionHint => HasImageHint || HasGif || HasMoreComments;
+    public string ActionHintText
+    {
+        get
+        {
+            var actions = new List<string>(2);
+            if (HasImageHint || HasGif) actions.Add("#楼层(如 1) 取原图/GIF");
+            if (HasMoreComments) actions.Add("下一页/全部");
+            return actions.Count == 0 ? string.Empty : "回复 " + string.Join(" · ", actions);
+        }
+    }
 
     /// <summary>点赞图标：B 站用竖拇指，抖音用爱心。</summary>
     public string LikeIcon => Platform.IsDouyin ? MediaCardIcons.Heart : MediaCardIcons.ThumbUp;
@@ -80,6 +93,9 @@ public sealed class CommentReplyLine
 
 public sealed class CommentCardItem
 {
+    public int Floor { get; init; }
+    public string FloorText => Floor > 0 ? $"#{Floor}" : string.Empty;
+    public bool HasFloor => Floor > 0;
     public Bitmap? Avatar { get; init; }
     public bool HasAvatar => Avatar is not null;
     public string UserName { get; init; } = "未知用户";
@@ -91,6 +107,7 @@ public sealed class CommentCardItem
 
     public Bitmap? Image { get; init; }
     public bool HasImage => Image is not null;
+    public bool IsGif { get; init; }
 
     public string LikeText { get; init; } = "0";
     public bool HasLikes => LikeText is not ("" or "0");

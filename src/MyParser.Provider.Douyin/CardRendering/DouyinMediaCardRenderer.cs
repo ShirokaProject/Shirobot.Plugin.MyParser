@@ -116,6 +116,9 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
                 CountText = $"热评 {comments.Count}",
                 SourceMeta = long.TryParse(total, out var totalCount) && totalCount > 0
                     ? $"共 {MediaCardViewModel.FormatCount(total)} 条评论" : string.Empty,
+                HasGif = blocks.Any(block => !string.IsNullOrWhiteSpace(block.Attributes.GetValueOrDefault("gif_url"))
+                    || !string.IsNullOrWhiteSpace(block.Attributes.GetValueOrDefault("gif_urls"))),
+                HasMoreComments = string.Equals(media.Attributes.GetValueOrDefault("comment_has_more"), bool.TrueString, StringComparison.OrdinalIgnoreCase),
                 Comments = comments,
             };
             return await context.HostServices.RenderCardUriAsync<CommentCard>(model, media.ProviderId, media.MediaId, cancellationToken).ConfigureAwait(false);
