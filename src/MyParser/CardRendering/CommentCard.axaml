@@ -113,8 +113,13 @@
                                             <!-- 昵称 + 作者标 / 点赞 -->
                                             <Grid ColumnDefinitions="*,Auto" MinHeight="16">
                                                 <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                    <Border IsVisible="{Binding HasFloor}" CornerRadius="5" Padding="4.5,1"
+                                                            Background="{DynamicResource PanelBg}" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0.75"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding FloorText}" Foreground="{DynamicResource TextMeta}" FontSize="8.5" FontWeight="SemiBold" />
+                                                    </Border>
                                                     <TextBlock Text="{Binding UserName}" Foreground="{DynamicResource TextName}"
-                                                               FontSize="11" FontWeight="SemiBold" MaxWidth="160"
+                                                               FontSize="11" FontWeight="SemiBold" MaxWidth="135"
                                                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                                     <Border IsVisible="{Binding IsAuthor}" CornerRadius="5" Padding="4.5,1"
                                                             VerticalAlignment="Center">
@@ -139,11 +144,17 @@
                                                        FontSize="11.5" LineHeight="17.5" TextWrapping="Wrap"
                                                        MaxLines="12" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
 
-                                            <!-- 评论图片：保持原比例，最大 168 -->
+                                            <!-- 评论图片：保持原比例，最大 168；GIF 右上角标注 -->
                                             <Border IsVisible="{Binding HasImage}" CornerRadius="8" ClipToBounds="True"
                                                     HorizontalAlignment="Left" Margin="0,7,0,0"
                                                     BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0.75">
-                                                <Image Source="{Binding Image}" Stretch="Uniform" MaxWidth="168" MaxHeight="168" />
+                                                <Panel>
+                                                    <Image Source="{Binding Image}" Stretch="Uniform" MaxWidth="168" MaxHeight="168" />
+                                                    <Border IsVisible="{Binding IsGif}" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                            Margin="5" Padding="5,1.5" CornerRadius="6" Background="#A6000000">
+                                                        <TextBlock Text="GIF" Foreground="#FFFFFF" FontSize="8" FontWeight="Bold" />
+                                                    </Border>
+                                                </Panel>
                                             </Border>
 
                                             <!-- 时间 · 属地（左），回复数（右，与点赞对齐） -->
@@ -203,18 +214,18 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
-                <!-- ===== 底部：（回复原图提示）平台徽标 + 说明 / 署名 ===== -->
-                <Grid ColumnDefinitions="Auto,*" Margin="2,0">
+                <!-- ===== 底部：（回复交互提示）平台徽标 + 说明 / 署名 ===== -->
+                <Grid ColumnDefinitions="*,Auto" Margin="2,0">
                     <StackPanel Spacing="7" VerticalAlignment="Bottom">
-                    <!-- 评论里有图片时：回复卡片「原图」获取评论图片原图 -->
-                    <Border IsVisible="{Binding HasImageHint}" HorizontalAlignment="Left"
+                    <!-- 评论里有图片 / GIF / 可翻页时：提示回复关键词 -->
+                    <Border IsVisible="{Binding HasActionHint}" HorizontalAlignment="Left"
                             Background="{DynamicResource PanelBg}" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1"
                             CornerRadius="10" Padding="7,3,9,3">
                         <StackPanel Orientation="Horizontal" Spacing="4">
                             <Path Data="{Binding Source={x:Static vm:MediaCardIcons.Image}, Converter={x:Static vm:MediaCardGeometryConverter.Instance}}"
                                   Fill="{Binding AccentGradient}" Stretch="Uniform" Width="10" Height="10" VerticalAlignment="Center" />
-                            <TextBlock Text="回复 原图 获取评论图片" Foreground="{DynamicResource TextMeta}" FontSize="9"
-                                       FontWeight="Medium" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding ActionHintText}" Foreground="{DynamicResource TextMeta}" FontSize="9"
+                                       FontWeight="Medium" VerticalAlignment="Center" TextWrapping="Wrap" />
                         </StackPanel>
                     </Border>
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">

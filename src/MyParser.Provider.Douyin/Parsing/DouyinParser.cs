@@ -46,6 +46,18 @@ public sealed class DouyinParser : IParserHttpClientAccessor, IDisposable
         return _parseService.ParseAsync(text, cancellationToken);
     }
 
+    internal Task<DouyinCommentFetchResult> FetchCommentsPageAsync(
+        string awemeId,
+        string? authorId,
+        string? sourceUrl,
+        bool isGallery,
+        long cursor,
+        int count,
+        CancellationToken cancellationToken = default)
+    {
+        return _parseService.FetchCommentsPageAsync(awemeId, authorId, sourceUrl, isGallery, cursor, count, cancellationToken);
+    }
+
     public static bool ContainsDouyinUrl(string text) => DouyinUrlParser.ContainsDouyinUrl(text);
 
     public static string? ExtractDouyinUrl(string text) => DouyinUrlParser.ExtractDouyinUrl(text);

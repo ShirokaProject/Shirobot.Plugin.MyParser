@@ -177,10 +177,18 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
         try
         {
             var commentService = new DouyinCommentService(http, _guestSession, _msTokenProvider);
-            var comments = await commentService.FetchAsync(result, requestedCount, cancellationToken,
+            var fetched = await commentService.FetchWithCursorAsync(result, requestedCount, cancellationToken,
                 Math.Clamp(config.CommentReplyPreviewCount, 0, 3), config.PreferCommentsWithImages);
-            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音评论解析完成: aweme_id={result.AwemeId}, requested={requestedCount}, parsed={comments.Count}, with_images={comments.Count(comment => comment.ImageUrls.Count > 0)}, total_images={comments.Sum(comment => comment.ImageUrls.Count)}");
-            return result with { Comments = comments };
+            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音评论解析完成: aweme_id={result.AwemeId}, requested={requestedCount}, parsed={fetched.Comments.Count}, has_more={fetched.HasMore}, next_cursor={fetched.NextCursor}, with_images={fetched.Comments.Count(comment => comment.ImageUrls.Count > 0)}, with_gifs={fetched.Comments.Count(comment => !string.IsNullOrWhiteSpace(comment.GifUrl))}");
+            var pageComments = fetched.Comments.Take(30).ToList();
+            var overflow = fetched.Comments.Skip(30).Concat(fetched.OverflowComments).ToList();
+            return result with
+            {
+                Comments = pageComments,
+                OverflowComments = overflow,
+                CommentNextCursor = fetched.NextCursor,
+                CommentHasMore = fetched.HasMore || overflow.Count > 0,
+            };
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested
                                    && ex is HttpRequestException or IOException or JsonException or DouyinParseException or TaskCanceledException)
@@ -188,6 +196,32 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
             global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser 抖音评论获取失败，继续发送作品: aweme_id={result.AwemeId}, error={ex.Message}");
             return result;
         }
+    }
+
+    internal async Task<DouyinCommentFetchResult> FetchCommentsPageAsync(
+        string awemeId,
+        string? authorId,
+        string? sourceUrl,
+        bool isGallery,
+        long cursor,
+        int count,
+        CancellationToken cancellationToken)
+    {
+        var stub = new DouyinParseResult
+        {
+            AwemeId = awemeId,
+            AuthorId = authorId,
+            SourceUrl = sourceUrl,
+            Images = isGallery ? [new DouyinImageInfo { Url = string.Empty }] : [],
+        };
+        var commentService = new DouyinCommentService(http, _guestSession, _msTokenProvider);
+        return await commentService.FetchWithCursorAsync(
+            stub,
+            Math.Clamp(count, 1, 30),
+            cancellationToken,
+            Math.Clamp(config.CommentReplyPreviewCount, 0, 3),
+            preferWithImages: false,
+            startCursor: cursor);
     }
 
     private static bool IsLiveUrl(string url)
