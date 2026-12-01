@@ -75,11 +75,13 @@ internal sealed class ProviderReactionService(IBotContext context)
             || string.IsNullOrWhiteSpace(message.Channel.Id)
             || string.IsNullOrWhiteSpace(message.MessageId)) return false;
 
+        var api = context.GetAdapterExtension<IQGroupApi>();
+        if (api is null || (api.Capabilities & QGroupCapabilities.Reaction) == 0) return false;
+
+        groupApi = api;
         groupId = message.Channel.Id;
         messageSeq = message.MessageId;
-
-        groupApi = context.GetAdapterExtension<IQGroupApi>()!;
-        return groupApi is not null;
+        return true;
     }
 
     private static bool IsAlreadyReactedError(Exception ex)
