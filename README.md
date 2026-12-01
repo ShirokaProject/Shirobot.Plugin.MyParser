@@ -1,6 +1,6 @@
 # Shirobot.Plugin.MyParser
 
-<p align="center"><img src="./Assets/icon.png" alt="MyParser" width="480" /></p>
+<p align="center"><img src="./Assets/icon.png" alt="MyParser" width="300" /></p>
 
 [ShiroBot](https://github.com/ShirokaProject/ShiroBot) 的多平台链接解析插件，自动识别链接并发送卡片、视频或音频。
 
