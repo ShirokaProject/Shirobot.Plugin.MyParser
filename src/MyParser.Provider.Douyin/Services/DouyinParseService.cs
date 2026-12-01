@@ -180,11 +180,14 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
             var fetched = await commentService.FetchWithCursorAsync(result, requestedCount, cancellationToken,
                 Math.Clamp(config.CommentReplyPreviewCount, 0, 3), config.PreferCommentsWithImages);
             global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音评论解析完成: aweme_id={result.AwemeId}, requested={requestedCount}, parsed={fetched.Comments.Count}, has_more={fetched.HasMore}, next_cursor={fetched.NextCursor}, with_images={fetched.Comments.Count(comment => comment.ImageUrls.Count > 0)}, with_gifs={fetched.Comments.Count(comment => !string.IsNullOrWhiteSpace(comment.GifUrl))}");
+            var pageComments = fetched.Comments.Take(30).ToList();
+            var overflow = fetched.Comments.Skip(30).Concat(fetched.OverflowComments).ToList();
             return result with
             {
-                Comments = fetched.Comments,
+                Comments = pageComments,
+                OverflowComments = overflow,
                 CommentNextCursor = fetched.NextCursor,
-                CommentHasMore = fetched.HasMore,
+                CommentHasMore = fetched.HasMore || overflow.Count > 0,
             };
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested

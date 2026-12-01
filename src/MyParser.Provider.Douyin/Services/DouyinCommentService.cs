@@ -11,6 +11,7 @@ namespace MyParser.Provider.Douyin.Services;
 
 internal sealed record DouyinCommentFetchResult(
     List<DouyinCommentInfo> Comments,
+    List<DouyinCommentInfo> OverflowComments,
     long NextCursor,
     bool HasMore);
 
@@ -115,8 +116,10 @@ internal sealed class DouyinCommentService(
 
         var selected = preferWithImages
             ? CommentReplies.SelectPreferringImages(comments, maxCount, comment => comment.ImageUrls.Count > 0)
-            : comments;
-        return new DouyinCommentFetchResult(selected, cursor, hasMore);
+            : comments.Take(maxCount).ToList();
+        var selectedSet = new HashSet<DouyinCommentInfo>(selected);
+        var overflow = comments.Where(comment => !selectedSet.Contains(comment)).ToList();
+        return new DouyinCommentFetchResult(selected, overflow, cursor, hasMore || overflow.Count > 0);
     }
 
     private async Task<JsonDocument> FetchPageAsync(
@@ -200,7 +203,7 @@ internal sealed class DouyinCommentService(
     private static DouyinCommentInfo? ParseComment(JsonElement item, string? authorId, int replyPreviewCount = 0)
     {
         var text = GetString(item, "text")?.Trim();
-        var (imageUrls, gifUrl, hasSticker) = ExtractCommentMedia(item);
+        var (imageUrls, gifUrls, hasSticker) = ExtractCommentMedia(item);
         if (string.IsNullOrWhiteSpace(text) && imageUrls.Count == 0)
         {
             return null;
@@ -228,7 +231,7 @@ internal sealed class DouyinCommentService(
                 : null,
             UserAvatarUrl = avatarUrl,
             ImageUrls = imageUrls,
-            GifUrl = gifUrl,
+            GifUrls = gifUrls,
             IpLabel = GetString(item, "ip_label"),
             LikeCount = GetLong(item, "digg_count"),
             ReplyCount = GetLong(item, "reply_comment_total"),
@@ -249,10 +252,10 @@ internal sealed class DouyinCommentService(
         };
     }
 
-    private static (List<string> ImageUrls, string? GifUrl, bool HasSticker) ExtractCommentMedia(JsonElement item)
+    private static (List<string> ImageUrls, List<string> GifUrls, bool HasSticker) ExtractCommentMedia(JsonElement item)
     {
         var urls = new List<string>();
-        string? gifUrl = null;
+        var gifUrls = new List<string>();
         var hasSticker = false;
 
         if (TryGetProperty(item, "image_list", out var images) && images.ValueKind == JsonValueKind.Array)
@@ -263,9 +266,10 @@ internal sealed class DouyinCommentService(
                     "origin_url", "medium_url", "label_large", "download_url", "image_url", "url_default");
                 if (selectedUrl is null) continue;
                 urls.Add(selectedUrl);
-                if (gifUrl is null && IsGifUrl(selectedUrl))
+                var format = GetString(image, "format") ?? GetString(image, "image_type");
+                if (string.Equals(format, "gif", StringComparison.OrdinalIgnoreCase) || IsGifUrl(selectedUrl))
                 {
-                    gifUrl = selectedUrl;
+                    gifUrls.Add(selectedUrl);
                 }
             }
 
@@ -282,16 +286,23 @@ internal sealed class DouyinCommentService(
         if (TryGetProperty(item, "sticker", out var sticker) && sticker.ValueKind == JsonValueKind.Object)
         {
             var animateUrl = SelectPreferredMediaUrl(sticker, "animate_url");
-            var stickerUrl = animateUrl ?? SelectPreferredMediaUrl(sticker, "static_url", "origin_url", "url_list");
+            var stickerUrl = animateUrl ?? SelectPreferredMediaUrl(sticker, "static_url", "origin_url", "medium_url", "thumbnail_url", "url_list");
             if (stickerUrl is not null)
             {
                 hasSticker = true;
                 urls.Add(stickerUrl);
-                gifUrl ??= animateUrl ?? (IsGifUrl(stickerUrl) ? stickerUrl : null);
+                if (animateUrl is not null)
+                {
+                    gifUrls.Add(animateUrl);
+                }
+                else if (IsGifUrl(stickerUrl))
+                {
+                    gifUrls.Add(stickerUrl);
+                }
             }
         }
 
-        return (urls.Distinct(StringComparer.Ordinal).ToList(), gifUrl, hasSticker);
+        return (urls.Distinct(StringComparer.Ordinal).ToList(), gifUrls.Distinct(StringComparer.Ordinal).ToList(), hasSticker);
     }
 
     private static string? SelectPreferredMediaUrl(JsonElement container, params string[] propertyNames)
@@ -308,7 +319,9 @@ internal sealed class DouyinCommentService(
 
     private static bool IsGifUrl(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri)
-        && uri.AbsolutePath.EndsWith(".gif", StringComparison.OrdinalIgnoreCase);
+        && (uri.AbsolutePath.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)
+            || uri.Query.Contains("sc=sticker_heif", StringComparison.OrdinalIgnoreCase)
+            || uri.Query.Contains("format=gif", StringComparison.OrdinalIgnoreCase));
 
     private static IEnumerable<string> EnumerateCommentImageUrls(JsonElement value)
     {

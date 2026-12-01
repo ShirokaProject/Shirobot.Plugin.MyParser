@@ -1,3 +1,4 @@
+using System.Text.Json;
 using MyParser.Provider.Douyin.Models;
 using MyParser.Provider.Douyin.Infrastructure;
 using Shirobot.Plugin.MyParser.Parsing;
@@ -88,7 +89,9 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IParseProviderWit
                     : [])
                 .ToArray(),
             Attributes = attributes,
-            Content = result.Comments.Select(ToCommentBlock).ToArray(),
+            Content = result.Comments.Select(comment => ToCommentBlock(comment, "comment"))
+                .Concat(result.OverflowComments.Select(comment => ToCommentBlock(comment, "comment_overflow")))
+                .ToArray(),
         };
     }
 
@@ -109,20 +112,20 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IParseProviderWit
             cursor,
             count,
             cancellationToken);
+        var blocks = fetched.Comments.Select(comment => ToCommentBlock(comment, "comment"))
+            .Concat(fetched.OverflowComments.Select(comment => ToCommentBlock(comment, "comment_overflow")))
+            .ToArray();
         return new CommentPageResult(
-            fetched.Comments.Select(ToCommentBlock).ToArray(),
+            blocks,
             fetched.NextCursor,
-            fetched.HasMore);
+            fetched.HasMore || fetched.OverflowComments.Count > 0);
     }
 
-    private static MediaContentBlock ToCommentBlock(DouyinCommentInfo comment) => new()
+    private static MediaContentBlock ToCommentBlock(DouyinCommentInfo comment, string category)
     {
-        Kind = MediaContentKind.Text,
-        Text = comment.Text,
-        Caption = comment.UserName,
-        Attributes = new Dictionary<string, string>
+        var attributes = new Dictionary<string, string>
         {
-            ["category"] = "comment",
+            ["category"] = category,
             ["user_id"] = comment.DisplayUserId ?? comment.UserId ?? string.Empty,
             ["ip"] = comment.IpLabel ?? string.Empty,
             ["likes"] = comment.LikeCount.ToString(),
@@ -133,8 +136,19 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IParseProviderWit
             ["image_url"] = comment.ImageUrls.FirstOrDefault() ?? string.Empty,
             ["gif_url"] = comment.GifUrl ?? string.Empty,
             [CommentReplies.AttributeName] = CommentReplies.Encode(comment.ReplyPreviews),
-        },
-    };
+        };
+        if (comment.ImageUrls.Count > 1)
+            attributes["image_urls"] = JsonSerializer.Serialize(comment.ImageUrls);
+        if (comment.GifUrls.Count > 1)
+            attributes["gif_urls"] = JsonSerializer.Serialize(comment.GifUrls);
+        return new MediaContentBlock
+        {
+            Kind = MediaContentKind.Text,
+            Text = comment.Text,
+            Caption = comment.UserName,
+            Attributes = attributes,
+        };
+    }
 
     public void Dispose() => Parser.Dispose();
 

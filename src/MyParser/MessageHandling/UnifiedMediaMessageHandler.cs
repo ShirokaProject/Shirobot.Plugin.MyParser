@@ -1,5 +1,6 @@
 using System.Net;
 using System.Diagnostics;
+using System.Text.Json;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser.Parsing;
@@ -202,11 +203,11 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
     private void RegisterCommentImagesReply(MessageEvent message, string cardMessageId, ParsedMedia media)
     {
         var comments = media.Content.Where(block => block.Attributes.GetValueOrDefault("category") == "comment"
-            && !string.IsNullOrWhiteSpace(block.Attributes.GetValueOrDefault("image_url"))).Take(30).ToArray();
+            && SelectCommentImageUrls(block).Count > 0).Take(30).ToArray();
         if (comments.Length == 0) return;
         ForwardSender.RegisterReplyFor(message, cardMessageId, (reply, cancellationToken) =>
             BuildCommentMediaPackageAsync(reply, media, comments,
-                block => block.Attributes.GetValueOrDefault("image_url"),
+                SelectCommentImageUrls,
                 "评论区图片", "评论区图片", "comment_original", cancellationToken));
     }
 
@@ -215,7 +216,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         if (BotContext?.Message is null) return;
         var gifComments = media.Content
             .Where(block => block.Attributes.GetValueOrDefault("category") == "comment"
-                && !string.IsNullOrWhiteSpace(SelectCommentGifUrl(block)))
+                && SelectCommentGifUrls(block).Count > 0)
             .Take(30)
             .ToArray();
         _contentReplies.Register(BotContext.Message, message, cardMessageId, TimeSpan.FromMinutes(30), async reply =>
@@ -228,7 +229,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             try
             {
                 var package = await BuildCommentMediaPackageAsync(reply, media, gifComments,
-                    SelectCommentGifUrl, "评论区 GIF", "评论区 GIF", "comment_gif", CancellationToken.None).ConfigureAwait(false);
+                    SelectCommentGifUrls, "评论区 GIF", "评论区 GIF", "comment_gif", CancellationToken.None).ConfigureAwait(false);
                 if (package is not null)
                     await ForwardSender.SendAsync(reply, package with { ReplyOnDemand = false }, CancellationToken.None).ConfigureAwait(false);
             }
@@ -244,57 +245,105 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         if (BotContext?.Message is null || PrimaryProvider is not IProviderCommentPaginator paginator) return;
         _contentReplies.Register(BotContext.Message, message, cardMessageId, TimeSpan.FromMinutes(30), async reply =>
         {
-            var hasMore = string.Equals(media.Attributes.GetValueOrDefault("comment_has_more"), bool.TrueString, StringComparison.OrdinalIgnoreCase);
-            var hasCursor = long.TryParse(media.Attributes.GetValueOrDefault("comment_cursor"), out var cursor) && cursor > 0;
-            if (!hasMore || !hasCursor)
-            {
-                await ReplyAsync(reply, "没有更多评论了。").ConfigureAwait(false);
-                return;
-            }
+            var fetchAll = IsAllCommentsKeyword(reply.GetPlainText());
+            var pageSize = Math.Clamp(Config.DouyinCommentCount, 1, 30);
+            var currentMedia = media;
+            var maxPages = fetchAll ? 10 : 1;
+            var sentAny = false;
+
             try
             {
-                var pageSize = Math.Clamp(Config.DouyinCommentCount, 1, 30);
-                var page = await paginator.FetchCommentsPageAsync(media, cursor, pageSize, CancellationToken.None).ConfigureAwait(false);
-                if (page is null || page.Comments.Count == 0)
+                for (var pageIndex = 0; pageIndex < maxPages; pageIndex++)
                 {
-                    await ReplyAsync(reply, "没有更多评论了。").ConfigureAwait(false);
-                    return;
-                }
+                    var nextMedia = await TryLoadNextCommentPageAsync(paginator, currentMedia, pageSize, CancellationToken.None).ConfigureAwait(false);
+                    if (nextMedia is null)
+                    {
+                        if (!sentAny) await ReplyAsync(reply, "没有更多评论了。").ConfigureAwait(false);
+                        break;
+                    }
 
-                var updatedAttributes = new Dictionary<string, string>(media.Attributes, StringComparer.Ordinal)
-                {
-                    ["comment_cursor"] = page.NextCursor.ToString(),
-                    ["comment_has_more"] = page.HasMore.ToString(),
-                };
-                var nextMedia = media with
-                {
-                    Content = page.Comments.ToArray(),
-                    Attributes = updatedAttributes,
-                };
-                var nextCard = await PrepareCommentsCardAsync(nextMedia, CancellationToken.None).ConfigureAwait(false);
-                if (string.IsNullOrWhiteSpace(nextCard))
-                {
-                    await SendContentAsync(reply, nextMedia, CancellationToken.None).ConfigureAwait(false);
-                    return;
-                }
+                    sentAny = true;
+                    currentMedia = nextMedia;
+                    var nextCard = await PrepareCommentsCardAsync(nextMedia, CancellationToken.None).ConfigureAwait(false);
+                    if (string.IsNullOrWhiteSpace(nextCard))
+                    {
+                        await SendContentAsync(reply, nextMedia, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        var sentNext = await SendImageAsync(reply, new ImageSegment(nextCard)).ConfigureAwait(false);
+                        if (sentNext.IsSuccess && !string.IsNullOrWhiteSpace(sentNext.MessageId))
+                            RegisterCommentCardInteractions(reply, sentNext.MessageId, nextMedia);
+                    }
 
-                var sentNext = await SendImageAsync(reply, new ImageSegment(nextCard)).ConfigureAwait(false);
-                if (sentNext.IsSuccess && !string.IsNullOrWhiteSpace(sentNext.MessageId))
-                    RegisterCommentCardInteractions(reply, sentNext.MessageId, nextMedia);
+                    if (!fetchAll) break;
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                BotLog.Warning($"MyParser 评论翻页失败: media_id={media.MediaId}, cursor={cursor}, error={ex.Message}");
+                BotLog.Warning($"MyParser 评论翻页失败: media_id={media.MediaId}, error={ex.Message}");
                 await ReplyAsync(reply, "评论翻页失败，请稍后再试。").ConfigureAwait(false);
             }
-        }, IsNextPageKeyword);
+        }, text => IsNextPageKeyword(text) || IsAllCommentsKeyword(text));
+    }
+
+    private static async Task<ParsedMedia?> TryLoadNextCommentPageAsync(
+        IProviderCommentPaginator paginator,
+        ParsedMedia media,
+        int pageSize,
+        CancellationToken cancellationToken)
+    {
+        var overflow = media.Content
+            .Where(block => block.Attributes.GetValueOrDefault("category") == "comment_overflow")
+            .ToArray();
+        var hasApiMore = string.Equals(media.Attributes.GetValueOrDefault("comment_has_more"), bool.TrueString, StringComparison.OrdinalIgnoreCase);
+        var hasCursor = long.TryParse(media.Attributes.GetValueOrDefault("comment_cursor"), out var cursor) && cursor > 0;
+
+        if (overflow.Length > 0)
+        {
+            var promoted = overflow.Take(pageSize).Select(PromoteOverflowBlock).ToArray();
+            var remaining = overflow.Skip(pageSize).ToArray();
+            var updatedAttributes = new Dictionary<string, string>(media.Attributes, StringComparer.Ordinal)
+            {
+                ["comment_has_more"] = (remaining.Length > 0 || (hasApiMore && hasCursor)).ToString(),
+            };
+            return media with
+            {
+                Content = promoted.Concat(remaining).ToArray(),
+                Attributes = updatedAttributes,
+            };
+        }
+
+        if (!hasApiMore || !hasCursor) return null;
+        var page = await paginator.FetchCommentsPageAsync(media, cursor, pageSize, cancellationToken).ConfigureAwait(false);
+        if (page is null || page.Comments.Count == 0) return null;
+
+        var nextAttributes = new Dictionary<string, string>(media.Attributes, StringComparer.Ordinal)
+        {
+            ["comment_cursor"] = page.NextCursor.ToString(),
+            ["comment_has_more"] = page.HasMore.ToString(),
+        };
+        return media with
+        {
+            Content = page.Comments.ToArray(),
+            Attributes = nextAttributes,
+        };
+    }
+
+    private static MediaContentBlock PromoteOverflowBlock(MediaContentBlock block)
+    {
+        var attributes = new Dictionary<string, string>(block.Attributes, StringComparer.Ordinal)
+        {
+            ["category"] = "comment",
+        };
+        return block with { Attributes = attributes };
     }
 
     private async Task<ForwardPackage?> BuildCommentMediaPackageAsync(
         MessageEvent reply,
         ParsedMedia media,
         IReadOnlyList<MediaContentBlock> comments,
-        Func<MediaContentBlock, string?> selectUrl,
+        Func<MediaContentBlock, IReadOnlyList<string>> selectUrls,
         string title,
         string promptSuffix,
         string filePrefix,
@@ -303,21 +352,25 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         using var gate = new SemaphoreSlim(4);
         var nodes = await Task.WhenAll(comments.Select(async (block, index) =>
         {
-            var url = selectUrl(block);
-            if (string.IsNullOrWhiteSpace(url)) return null;
+            var urls = selectUrls(block);
+            if (urls.Count == 0) return null;
             await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                var image = await HostServices.BuildProviderImageAsync(new ProviderImageBuildRequest(
-                    media.ProviderName, url, media.SourceUrl, $"{media.ProviderId}_{media.MediaId}_{filePrefix}_{index:D2}",
-                    request => ApplyHeaders(request, GetImageHeaders(media)), PersistLocalFile: false), cancellationToken).ConfigureAwait(false);
-                if (string.IsNullOrWhiteSpace(image.Uri)) return null;
-                // 每条评论一个节点：「昵称：内容」+ 原图/GIF，发送者显示评论者昵称。
-                var name = string.IsNullOrWhiteSpace(block.Caption) ? media.ProviderName : block.Caption!;
                 var segments = new List<MessageSegment>();
+                var name = string.IsNullOrWhiteSpace(block.Caption) ? media.ProviderName : block.Caption!;
                 if (!string.IsNullOrWhiteSpace(block.Text)) segments.Add(new TextSegment($"{name}：{block.Text!.Trim()}"));
-                segments.Add(new ImageSegment(image.Uri));
-                return new OutgoingForwardedMessage(reply.Sender.Id, name, segments);
+                var imageCount = 0;
+                for (var i = 0; i < urls.Count; i++)
+                {
+                    var image = await HostServices.BuildProviderImageAsync(new ProviderImageBuildRequest(
+                        media.ProviderName, urls[i], media.SourceUrl, $"{media.ProviderId}_{media.MediaId}_{filePrefix}_{index:D2}_{i:D2}",
+                        request => ApplyHeaders(request, GetImageHeaders(media)), PersistLocalFile: false), cancellationToken).ConfigureAwait(false);
+                    if (string.IsNullOrWhiteSpace(image.Uri)) continue;
+                    segments.Add(new ImageSegment(image.Uri));
+                    imageCount++;
+                }
+                return imageCount == 0 ? null : new OutgoingForwardedMessage(reply.Sender.Id, name, segments);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -330,24 +383,51 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         return content.Length == 0 ? null : new ForwardPackage(content, title)
         {
             Preview = content.Take(4).Select(node => node.SenderName + "：[图片]").ToArray(),
-            Summary = $"共 {content.Length} 张", Prompt = $"{media.ProviderName}{promptSuffix}",
+            Summary = $"共 {content.Length} 条", Prompt = $"{media.ProviderName}{promptSuffix}",
             ProviderId = media.ProviderId, MediaId = media.MediaId + $"_{filePrefix}",
             Platform = media.ProviderId.StartsWith("bilibili", StringComparison.Ordinal) ? MediaCardPlatform.Bilibili
                 : media.ProviderId == "douyin" ? MediaCardPlatform.Douyin : null,
         };
     }
 
-    private static string? SelectCommentGifUrl(MediaContentBlock block)
+    private static IReadOnlyList<string> SelectCommentImageUrls(MediaContentBlock block)
     {
-        var gifUrl = block.Attributes.GetValueOrDefault("gif_url");
-        if (!string.IsNullOrWhiteSpace(gifUrl)) return gifUrl;
-        var imageUrl = block.Attributes.GetValueOrDefault("image_url");
-        return !string.IsNullOrWhiteSpace(imageUrl)
-               && Uri.TryCreate(imageUrl, UriKind.Absolute, out var uri)
-               && uri.AbsolutePath.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)
-            ? imageUrl
-            : null;
+        var list = DecodeUrlListAttribute(block.Attributes.GetValueOrDefault("image_urls"));
+        if (list.Count > 0) return list;
+        var single = block.Attributes.GetValueOrDefault("image_url");
+        return string.IsNullOrWhiteSpace(single) ? [] : [single];
     }
+
+    private static IReadOnlyList<string> SelectCommentGifUrls(MediaContentBlock block)
+    {
+        var list = DecodeUrlListAttribute(block.Attributes.GetValueOrDefault("gif_urls"));
+        if (list.Count > 0) return list;
+        var gifUrl = block.Attributes.GetValueOrDefault("gif_url");
+        if (!string.IsNullOrWhiteSpace(gifUrl)) return [gifUrl];
+        return SelectCommentImageUrls(block).Where(IsGifMediaUrl).ToArray();
+    }
+
+    private static IReadOnlyList<string> DecodeUrlListAttribute(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try
+        {
+            return (JsonSerializer.Deserialize<List<string>>(json) ?? [])
+                .Where(url => !string.IsNullOrWhiteSpace(url))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static bool IsGifMediaUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && (uri.AbsolutePath.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)
+            || uri.Query.Contains("sc=sticker_heif", StringComparison.OrdinalIgnoreCase)
+            || uri.Query.Contains("format=gif", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsGifReplyKeyword(string text)
     {
@@ -364,6 +444,13 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             || value.Equals("下页", StringComparison.OrdinalIgnoreCase)
             || value.Equals("更多", StringComparison.OrdinalIgnoreCase)
             || value.Equals("next", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsAllCommentsKeyword(string text)
+    {
+        var value = text.Trim();
+        return value.Equals("全部", StringComparison.OrdinalIgnoreCase)
+            || value.Equals("all", StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task<string?> PrepareCommentsCardAsync(ParsedMedia media, CancellationToken cancellationToken)
