@@ -15,8 +15,16 @@ public sealed class NetEaseParseProvider(NetEaseParser parser) : IParseProviderW
 
     public async Task<ParsedMedia> ParseAsync(string text, CancellationToken cancellationToken = default)
     {
-        var result = await Parser.ParseAsync(text, cancellationToken).ConfigureAwait(false);
-        return new ParsedMedia
+        var outcome = await ParseWithResultAsync(text, cancellationToken).ConfigureAwait(false);
+        return outcome.Media ?? throw new NetEaseParseException(outcome.FailureReason ?? "网易云音乐解析失败。");
+    }
+
+    public async Task<ProviderParseResult> ParseWithResultAsync(string text, CancellationToken cancellationToken = default)
+    {
+        var (result, failureReason) = await Parser.ParseAsync(text, cancellationToken).ConfigureAwait(false);
+        if (result is null) return new ProviderParseResult(null, failureReason);
+
+        return new ProviderParseResult(new ParsedMedia
         {
             ProviderId = Id,
             ProviderName = Name,
@@ -37,7 +45,7 @@ public sealed class NetEaseParseProvider(NetEaseParser parser) : IParseProviderW
                 ["lyrics"] = result.Lyric ?? string.Empty, ["translated_lyrics"] = result.TranslatedLyric ?? string.Empty,
                 ["duration_ms"] = result.DurationMs?.ToString() ?? string.Empty,
             },
-        };
+        });
     }
 
     public void Dispose() => Parser.Dispose();

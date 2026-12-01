@@ -37,8 +37,15 @@ public abstract class ProviderMessageHandlerBase(ProviderMessageHandlerContext c
         await ReactAsync(message, "351", ReactionPlatformName).ConfigureAwait(false);
         try
         {
-            var media = await NetworkRetry.ExecuteAsync(token => PrimaryProvider.ParseAsync(text, token),
+            var result = await NetworkRetry.ExecuteAsync(token => PrimaryProvider.ParseWithResultAsync(text, token),
                 Config.NetworkRetryCount, cancellationToken).ConfigureAwait(false);
+            if (result.Media is not { } media)
+            {
+                await ReactAsync(message, "9", ReactionPlatformName).ConfigureAwait(false);
+                await ReportFailureAsync(message, ProviderFailureKind.Parse, diagnosticContext: result.FailureReason).ConfigureAwait(false);
+                return;
+            }
+
             await PresentAsync(message, media, silentProviderMismatch, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
