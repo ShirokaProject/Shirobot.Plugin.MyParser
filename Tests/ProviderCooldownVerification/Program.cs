@@ -63,6 +63,58 @@ Check(ExtractCard("""
     {"app":"com.tencent.miniapp_01","meta":{"detail_1":{"url":"m.q.qq.com/a/s/example",
       "preview":"https:\/\/qq.ugcimg.cn\/cover","qqdocurl":"https:\/\/bili2233.cn\/vJKBsPh"}}}
     """) == "https://bili2233.cn/vJKBsPh", "Milky miniapps must use the Bilibili share URL, not the QQ wrapper.");
+
+var pluginAssembly = typeof(BiliArticleDocument).Assembly;
+var catalogType = pluginAssembly.GetType("Shirobot.Plugin.MyParser.ProviderCatalog", true)!;
+var coordinatorType = pluginAssembly.GetType("Shirobot.Plugin.MyParser.MessageParseCoordinator", true)!;
+var miniappConfig = new PluginConfig { AutoParseBilibiliLinks = true };
+using var catalog = (IDisposable)Activator.CreateInstance(catalogType, [null, miniappConfig, null])!;
+catalogType.GetMethod("DiscoverModules")!.Invoke(catalog, null);
+catalogType.GetMethod("CreateProviders")!.Invoke(catalog, null);
+var coordinator = Activator.CreateInstance(coordinatorType, [null, miniappConfig, catalog, null])!;
+var shouldAutoParse = coordinatorType.GetMethod("ShouldAutoParse")!;
+var handleAutoParse = coordinatorType.GetMethod("HandleAutoParseAsync")!;
+
+foreach (var (provider, extractorName, url) in new[]
+{
+    ("BiliBili", "Bilibili", "https://b23.tv/fiXZRMv"),
+    ("Heybox", "Heybox", "https://www.xiaoheihe.cn/bbs/link/123456"),
+    ("NetEaseCloudMusic", "NetEase", "https://music.163.com/song?id=123456"),
+})
+{
+    var extractor = pluginAssembly
+        .GetType($"MyParser.Provider.{provider}.Parsing.{extractorName}LightAppUrlExtractor", true)!
+        .GetMethod("ExtractParseText", [typeof(MessageEvent)])!;
+    var app = new QIncomingLightApp("miniapp", $$$"""{"ark_type":"miniapp","fields":{"jump_url":"{{{url}}}"}}""");
+    const string unrelated = "这跟刚才说的无关";
+
+    MessageEvent Incoming(params MessageSegment[] segments) => new()
+    {
+        Platform = "qq-official", MessageId = "reply", Channel = groupA, Sender = new User("sender"),
+        Segments = segments,
+    };
+    string? Extract(params MessageSegment[] segments) => (string?)extractor.Invoke(null, [Incoming(segments)]);
+
+    var directCard = new RawSegment("qq-official", "light_app", app);
+    var quote = new QuoteSegment("original") { Preview = url };
+    var reply = new RawSegment("qq-official", "reply", new QIncomingReply("original")
+    {
+        Segments = [app],
+    });
+
+    Check(Extract(directCard) is { Length: > 0 }, $"{provider}: a newly sent miniapp must be recognized.");
+    Check(Extract(quote, reply, new TextSegment(unrelated)) is null or unrelated,
+        $"{provider}: an unrelated reply must not extract the quoted miniapp link.");
+    Check(Extract(quote, reply, directCard) == Extract(directCard),
+        $"{provider}: a new miniapp sent in a reply must still be recognized.");
+    Check(!(bool)shouldAutoParse.Invoke(coordinator, [Incoming(quote, new TextSegment(unrelated))])!,
+        $"{provider}: a plain quote and unrelated text must not trigger auto-parse.");
+    Check(ReferenceEquals(handleAutoParse.Invoke(coordinator, [Incoming(quote, reply, new TextSegment(unrelated))]),
+        Task.CompletedTask), $"{provider}: a wrapped quote must not queue a parse.");
+    Check((bool)shouldAutoParse.Invoke(coordinator, [Incoming(quote, new TextSegment(url))])!,
+        $"{provider}: a new link sent in a reply must still trigger auto-parse.");
+}
+
 Check((string?)ParseUrl("ExtractStrictBilibiliUrl", """https:\/\/b23.tv\/cPg3uTz""") == "https://b23.tv/cPg3uTz",
     "Escaped short links must be normalized before redirect resolution.");
 

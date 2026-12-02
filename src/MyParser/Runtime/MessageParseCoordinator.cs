@@ -34,7 +34,7 @@ internal sealed class MessageParseCoordinator(
         if (!string.IsNullOrWhiteSpace(catalog.GetStrictAutoParseText(message))) return true;
         if (ContainsHttpUrl(text)) return true;
         if (ShareLinkDomains.ExtractConfiguredLink(text) is not null) return true;
-        if (CanReadQuotedBilibiliCard(message)) return true;
+        if (CanReadQuotedBilibiliCard(message, text)) return true;
 
         return message.Segments.Any(segment => segment is not TextSegment and not QuoteSegment
             and not MentionSegment and not MentionAllSegment);
@@ -70,13 +70,15 @@ internal sealed class MessageParseCoordinator(
             return QueueParse(message, plainText, silentProviderMismatch: true, isAutoParse: true);
         }
 
-        return CanReadQuotedBilibiliCard(message)
+        return CanReadQuotedBilibiliCard(message, plainText)
             ? taskManager.QueueAsync(message, cancellationToken => ParseQuotedBilibiliCardAsync(message, cancellationToken))
             : Task.CompletedTask;
     }
 
-    private bool CanReadQuotedBilibiliCard(MessageEvent message) =>
-        config.AutoParseBilibiliLinks
+    // A quote by itself is not a request to parse the original card again.
+    private bool CanReadQuotedBilibiliCard(MessageEvent message, string text) =>
+        string.Equals(text.Trim(), "#解析", StringComparison.Ordinal)
+        && config.AutoParseBilibiliLinks
         && message.Channel.Type == ChannelType.Group
         && message.GetQuote() is { MessageId.Length: > 0 }
         && botContext.GetAdapterExtension<IQMessageApi>() is not null;
