@@ -39,31 +39,56 @@ var fontFamily = new FontFamily(OperatingSystem.IsMacOS() ? "PingFang SC" : Oper
 
 if (preview == "--comment-footer")
 {
-    var model = new CommentCardViewModel
+    foreach (var (name, platform, hasGif, hasMore, expectedHint) in new[]
     {
-        Platform = MediaCardPlatform.Douyin, SourceMeta = "共 41 条评论", HasGif = true, HasMoreComments = true,
-        Comments = [new CommentCardItem { UserName = "示例用户", Message = "这是一条评论。", ShowDivider = false }],
-    };
+        ("bilibili-next", MediaCardPlatform.Bilibili, false, true, "回复「下一页」或「全部」"),
+        ("bilibili-last", MediaCardPlatform.Bilibili, false, false, ""),
+        ("douyin-next", MediaCardPlatform.Douyin, true, true, "回复「下一页」或「全部」 · 图片编号(如 1) 取原图/GIF"),
+    })
     foreach (var width in new[] { 320, 145 })
     {
-        RenderSingleCard($"comment-footer-{width}", () => new CommentCard { Width = width, DataContext = model },
+        var model = new CommentCardViewModel
+        {
+            Platform = platform, SourceMeta = "共 41 条评论", HasGif = hasGif, HasMoreComments = hasMore,
+            Comments = [new CommentCardItem { UserName = "示例用户", Message = "这是一条评论。", ShowDivider = false }],
+        };
+        RenderSingleCard($"comment-{name}-{width}", () => new CommentCard { Width = width, DataContext = model },
             useHostScaling: true, verifyLayout: card =>
             {
                 var hint = card.FindControl<TextBlock>("ActionHint")!;
+                if (hint.IsEffectivelyVisible != hasMore)
+                    throw new InvalidOperationException($"Unexpected pagination hint visibility: {name}.");
                 var summary = card.FindControl<TextBlock>("CommentSummary")!;
-                foreach (var (label, expected) in new[] { (hint, model.ActionHintText), (summary, model.FooterText) })
+                ValidateLabel(summary, model.FooterText);
+                if (hasMore)
                 {
-                    if (!label.IsVisible || label.Text != expected || label.Bounds.Width <= 0 ||
+                    var list = card.FindControl<ItemsControl>("CommentList")!;
+                    var badge = card.FindControl<Border>("ActionHintBadge")!;
+                    var hintTop = ValidateLabel(hint, expectedHint).Y;
+                    if (list.TranslatePoint(default, card) is not { } listOrigin || hintTop + hint.Bounds.Height > listOrigin.Y)
+                        throw new InvalidOperationException("Pagination hint is not above the comments.");
+                    if (hint.TranslatePoint(default, badge) is not { } inset ||
+                        inset.X < badge.Padding.Left - 0.5 || inset.Y < badge.Padding.Top - 0.5 ||
+                        inset.X + hint.Bounds.Width > badge.Bounds.Width - badge.Padding.Right + 0.5 ||
+                        inset.Y + hint.Bounds.Height > badge.Bounds.Height - badge.Padding.Bottom + 0.5)
+                        throw new InvalidOperationException($"Action hint overflows its badge: {name}, width {width}.");
+                    if (width == 320 && badge.Bounds.Width >= list.Bounds.Width ||
+                        width == 145 && hasGif && hint.TextLayout.TextLines.Count < 2)
+                        throw new InvalidOperationException($"Action hint badge does not size to its text: {name}, width {width}.");
+                }
+
+                Point ValidateLabel(TextBlock label, string expected)
+                {
+                    if (!label.IsEffectivelyVisible || label.Text != expected || label.Bounds.Width <= 0 ||
                         label.TranslatePoint(default, card) is not { } origin ||
                         origin.X < 0 || origin.X + label.Bounds.Width > card.Bounds.Width + 0.5 ||
                         label.TextLayout.TextLines.Any(line => line.Width > label.Bounds.Width + 0.5))
-                        throw new InvalidOperationException($"Comment footer text does not fit at width {width}.");
+                        throw new InvalidOperationException($"Comment card text does not fit: {name}, width {width}.");
+                    return origin;
                 }
-                var lineCount = hint.TextLayout.TextLines.Count;
-                if (width == 145 ? lineCount < 2 : lineCount != 1)
-                    throw new InvalidOperationException($"Comment footer hint has {lineCount} lines at width {width}.");
             });
     }
+    Console.WriteLine("Comment card pagination hint visibility and layout checks passed.");
     return;
 }
 

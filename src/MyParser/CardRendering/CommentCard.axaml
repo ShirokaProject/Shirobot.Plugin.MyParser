@@ -85,8 +85,15 @@
             <Border Background="{Binding AccentTintGradient}" />
 
             <StackPanel Margin="16,6,16,12" Spacing="10">
+                <Border x:Name="ActionHintBadge" IsVisible="{Binding HasActionHint}"
+                        HorizontalAlignment="Left" Margin="0,6,0,0" Padding="9,5"
+                        CornerRadius="10" Background="{DynamicResource PanelBg}"
+                        BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0.75">
+                    <TextBlock x:Name="ActionHint" Text="{Binding ActionHintText}"
+                               Foreground="{DynamicResource TextName}" FontSize="10" TextWrapping="Wrap" />
+                </Border>
                 <!-- ===== 评论列表：直接铺在氛围底上，条目之间细分隔线 ===== -->
-                    <ItemsControl ItemsSource="{Binding Comments}">
+                    <ItemsControl x:Name="CommentList" ItemsSource="{Binding Comments}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:CommentCardItem">
                                 <StackPanel>
@@ -223,10 +230,8 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
-                <!-- ===== 底部：（回复交互提示）平台徽标 + 说明 / 署名 ===== -->
+                <!-- ===== 底部：平台徽标 + 说明 / 署名 ===== -->
                  <StackPanel Margin="2,0" Spacing="6">
-                     <TextBlock x:Name="ActionHint" IsVisible="{Binding HasActionHint}" Text="{Binding ActionHintText}"
-                                Foreground="{DynamicResource TextMeta}" FontSize="9" TextWrapping="Wrap" />
                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
                          <Panel VerticalAlignment="Center">
                              <Border Width="16" Height="16" CornerRadius="8" Background="#FFFFFF"

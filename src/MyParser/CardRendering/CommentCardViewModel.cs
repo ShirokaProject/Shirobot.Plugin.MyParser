@@ -45,9 +45,9 @@ public sealed class CommentCardViewModel
         get
         {
             var actions = new List<string>(2);
+            if (HasMoreComments) actions.Add("「下一页」或「全部」");
             if (HasImageHint || HasGif) actions.Add("图片编号(如 1) 取原图/GIF");
-            if (HasMoreComments) actions.Add("下一页/全部");
-            return actions.Count == 0 ? string.Empty : "回复 " + string.Join(" · ", actions);
+            return actions.Count == 0 ? string.Empty : "回复" + string.Join(" · ", actions);
         }
     }
 
