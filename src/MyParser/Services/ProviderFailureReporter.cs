@@ -27,8 +27,19 @@ internal sealed class ProviderFailureReporter(ProviderMessageSender messageSende
         }
 
         if (!config.SendProviderFailureMessages) return;
-        if (await TrySendFailureCardAsync(config, message, providerName, kind, exception).ConfigureAwait(false))
+        if (!config.SendProviderFailureMessagesToGroups && message.Channel.Type is ChannelType.Group or ChannelType.Thread)
             return;
+        if (config.SendProviderFailureCards
+            && await TrySendFailureCardAsync(config, message, providerName, kind, exception).ConfigureAwait(false))
+            return;
+
+        if (kind == ProviderFailureKind.MediaDelivery && exception is MediaDeliveryFailure delivery)
+        {
+            var (title, description, hint) = delivery.Describe(message.Platform);
+            await messageSender.ReplyTextAsync(config, message, $"{providerName}：{title}。{description} {hint}")
+                .ConfigureAwait(false);
+            return;
+        }
 
         var messageText = kind switch
         {
@@ -44,6 +55,8 @@ internal sealed class ProviderFailureReporter(ProviderMessageSender messageSende
                     : config.ProviderFailureMessageTemplate)
                 .Replace("{provider}", providerName, StringComparison.OrdinalIgnoreCase),
         };
+        if (exception is HttpRequestException { StatusCode: { } status })
+            messageText += $"（HTTP {(int)status}）";
         await messageSender.ReplyTextAsync(config, message, messageText).ConfigureAwait(false);
     }
 

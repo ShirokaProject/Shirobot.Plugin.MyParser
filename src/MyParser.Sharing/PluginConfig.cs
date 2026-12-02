@@ -10,6 +10,12 @@ public sealed class PluginConfig
     [ConfigField("关闭后仅记录日志。", Label = "发送错误提示")]
     public bool SendProviderFailureMessages { get; set; } = true;
 
+    [ConfigField("关闭后群聊只记日志，不影响私聊。", Label = "群聊错误提示")]
+    public bool SendProviderFailureMessagesToGroups { get; set; } = true;
+
+    [ConfigField("关闭后改发文字。", Label = "发送看板娘卡片")]
+    public bool SendProviderFailureCards { get; set; } = true;
+
     [ConfigField("支持 {provider} 占位符。", Label = "错误提示模板", Placeholder = "{provider}处理失败，请稍后重试。")]
     public string ProviderFailureMessageTemplate { get; set; } = "{provider}处理失败，请稍后重试。";
 
