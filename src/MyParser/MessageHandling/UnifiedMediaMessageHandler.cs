@@ -196,6 +196,64 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
 
     }
 
+    protected override async Task PresentCommentsOnlyAsync(MessageEvent message, ParsedMedia media, CancellationToken cancellationToken)
+    {
+        var commentMedia = media;
+        // 解析时没带评论（例如评论抓取关闭）时，支持翻页接口的平台直接拉第一页。
+        if (!HasComments(commentMedia) && PrimaryProvider is IProviderCommentPaginator paginator)
+        {
+            try
+            {
+                var pageSize = Math.Clamp(Config.DouyinCommentCount, 1, 30);
+                var page = await paginator.FetchCommentsPageAsync(media, 0, pageSize, cancellationToken).ConfigureAwait(false);
+                if (page is { Comments.Count: > 0 })
+                {
+                    commentMedia = media with
+                    {
+                        Content = media.Content.Concat(page.Comments).ToArray(),
+                        Attributes = new Dictionary<string, string>(media.Attributes, StringComparer.Ordinal)
+                        {
+                            ["comment_cursor"] = page.NextCursor.ToString(),
+                            ["comment_has_more"] = page.HasMore.ToString(),
+                        },
+                    };
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                BotLog.Warning($"MyParser 评论解析拉取评论失败: media_id={media.MediaId}, error={ex.Message}");
+            }
+        }
+
+        BotLog.Info($"MyParser 评论解析: provider={media.ProviderId}, media_id={media.MediaId}, comments={commentMedia.Content.Count(IsCommentBlock)}");
+        if (!HasComments(commentMedia))
+        {
+            await RemoveReactionAsync(message, "351", ReactionPlatformName).ConfigureAwait(false);
+            await ReplyAsync(message, "没有获取到评论（作品没有评论、评论抓取已关闭或需要登录 Cookie）。").ConfigureAwait(false);
+            return;
+        }
+
+        var card = await PrepareCommentsCardAsync(commentMedia, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(card))
+        {
+            await SendContentAsync(message, commentMedia with
+            {
+                Content = commentMedia.Content.Where(IsCommentBlock).ToArray(),
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            var sent = await SendImageAsync(message, new ImageSegment(card)).ConfigureAwait(false);
+            BotLog.Info($"MyParser 评论卡片已发送(评论解析): media_id={media.MediaId}, success={sent.IsSuccess}, message_id={sent.MessageId ?? "<null>"}");
+            if (sent.IsSuccess && !string.IsNullOrWhiteSpace(sent.MessageId))
+                RegisterCommentCardInteractions(message, sent.MessageId, commentMedia);
+        }
+        await ReactAsync(message, "426", ReactionPlatformName).ConfigureAwait(false);
+
+        static bool HasComments(ParsedMedia candidate) => candidate.Content.Any(IsCommentBlock);
+        static bool IsCommentBlock(MediaContentBlock block) => block.Attributes.GetValueOrDefault("category") == "comment";
+    }
+
     private void RegisterCommentCardInteractions(MessageEvent message, string cardMessageId, ParsedMedia media)
     {
         RegisterCommentFloorReply(message, cardMessageId, media);

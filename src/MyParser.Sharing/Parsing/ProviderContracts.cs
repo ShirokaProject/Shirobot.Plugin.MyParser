@@ -119,6 +119,15 @@ public sealed class MyParserProviderAttribute(string id) : Attribute
     public string Id { get; } = id;
 }
 
+/// <summary>解析请求要发送的内容。</summary>
+public enum ParseRequestMode
+{
+    /// <summary>完整解析：封面、媒体以及（按配置）评论卡片。</summary>
+    Full,
+    /// <summary>只发评论卡片（#评论解析）。</summary>
+    CommentsOnly,
+}
+
 public interface IProviderMessageHandler : IDisposable
 {
     string ProviderId { get; }
@@ -126,7 +135,8 @@ public interface IProviderMessageHandler : IDisposable
         MessageEvent message,
         string text,
         bool silentProviderMismatch = false,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        ParseRequestMode mode = ParseRequestMode.Full);
 }
 
 public interface IProviderRuntimeModule

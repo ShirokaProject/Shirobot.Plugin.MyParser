@@ -31,9 +31,10 @@ public abstract class ProviderMessageHandlerBase(ProviderMessageHandlerContext c
         MessageEvent message,
         string text,
         bool silentProviderMismatch = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        ParseRequestMode mode = ParseRequestMode.Full)
     {
-        BotLog.Info($"MyParser 开始解析：{ReactionPlatformName}");
+        BotLog.Info($"MyParser 开始解析：{ReactionPlatformName}, mode={mode}");
         await ReactAsync(message, "351", ReactionPlatformName).ConfigureAwait(false);
         try
         {
@@ -46,7 +47,10 @@ public abstract class ProviderMessageHandlerBase(ProviderMessageHandlerContext c
                 return;
             }
 
-            await PresentAsync(message, media, silentProviderMismatch, cancellationToken).ConfigureAwait(false);
+            if (mode == ParseRequestMode.CommentsOnly)
+                await PresentCommentsOnlyAsync(message, media, cancellationToken).ConfigureAwait(false);
+            else
+                await PresentAsync(message, media, silentProviderMismatch, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -76,6 +80,16 @@ public abstract class ProviderMessageHandlerBase(ProviderMessageHandlerContext c
         ParsedMedia media,
         bool silentProviderMismatch,
         CancellationToken cancellationToken);
+
+    /// <summary>#评论解析：只发送评论卡片。默认实现提示不支持。</summary>
+    protected virtual async Task PresentCommentsOnlyAsync(
+        MessageEvent message,
+        ParsedMedia media,
+        CancellationToken cancellationToken)
+    {
+        await RemoveReactionAsync(message, "351", ReactionPlatformName).ConfigureAwait(false);
+        await ReplyAsync(message, $"{ReactionPlatformName} 暂不支持评论解析。").ConfigureAwait(false);
+    }
 
     protected Task ReactAsync(MessageEvent message, string faceId, string platformName)
     {

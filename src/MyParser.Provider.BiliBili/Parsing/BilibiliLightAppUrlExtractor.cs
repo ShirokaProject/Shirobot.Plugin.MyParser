@@ -19,8 +19,10 @@ internal static partial class BilibiliLightAppUrlExtractor
         return parts.Count == 0 ? null : string.Join(' ', parts.Where(i => !string.IsNullOrWhiteSpace(i)));
     }
 
-    internal static string? ExtractCardUrl(QIncomingMessage message) =>
-        message.Segments.OfType<QIncomingLightApp>().SelectMany(ExtractBilibiliUrls).FirstOrDefault();
+    internal static string? ExtractCardUrl(QIncomingMessage message) => ExtractCardUrl(message.Segments);
+
+    internal static string? ExtractCardUrl(IEnumerable<QIncomingSegment> segments) =>
+        segments.OfType<QIncomingLightApp>().SelectMany(ExtractBilibiliUrls).FirstOrDefault();
 
     private static IEnumerable<string> ExtractBilibiliUrls(QIncomingLightApp app)
     {

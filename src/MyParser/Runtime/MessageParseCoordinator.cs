@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using MyParser.Provider.BiliBili.Parsing;
 using ShiroBot.Model.QQ;
 using ShiroBot.SDK.Models;
@@ -6,16 +7,20 @@ using Shirobot.Plugin.MyParser.Parsing;
 
 namespace Shirobot.Plugin.MyParser;
 
-internal sealed class MessageParseCoordinator(
+internal sealed partial class MessageParseCoordinator(
     IBotContext botContext,
     PluginConfig config,
     ProviderCatalog catalog,
     ParseTaskManager taskManager)
 {
+    internal const string ParseCommand = "#解析";
+    internal const string CommentsCommand = "#评论解析";
     public IReadOnlyList<ProviderCommandDescriptor> ProviderCommands => catalog.CreateCommands();
 
     public bool ShouldAutoParse(MessageEvent message)
     {
+        // 显式命令不受自动解析开关影响。
+        if (TryGetExplicitCommand(message, out _)) return true;
         if (!catalog.HasAnyAutoParseProviderEnabled()) return false;
         if (catalog.TryBuildReplyParseText(message, out _)) return true;
 
@@ -38,7 +43,6 @@ internal sealed class MessageParseCoordinator(
             return true;
         if (ContainsHttpUrl(text)) return true;
         if (ShareLinkDomains.ExtractSupportedLink(text) is not null) return true;
-        if (CanReadQuotedBilibiliCard(message, text)) return true;
 
         return message.Segments.Any(segment => segment is not TextSegment and not QuoteSegment
             and not MentionSegment and not MentionAllSegment);
@@ -46,6 +50,9 @@ internal sealed class MessageParseCoordinator(
 
     public Task HandleAutoParseAsync(MessageEvent message)
     {
+        if (TryGetExplicitCommand(message, out var command))
+            return taskManager.QueueAsync(message, cancellationToken => HandleExplicitCommandAsync(message, command, cancellationToken));
+
         if (catalog.TryBuildReplyParseText(message, out var replyParseText))
         {
             var replyProvider = catalog.Registry.FindProvider(replyParseText, isAutoParse: false, out _);
@@ -69,47 +76,111 @@ internal sealed class MessageParseCoordinator(
         var plainText = GetPlainText(message);
         if (ShareLinkDomains.ExtractSupportedLink(plainText) is { } supportedLink && !ContainsHttpUrl(plainText))
             return QueueParse(message, supportedLink, silentProviderMismatch: true, isAutoParse: true);
-        if (ContainsHttpUrl(plainText))
-        {
-            return QueueParse(message, plainText, silentProviderMismatch: true, isAutoParse: true);
-        }
-
-        return CanReadQuotedBilibiliCard(message, plainText)
-            ? taskManager.QueueAsync(message, cancellationToken => ParseQuotedBilibiliCardAsync(message, cancellationToken))
+        return ContainsHttpUrl(plainText)
+            ? QueueParse(message, plainText, silentProviderMismatch: true, isAutoParse: true)
             : Task.CompletedTask;
     }
 
-    // A quote by itself is not a request to parse the original card again.
-    private bool CanReadQuotedBilibiliCard(MessageEvent message, string text) =>
-        string.Equals(text.Trim(), "#解析", StringComparison.Ordinal)
-        && config.AutoParseBilibiliLinks
-        && message.Channel.Type == ChannelType.Group
-        && message.GetQuote() is { MessageId.Length: > 0 }
-        && botContext.GetAdapterExtension<IQMessageApi>() is not null;
+    internal readonly record struct ExplicitParseCommand(ParseRequestMode Mode, string Text);
 
-    private async Task ParseQuotedBilibiliCardAsync(MessageEvent message, CancellationToken cancellationToken)
+    /// <summary>
+    /// 识别 "#解析" / "#评论解析"：命令后带链接，或引用一条消息后只发命令。
+    /// 命令需是独立的词（前后为空白或首尾），同时出现两个命令时按完整解析处理。
+    /// </summary>
+    internal static bool TryParseExplicitCommand(string? text, bool hasQuote, out ExplicitParseCommand command)
     {
-        if (taskManager.IsResponseSuppressed(message)
-            || message.GetQuote() is not { MessageId.Length: > 0 } quote
-            || botContext.GetAdapterExtension<IQMessageApi>() is not { } api)
-            return;
+        command = default;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var matches = ExplicitCommandRegex().Matches(text);
+        if (matches.Count == 0) return false;
+        var mode = matches.All(match => match.Groups["cmd"].Value == CommentsCommand) ? ParseRequestMode.CommentsOnly : ParseRequestMode.Full;
+        var remainder = ExplicitCommandRegex().Replace(text, " ").Trim();
+        if (remainder.Length == 0 && !hasQuote) return false;
+        command = new ExplicitParseCommand(mode, remainder);
+        return true;
+    }
 
-        QIncomingMessage? quoted;
+    [GeneratedRegex(@"(?<=^|\s)(?<cmd>#评论解析|#解析)(?=$|\s)")]
+    private static partial Regex ExplicitCommandRegex();
+
+    private static bool TryGetExplicitCommand(MessageEvent message, out ExplicitParseCommand command) =>
+        TryParseExplicitCommand(GetPlainText(message), HasQuote(message), out command);
+
+    private static bool HasQuote(MessageEvent message) =>
+        message.GetQuote() is { MessageId.Length: > 0 } || message.GetQqReply() is { MessageId.Length: > 0 };
+
+    private async Task HandleExplicitCommandAsync(MessageEvent message, ExplicitParseCommand command, CancellationToken cancellationToken)
+    {
+        var commandName = command.Mode == ParseRequestMode.CommentsOnly ? CommentsCommand : ParseCommand;
+        var text = command.Text;
+        // 命令后没带可解析的内容时，改为解析引用的消息。
+        if (!CanParse(text) && HasQuote(message))
+            text = await ReadQuotedParseTextAsync(message, cancellationToken).ConfigureAwait(false) ?? string.Empty;
+
+        global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 收到{commandName}命令: channel={message.Channel.Id}, message_id={message.MessageId}, has_quote={HasQuote(message)}, resolved={!string.IsNullOrWhiteSpace(text)}");
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            if (!taskManager.IsResponseSuppressed(message))
+                await botContext.Message.ReplyAsync(message, HasQuote(message)
+                    ? "引用的消息里没有找到可解析的链接。"
+                    : $"请在 {commandName} 后附上链接，或引用带链接的消息再发送 {commandName}。").ConfigureAwait(false);
+            return;
+        }
+
+        await DispatchParseAsync(message, text, silentProviderMismatch: false, isAutoParse: false, cancellationToken,
+            command.Mode, bypassCooldown: true).ConfigureAwait(false);
+    }
+
+    private bool CanParse(string text) =>
+        !string.IsNullOrWhiteSpace(text) && catalog.Registry.FindProvider(text, isAutoParse: false, out _) is not null;
+
+    /// <summary>从引用的消息里取可解析的文本：先用回复段自带的内容，不够再通过 QQ 接口读取原消息（含小程序卡片）。</summary>
+    private async Task<string?> ReadQuotedParseTextAsync(MessageEvent message, CancellationToken cancellationToken)
+    {
+        var reply = message.GetQqReply();
+        if (reply is not null)
+        {
+            var embedded = BuildQuotedParseText(reply.Segments);
+            if (embedded is not null) return embedded;
+        }
+
+        var quotedId = message.GetQuote()?.MessageId ?? reply?.MessageId;
+        if (string.IsNullOrWhiteSpace(quotedId) || botContext.GetAdapterExtension<IQMessageApi>() is not { } api) return null;
+        var scene = message.Channel.Type == ChannelType.Group ? QMessageScene.Group : QMessageScene.Friend;
         try
         {
-            quoted = await api.GetMessageAsync(QMessageScene.Group, message.Channel.Id, quote.MessageId, cancellationToken)
-                .ConfigureAwait(false);
+            var quoted = await api.GetMessageAsync(scene, message.Channel.Id, quotedId, cancellationToken).ConfigureAwait(false);
+            return quoted is null ? null : BuildQuotedParseText(quoted.Segments);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 无法读取引用消息：{ex.GetType().Name}");
-            return;
+            return null;
         }
-
-        if (quoted is not null && BilibiliLightAppUrlExtractor.ExtractCardUrl(quoted) is { } url)
-            await DispatchParseAsync(message, url, silentProviderMismatch: true, isAutoParse: true, cancellationToken)
-                .ConfigureAwait(false);
     }
+
+    private string? BuildQuotedParseText(IReadOnlyList<QIncomingSegment> segments)
+    {
+        var text = string.Concat(segments.OfType<QIncomingText>().Select(segment => segment.Text)).Trim();
+        if (CanParse(text)) return text;
+
+        // B 站小程序卡片走专门的提取；其他卡片取 JSON / XML 里第一个能被解析的链接。
+        if (BilibiliLightAppUrlExtractor.ExtractCardUrl(segments) is { } bilibiliUrl) return bilibiliUrl;
+        var payloads = segments.Select(segment => segment switch
+        {
+            QIncomingLightApp app => app.JsonPayload,
+            QIncomingXml xml => xml.XmlPayload,
+            _ => null,
+        }).Where(payload => !string.IsNullOrWhiteSpace(payload));
+        foreach (var payload in payloads)
+            foreach (Match match in UrlRegex().Matches(payload!.Replace("\\/", "/")))
+                if (CanParse(match.Value)) return match.Value;
+
+        return ShareLinkDomains.ExtractSupportedLink(text) ?? (text.Length > 0 && ContainsHttpUrl(text) ? text : null);
+    }
+
+    [GeneratedRegex(@"https?://[^\s""'<>\\]+", RegexOptions.IgnoreCase)]
+    private static partial Regex UrlRegex();
 
     public bool IsProviderCommand(MessageEvent message, ProviderCommandDescriptor descriptor) =>
         IsProviderCommand(GetPlainText(message).TrimStart(), descriptor);
@@ -143,7 +214,9 @@ internal sealed class MessageParseCoordinator(
         string text,
         bool silentProviderMismatch,
         bool isAutoParse,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ParseRequestMode mode = ParseRequestMode.Full,
+        bool bypassCooldown = false)
     {
         if (taskManager.IsResponseSuppressed(message))
         {
@@ -180,7 +253,8 @@ internal sealed class MessageParseCoordinator(
             return;
         }
 
-        if (taskManager.TryEnterProviderCooldown(message.Platform, message.Channel, provider.Id, parseText, out var workIdentity, out var remaining))
+        // 显式命令（#解析 / #评论解析）是用户主动要求，不受重复作品冷却限制。
+        if (!bypassCooldown && taskManager.TryEnterProviderCooldown(message.Platform, message.Channel, provider.Id, parseText, out var workIdentity, out var remaining))
         {
             global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 冷却期内静默忽略重复作品: platform={message.Platform}, channel={message.Channel.Id}, provider={provider.Id}, work={workIdentity}, remaining_seconds={Math.Ceiling(remaining.TotalSeconds):F0}");
             return;
@@ -190,7 +264,7 @@ internal sealed class MessageParseCoordinator(
 
         try
         {
-            await handler.ParseAndReplyAsync(message, parseText, silentProviderMismatch, cancellationToken).ConfigureAwait(false);
+            await handler.ParseAndReplyAsync(message, parseText, silentProviderMismatch, cancellationToken, mode).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
