@@ -48,7 +48,7 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
 
     internal static MediaCardViewModel CreateViewModel(ParsedMedia media, Bitmap? cover, Bitmap? avatar)
     {
-        if (media.Kind == ParsedMediaKind.Track) return CreateMusicViewModel(media, cover, avatar, allowMp4: true);
+        if (media.Kind == ParsedMediaKind.Track) return CreateMusicViewModel(media, cover, avatar, allowFileReplies: true);
         var isGallery = media.Kind == ParsedMediaKind.Gallery;
         var imageCount = media.Assets.Count(asset => asset.Kind == MediaAssetKind.Image);
         var badgeText = isGallery
@@ -107,7 +107,7 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
         };
     }
 
-    private static MediaCardViewModel CreateMusicViewModel(ParsedMedia media, Bitmap? cover, Bitmap? avatar, bool allowMp4)
+    private static MediaCardViewModel CreateMusicViewModel(ParsedMedia media, Bitmap? cover, Bitmap? avatar, bool allowFileReplies)
     {
         var metrics = new List<MediaCardMetric>();
         AddMetric(MediaCardIcons.Music, "使用人数", "music_user_count");
@@ -136,7 +136,9 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
             Tags = [],
             Metrics = metrics,
             ExtraIcon = MediaCardIcons.Play,
-            ExtraText = allowMp4 && hasAudio && !string.IsNullOrWhiteSpace(media.CoverUrl) ? "群内回复 mp4 获取文件" : string.Empty,
+            ExtraText = !allowFileReplies || !hasAudio ? string.Empty : !string.IsNullOrWhiteSpace(media.CoverUrl)
+                ? "回复 mp3 获取原音频 · 群内回复 mp4 获取视频"
+                : "回复 mp3 获取原音频",
         };
 
         void AddMetric(string icon, string label, string key)

@@ -8,7 +8,8 @@ internal static class SoundReplyVerification
 {
     public static async Task RunAsync()
     {
-        var audio = Path.GetTempFileName();
+        var audio = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.m4a");
+        File.WriteAllBytes(audio, [1, 2, 3]);
         try
         {
             ReplyMessageHandler? onReply = null;
@@ -32,6 +33,8 @@ internal static class SoundReplyVerification
                         Task.FromResult(new SentMessage("voice")),
                     "BuildProviderImageAsync" => Task.FromResult(new ProviderImageBuildResult("https://example.test/cover", audio)),
                     "CreateStillImageVideoWithAudioAsync" when (string?)args[2] == audio => Task.FromResult(audio + ".mp4"),
+                    "UploadLocalFileAsync" when ((MessageEvent)args[1]!).MessageId == "reply"
+                        && (string?)args[2] == audio => Task.FromResult("original audio"),
                     "UploadLocalVideoFileAsync" when ((MessageEvent)args[1]!).MessageId == "reply"
                         && (string?)args[2] == audio + ".mp4" => Task.FromResult("group file"),
                     _ => throw new InvalidOperationException(method),
@@ -51,15 +54,18 @@ internal static class SoundReplyVerification
                 || onReply is null || !calls.SequenceEqual(["BuildRecordUriAsync", "SendSegmentsAsync"]))
                 throw new Exception("A standalone Douyin sound must send voice first without creating or uploading video.");
 
-            await onReply(Message("reply", "mp3"));
-            if (calls.Count != 2) throw new Exception("Only mp4 may trigger the video upload.");
+            await onReply(Message("reply", "dl"));
+            if (calls.Count != 2) throw new Exception("An unrelated keyword must not trigger a file upload.");
             await onReply(Message("reply", " MP4 ", ChannelType.Direct));
             if (calls.Count != 2) throw new Exception("An MP4 reply from another channel must not trigger a group upload.");
+            await onReply(Message("reply", " MP3 "));
+            if (!calls.SequenceEqual(["BuildRecordUriAsync", "SendSegmentsAsync", "UploadLocalFileAsync"]))
+                throw new Exception("An MP3 reply must upload the original audio unchanged, including its M4A extension.");
             await onReply(Message("reply", " MP4 "));
-            if (!calls.SequenceEqual(["BuildRecordUriAsync", "SendSegmentsAsync", "BuildProviderImageAsync",
+            if (!calls.SequenceEqual(["BuildRecordUriAsync", "SendSegmentsAsync", "UploadLocalFileAsync", "BuildProviderImageAsync",
                     "CreateStillImageVideoWithAudioAsync", "UploadLocalVideoFileAsync"]))
                 throw new Exception("An MP4 reply must generate and upload exactly one group file, not a video message.");
-            Console.WriteLine("Douyin sound: voice first, one group-file upload only after an MP4 reply.");
+            Console.WriteLine("Douyin sound: voice first, MP3 replies upload the original, MP4 replies upload one group file.");
 
             IReplySubscription Capture(ReplyMessageHandler callback)
             {
