@@ -105,6 +105,8 @@ if (args is ["--live-cookie-file", var cookiePath])
 
 if (args is ["--record", var inputAudio]) { await RecordEncodingVerification.RunAsync(inputAudio); return; }
 
+if (args is ["--sound-reply"]) { await SoundReplyVerification.RunAsync(); return; }
+
 if (args is ["--still-video", var cover, var audio, var output])
 {
     var assembly = typeof(DouyinParser).Assembly;
@@ -131,6 +133,7 @@ if (args is ["--still-video", var cover, var audio, var output])
 }
 
 if (args is ["--mix"]) { await AudioMixVerification.RunAsync(); return; }
+if (args is ["--failure-notices"]) { await FailureNotificationVerification.RunAsync(); return; }
 
 if (args is ["--end-hold"]) { await EndHoldVerification.RunAsync(); return; }
 if (args is ["--mux"]) await LoopMuxVerification.RunAsync();
@@ -143,6 +146,7 @@ await ArticleForwardVerification.RunAsync();
 await BilibiliPresentationVerification.RunAsync();
 await ForwardFallbackVerification.RunAsync();
 await VoiceFallbackVerification.RunAsync();
+await FailureNotificationVerification.RunAsync();
 
 internal sealed class DetailCapture : DelegatingHandler
 {

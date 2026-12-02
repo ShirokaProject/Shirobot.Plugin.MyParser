@@ -569,14 +569,32 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         // 网易云卡片上提示「回复 mp3 获取 MP3 文件」：回复卡片和回复语音一样能拿到下载好的原音频。
         if (media.ProviderId == "neteasecloudmusic" && sent.IsSuccess && audioDownload is not null)
             RegisterAudioFileReply(message, sent.MessageId, media, () => audioDownload);
-        if (sent.IsSuccess && media.ProviderId == "douyin" && media.Kind == ParsedMediaKind.Track
-            && !string.IsNullOrWhiteSpace(media.CoverUrl) && media.Assets.Any(asset => asset.Kind == MediaAssetKind.Audio)
-            && (Config.IsVideoDeliveryEnabled() || Config.IsVideoFileUploadEnabled()))
-        {
-            _contentReplies.Register(BotContext.Message, message, sent.MessageId, TimeSpan.FromMinutes(60),
-                reply => SendDouyinMusicVideoAsync(reply, media, audioDownload), IsDouyinMusicVideoReply);
-        }
+        if (sent.IsSuccess && CanRequestDouyinSoundFile(message, media))
+            RegisterDouyinSoundReply(message, sent.MessageId, media, audioDownload);
         return sent.IsSuccess && !string.IsNullOrWhiteSpace(sent.MessageId) ? sent.MessageId : null;
+    }
+
+    private bool CanRequestDouyinSoundFile(MessageEvent message, ParsedMedia media) =>
+        !Config.DevelopmentMode && message.Channel.Type is (ChannelType.Group or ChannelType.Direct)
+        && media.ProviderId == "douyin" && media.Kind == ParsedMediaKind.Track
+        && media.Assets.Any(asset => asset.Kind == MediaAssetKind.Audio);
+
+    private bool CanRequestDouyinMusicVideo(MessageEvent message, ParsedMedia media) =>
+        CanRequestDouyinSoundFile(message, media) && message.Channel.Type == ChannelType.Group
+        && !string.IsNullOrWhiteSpace(media.CoverUrl);
+
+    private void RegisterDouyinSoundReply(MessageEvent message, string messageId, ParsedMedia media, Task<string?>? audioDownload) =>
+        _contentReplies.Register(BotContext.Message, message, messageId, TimeSpan.FromMinutes(60),
+            reply => IsDouyinMusicVideoReply(reply.GetPlainText())
+                ? SendDouyinMusicVideoAsync(reply, media, audioDownload)
+                : UploadOriginalAudioAsync(reply, media, () => GetDouyinSoundPathAsync(media, audioDownload, MyParserRuntime.BackgroundCancellationToken)),
+            text => text.Trim().Equals("mp3", StringComparison.OrdinalIgnoreCase)
+                || CanRequestDouyinMusicVideo(message, media) && IsDouyinMusicVideoReply(text));
+
+    private async Task<string?> GetDouyinSoundPathAsync(ParsedMedia media, Task<string?>? preparedAudio, CancellationToken cancellationToken)
+    {
+        var path = preparedAudio is null ? null : await preparedAudio.WaitAsync(cancellationToken).ConfigureAwait(false);
+        return File.Exists(path) ? path : await DownloadTrackAsync(media, cancellationToken).ConfigureAwait(false);
     }
 
     internal static bool IsDouyinMusicVideoReply(string text) =>
@@ -584,7 +602,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
 
     private async Task SendDouyinMusicVideoAsync(MessageEvent reply, ParsedMedia media, Task<string?>? preparedAudio)
     {
-        if (!Config.IsVideoDeliveryEnabled() && !Config.IsVideoFileUploadEnabled()) return;
+        if (!CanRequestDouyinMusicVideo(reply, media)) return;
         var cancellationToken = MyParserRuntime.BackgroundCancellationToken;
         if (cancellationToken.IsCancellationRequested) return;
         if (!DouyinMusicVideoGate.Wait(0))
@@ -609,16 +627,9 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             stage = MediaDeliveryStage.Prepare;
             var path = await HostServices.CreateStillImageVideoWithAudioAsync(Config, image.LocalPath!, audioPath!,
                 cancellationToken).ConfigureAwait(false);
-            if (Config.IsVideoDeliveryEnabled())
-            {
-                await SendVideoAsync(reply, media with { CoverUrl = image.Uri }, cancellationToken,
-                    Task.FromResult((new Uri(path).AbsoluteUri, path))).ConfigureAwait(false);
-            }
-            else if (Config.IsVideoFileUploadEnabled())
-            {
-                stage = MediaDeliveryStage.Upload;
-                await HostServices.UploadLocalVideoFileAsync(Config, reply, path, media.ProviderName, media.MediaId).ConfigureAwait(false);
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            stage = MediaDeliveryStage.Upload;
+            await HostServices.UploadLocalVideoFileAsync(Config, reply, path, media.ProviderName, media.MediaId).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
         catch (Exception ex)
@@ -635,24 +646,27 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
 
     /// <summary>60 分钟内回复这条消息「mp3」（或 dl）上传下载好的原音频文件。</summary>
     private void RegisterAudioFileReply(MessageEvent message, string messageId, ParsedMedia media, Func<Task<string?>> pathProvider)
+        => _audioDownloads.Register(BotContext.Message, message, messageId, TimeSpan.FromMinutes(60),
+            reply => UploadOriginalAudioAsync(reply, media, pathProvider));
+
+    private async Task UploadOriginalAudioAsync(MessageEvent reply, ParsedMedia media, Func<Task<string?>> pathProvider)
     {
-        _audioDownloads.Register(BotContext.Message, message, messageId, TimeSpan.FromMinutes(60), async reply =>
+        string? path = null;
+        try
         {
-            string? path = null;
-            try
-            {
-                path = await pathProvider().ConfigureAwait(false);
-                if (string.IsNullOrWhiteSpace(path)) throw new FileNotFoundException("音频还没有下载完成。");
-                await HostServices.UploadLocalFileAsync(Config, reply, path,
-                    media.ProviderName, media.MediaId, preferBase64: Config.FileProtocol == 0).ConfigureAwait(false);
-            }
-            catch (Exception error)
-            {
-                BotLog.Warning($"MyParser 网易云原音频上传失败: media_id={media.MediaId}, error={error.Message}");
-                await HostServices.ReplyTextAsync(Config, reply,
-                    path is not null && File.Exists(path) ? "音频文件上传失败，请稍后重试。" : "音频缓存已过期，请重新解析歌曲后再回复 mp3。").ConfigureAwait(false);
-            }
-        });
+            path = await pathProvider().ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(path)) throw new FileNotFoundException("音频还没有下载完成。");
+            await HostServices.UploadLocalFileAsync(Config, reply, path,
+                media.ProviderName, media.MediaId, preferBase64: Config.FileProtocol == 0).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            BotLog.Warning($"MyParser {media.ProviderName} 原音频上传失败: media_id={media.MediaId}, error={error.Message}");
+            var text = File.Exists(path) ? "音频文件上传失败，请稍后重试。"
+                : media.ProviderId == "neteasecloudmusic" ? "音频缓存已过期，请重新解析歌曲后再回复 mp3。"
+                : "未取得音频文件，请重新解析后再回复 mp3。";
+            await HostServices.ReplyTextAsync(Config, reply, text).ConfigureAwait(false);
+        }
     }
 
     private void RegisterMediaSelection(MessageEvent source, SentMessage sent, ParsedMedia media, int pageCount)
@@ -865,10 +879,11 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         {
             var localAudioPath = existingPath ?? await (preparedDownload ?? DownloadTrackAsync(media, cancellationToken)).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("音频下载未生成本地文件。");
-            // 网易云每条语音都登记「回复 mp3 获取文件」。
-            Action<string>? onVoiceSent = media.ProviderId == "neteasecloudmusic"
-                ? messageId => RegisterAudioFileReply(message, messageId, media, () => Task.FromResult<string?>(localAudioPath))
-                : null;
+            Action<string>? onVoiceSent = null;
+            if (media.ProviderId == "neteasecloudmusic")
+                onVoiceSent = messageId => RegisterAudioFileReply(message, messageId, media, () => Task.FromResult<string?>(localAudioPath));
+            else if (CanRequestDouyinSoundFile(message, media))
+                onVoiceSent = messageId => RegisterDouyinSoundReply(message, messageId, media, Task.FromResult<string?>(localAudioPath));
             stage = MediaDeliveryStage.AudioDelivery;
             var level = await VoiceSender.SendAsync(message, CreateVoicePackage(media, localAudioPath, preparedRecords, onVoiceSent),
                 cancellationToken).ConfigureAwait(false);

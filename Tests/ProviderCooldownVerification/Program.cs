@@ -12,6 +12,9 @@ if (args is ["--douyin-music-live", var share])
 }
 await DouyinMusicVerification.VerifyAsync();
 
+var defaults = new PluginConfig();
+Check(!defaults.AutoParseYouTubeLinks && !defaults.AutoParseXLinks, "YouTube and X auto-parsing must default to off.");
+
 var managerType = typeof(BiliArticleDocument).Assembly.GetType("Shirobot.Plugin.MyParser.ParseTaskManager", true)!;
 var manager = Activator.CreateInstance(managerType, nonPublic: true)!;
 var enter = managerType.GetMethod("TryEnterProviderCooldown")!;
@@ -137,41 +140,38 @@ Check((string?)ParseUrl("ExtractStrictBilibiliUrl", """https:\/\/b23.tv\/cPg3uTz
     "Escaped short links must be normalized before redirect resolution.");
 
 var domains = typeof(PluginConfig).Assembly.GetType("Shirobot.Plugin.MyParser.Parsing.ShareLinkDomains", true)!;
-var configureDomains = domains.GetMethod("Configure")!;
-string? ConfiguredLink(string text) => (string?)domains.GetMethod("ExtractConfiguredLink")!.Invoke(null, [text]);
-var domainConfig = new PluginConfig
+string? SupportedLink(string text) => (string?)domains.GetMethod("ExtractSupportedLink")!.Invoke(null, [text]);
+Check(!typeof(PluginConfig).GetProperties().Any(property => property.Name.EndsWith("LinkDomains", StringComparison.Ordinal)),
+    "Share domains must not be configurable.");
+foreach (var (host, platform, isShort) in new (string Host, string Platform, bool IsShort)[]
 {
-    BilibiliLinkDomains = "video.example.org",
-    BilibiliShortLinkDomains = "go.example.org",
-    DouyinShortLinkDomains = "",
-    HeyboxLinkDomains = "box.example.org",
-    WeixinLinkDomains = "channels.example.org",
-};
-try
+    ("www.bilibili.com", "Bilibili", false),
+    ("B23.TV", "Bilibili", true),
+    ("www.douyin.com", "Douyin", false),
+    ("v.douyin.com", "Douyin", true),
+    ("m.xiaoheihe.cn", "Heybox", false),
+    ("music.163.com", "NetEase", false),
+    ("163cn.tv", "NetEase", true),
+    ("channels.weixin.qq.com", "Weixin", false),
+    ("www.youtube.com", "YouTube", false),
+    ("youtu.be", "YouTube", true),
+    ("fxtwitter.com", "X", false),
+    ("t.co", "X", true),
+})
 {
-    configureDomains.Invoke(null, [domainConfig]);
-    Check(ConfiguredLink("分享 go.example.org/demo") == "https://go.example.org/demo", "A configured bare short link must be recognized.");
-    Check(ExtractCard("""{"ark_type":"miniapp","fields":{"jump_url":"https://go.example.org/demo"}}""")
-        == "https://go.example.org/demo", "Card links must use the same configured domain list.");
-    Check(ConfiguredLink("https://go.example.org.evil.test/demo") is null, "Short domains must match the exact hostname.");
-    Check(ConfiguredLink("https://v.douyin.com/demo") is null, "Disabling a short subdomain must not fall through to the parent domain.");
-    Check(ConfiguredLink("https://www.douyin.com/video/1234567890123456") is not null, "Disabling a short domain must not disable the main domain.");
-    Check(ConfiguredLink("https://b23.tv/demo") is null && ConfiguredLink(localizedShare) is null,
-        "Replacing Bilibili domains must remove the former defaults.");
-    Check(ParseUrl("ClassifyLink", "https://video.example.org/video/BV1YSsG69Exn/")?.ToString() == "Video",
-        "Bilibili route classification must honor the configured main domain.");
-    var assembly = typeof(BiliArticleDocument).Assembly;
-    Check((bool)assembly.GetType("MyParser.Provider.Heybox.Parsing.HeyboxUrlMatcher", true)!
-        .GetMethod("ContainsHeyboxUrl")!.Invoke(null, ["https://m.box.example.org/bbs/link/abc"])!,
-        "Heybox route matching must honor the configured main domain and its subdomains.");
-    Check((bool)assembly.GetType("MyParser.Provider.WeixinChannels.Parsing.WeixinChannelsUrlMatcher", true)!
-        .GetMethod("ContainsWeixinChannelsUrl")!.Invoke(null, ["https://channels.example.org/sph/abc"])!,
-        "Weixin Channels route matching must honor the configured main domain.");
+    var classified = domains.GetMethod("FindPlatform")!.Invoke(null, [host]);
+    Check(classified?.ToString() == platform, $"{host}: expected {platform}.");
+    Check((bool)domains.GetMethod("IsShortHost")!.Invoke(null, [classified, host])! == isShort
+        && (bool)domains.GetMethod("IsSiteHost")!.Invoke(null, [classified, host])! != isShort,
+        $"{host}: expected distinct short-link and site routes.");
 }
-finally
-{
-    domains.GetMethod("Reset")!.Invoke(null, null);
-}
+
+Check(SupportedLink("分享 b23.tv/synthetic") == "https://b23.tv/synthetic",
+    "A supported bare short link must be recognized.");
+Check(ExtractCard("""{"ark_type":"miniapp","fields":{"jump_url":"https://b23.tv/synthetic"}}""")
+    == "https://b23.tv/synthetic", "Card links must use the same built-in domains.");
+foreach (var host in new[] { "mirror.example.org", "b23.tv.example.org", "sub.b23.tv", "notdouyin.com" })
+    Check(SupportedLink($"https://{host}/synthetic") is null, $"{host}: unsupported host must be rejected.");
 
 var accepted = 0;
 Parallel.For(0, 32, _ =>
