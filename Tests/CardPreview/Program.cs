@@ -1,6 +1,7 @@
 // 一键渲染全部卡片预览：dotnet run --project Tests/CardPreview [输出目录]
 // 输出 all-light.png / all-dark.png（默认在 Tests/CardPreview/out，已被 .gitignore 忽略）。
-// 只用仓库自带的演示图片（src/MyParser/Assets/Demo），数据都是手写的示例。
+// 抖音原声单卡：dotnet run --project Tests/CardPreview -- --douyin-music [输出目录] [音乐ID] [详情JSON] [封面] [头像]
+// 默认使用仓库自带的演示图片（src/MyParser/Assets/Demo）。
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -16,19 +17,43 @@ using Shirobot.Plugin.MyParser.CardRendering;
 using Shirobot.Plugin.MyParser.Parsing;
 using System.Reflection;
 using MyParser.Provider.BiliBili.Views;
+using MyParser.Provider.Douyin.Models;
+using MyParser.Provider.Douyin.Parsing;
+using System.Text.Json;
 
 var repo = FindRepositoryRoot();
 var assets = Path.Combine(repo, "src", "MyParser", "Assets", "Demo");
 var preview = args.FirstOrDefault(arg => arg is "--bilibili-failure" or "--bilibili-video-unavailable"
     or "--douyin-failure" or "--douyin-content-unavailable" or "--bilibili-login-required" or "--douyin-login-required"
     or "--bilibili-media-delivery" or "--douyin-media-delivery" or "--generic-media-delivery"
-    or "--heybox-failure" or "--weixin-channels-failure");
-var output = args.FirstOrDefault(arg => arg != preview) is { } outputPath
+    or "--heybox-failure" or "--weixin-channels-failure" or "--douyin-music");
+var paths = args.Where(arg => arg != preview).ToArray();
+var output = paths.FirstOrDefault() is { } outputPath
     ? Path.GetFullPath(outputPath)
     : Path.Combine(repo, "Tests", "CardPreview", "out");
 Directory.CreateDirectory(output);
 AppBuilder.Configure<App>().UseSkia().UseHarfBuzz().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
 var fontFamily = new FontFamily(OperatingSystem.IsMacOS() ? "PingFang SC" : OperatingSystem.IsWindows() ? "Microsoft YaHei" : "Noto Sans CJK SC");
+
+if (preview == "--douyin-music")
+{
+    if (paths.Length is < 3 or > 5)
+        throw new ArgumentException("用法：--douyin-music [输出目录] [音乐ID] [详情JSON] [可选封面] [可选头像]");
+    using var document = JsonDocument.Parse(File.ReadAllBytes(paths[2]));
+    using var cover = paths.ElementAtOrDefault(3) is { } coverPath ? new Bitmap(coverPath) : null;
+    using var avatar = paths.ElementAtOrDefault(4) is { } avatarPath ? AvatarBitmapResizer.DecodeFile(avatarPath, 32) : null;
+    var assembly = typeof(DouyinParseProvider).Assembly;
+    var parser = assembly.GetType("MyParser.Provider.Douyin.Services.DouyinMusicService", throwOnError: true)!;
+    var result = (DouyinParseResult)parser.GetMethod("ParseDetail", BindingFlags.NonPublic | BindingFlags.Static)!
+        .Invoke(null, [document.RootElement, paths[1]])!;
+    var media = (ParsedMedia)typeof(DouyinParseProvider).GetMethod("MapMusic", BindingFlags.NonPublic | BindingFlags.Static)!
+        .Invoke(null, [result, result.StandaloneMusic])!;
+    var rendererType = assembly.GetType("MyParser.Provider.Douyin.DouyinMediaCardRenderer", throwOnError: true)!;
+    var model = rendererType.GetMethod("CreateViewModel", BindingFlags.NonPublic | BindingFlags.Static)!
+        .Invoke(null, [media, cover, avatar]);
+    RenderSingleCard("douyin-music", () => new MediaCard { DataContext = model });
+    return;
+}
 
 if (preview is not null)
 {
@@ -65,10 +90,16 @@ if (preview is not null)
         _ => new ProviderFailureCardViewModel(illustration, false, "播放接口", "没有找到可用播放流",
             "已识别视频，但未获取到播放流。", "请在 B 站确认能否播放。"),
     };
-    var fileName = preview[2..];
+    RenderSingleCard(preview[2..], () => new ProviderFailureCard { DataContext = model });
+    return;
+}
+
+void RenderSingleCard(string fileName, Func<UserControl> createCard)
+{
     foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
     {
-        var card = new ProviderFailureCard { DataContext = model, FontFamily = fontFamily };
+        var card = createCard();
+        card.FontFamily = fontFamily;
         var root = new ThemeVariantScope { RequestedThemeVariant = theme, Child = card };
         var window = new Window { Content = root, SizeToContent = SizeToContent.WidthAndHeight };
         window.Show();
@@ -84,7 +115,6 @@ if (preview is not null)
         Console.WriteLine($"{file} {size}");
         window.Close();
     }
-    return;
 }
 
 var landscape = new Bitmap(Path.Combine(assets, "background.png"));

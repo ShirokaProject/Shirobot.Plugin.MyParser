@@ -1,6 +1,7 @@
 using Shirobot.Plugin.MyParser.CardRendering;
 using Avalonia.Media.Imaging;
 using System.Collections.Concurrent;
+using System.Globalization;
 using ShiroBot.AvaloniaSdk;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser.Parsing;
@@ -16,15 +17,26 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
             return await RenderCommentsAsync(media, cancellationToken).ConfigureAwait(false);
         }
 
-        if (purpose != ProviderCardPurpose.Main || media.Kind is not (ParsedMediaKind.Video or ParsedMediaKind.Gallery)) return null;
+        if (purpose != ProviderCardPurpose.Main || media.Kind is not (ParsedMediaKind.Video or ParsedMediaKind.Gallery or ParsedMediaKind.Track)) return null;
 
         Bitmap? cover = null;
         Bitmap? avatar = null;
         try
         {
-            cover = await LoadImageAsync(media.CoverUrl, media, "cover", cancellationToken).ConfigureAwait(false);
-            avatar = await LoadImageAsync(media.Attributes.GetValueOrDefault("author_avatar_url"), media, "avatar", cancellationToken, avatarSize: 32).ConfigureAwait(false);
-            var model = CreateViewModel(media, cover, avatar);
+            var avatarUrl = media.Attributes.GetValueOrDefault("author_avatar_url");
+            if (media.Kind == ParsedMediaKind.Track)
+            {
+                cover = await LoadOptionalImageAsync(media.CoverUrl, media, "cover", cancellationToken).ConfigureAwait(false);
+                avatar = await LoadOptionalImageAsync(avatarUrl, media, "avatar", cancellationToken, avatarSize: 32).ConfigureAwait(false);
+            }
+            else
+            {
+                cover = await LoadImageAsync(media.CoverUrl, media, "cover", cancellationToken).ConfigureAwait(false);
+                avatar = await LoadImageAsync(avatarUrl, media, "avatar", cancellationToken, avatarSize: 32).ConfigureAwait(false);
+            }
+            var model = media.Kind == ParsedMediaKind.Track
+                ? CreateMusicViewModel(media, cover, avatar, context.Config.IsVideoDeliveryEnabled() || context.Config.IsVideoFileUploadEnabled())
+                : CreateViewModel(media, cover, avatar);
             return await context.HostServices.RenderCardUriAsync<MediaCard>(model, media.ProviderId, media.MediaId, cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -36,6 +48,7 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
 
     internal static MediaCardViewModel CreateViewModel(ParsedMedia media, Bitmap? cover, Bitmap? avatar)
     {
+        if (media.Kind == ParsedMediaKind.Track) return CreateMusicViewModel(media, cover, avatar, allowMp4: true);
         var isGallery = media.Kind == ParsedMediaKind.Gallery;
         var imageCount = media.Assets.Count(asset => asset.Kind == MediaAssetKind.Image);
         var badgeText = isGallery
@@ -94,6 +107,45 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
         };
     }
 
+    private static MediaCardViewModel CreateMusicViewModel(ParsedMedia media, Bitmap? cover, Bitmap? avatar, bool allowMp4)
+    {
+        var metrics = new List<MediaCardMetric>();
+        AddMetric(MediaCardIcons.Music, "使用人数", "music_user_count");
+        AddMetric(MediaCardIcons.Star, "收藏数", "music_collect_count");
+        AddMetric(MediaCardIcons.Image, "素材使用数", "music_material_use_count");
+        var description = new List<string>();
+        if (Value(media, "music_album") is { Length: > 0 } album) description.Add($"专辑：{album}");
+        if (Value(media, "music_artists") is { Length: > 0 } artists) description.Add($"艺人：{artists}");
+        var hasAudio = media.Assets.Any(asset => asset.Kind == MediaAssetKind.Audio);
+        var format = hasAudio ? "纯音频" : "暂无可用音频";
+        return new MediaCardViewModel
+        {
+            Platform = MediaCardPlatform.Douyin,
+            Cover = cover,
+            Avatar = avatar,
+            BadgeText = Value(media, "music_is_original_sound") == "true" ? "原声" : "音乐",
+            BadgeIcon = MediaCardIcons.Music,
+            Title = string.IsNullOrWhiteSpace(media.Title) ? "抖音声音" : media.Title,
+            Meta = long.TryParse(Value(media, "duration_ms"), NumberStyles.None, CultureInfo.InvariantCulture, out var duration)
+                   && duration is > 0 and <= int.MaxValue * 1000L
+                ? $"{MediaCardViewModel.FormatDuration(TimeSpan.FromMilliseconds(duration))} · {format}"
+                : format,
+            Description = string.Join("\n", description),
+            AuthorName = media.AuthorName ?? string.Empty,
+            AuthorMeta = string.Empty,
+            Tags = [],
+            Metrics = metrics,
+            ExtraIcon = MediaCardIcons.Play,
+            ExtraText = allowMp4 && hasAudio && !string.IsNullOrWhiteSpace(media.CoverUrl) ? "回复 mp4 获取原声视频" : string.Empty,
+        };
+
+        void AddMetric(string icon, string label, string key)
+        {
+            if (long.TryParse(Value(media, key), NumberStyles.None, CultureInfo.InvariantCulture, out var count))
+                metrics.Add(new(icon, label, count.ToString("N0", CultureInfo.InvariantCulture)));
+        }
+    }
+
     private async Task<string?> RenderCommentsAsync(ParsedMedia media, CancellationToken cancellationToken)
     {
         var blocks = media.Content.Where(block => block.Attributes.GetValueOrDefault("category") == "comment").Take(30).ToArray();
@@ -148,7 +200,7 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
-            global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser 抖音评论图片加载失败: media_id={media.MediaId}, name={name}, error={ex.GetType().Name}");
+            global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser 抖音卡片图片加载失败: media_id={media.MediaId}, name={name}, error={ex.GetType().Name}");
             return null;
         }
     }

@@ -7,6 +7,14 @@ internal static partial class DouyinUrlMatcher
 {
     public static bool ContainsDouyinUrl(string text) => ExtractDouyinUrl(text) is not null;
 
+    public static string? ExtractMusicId(Uri uri)
+    {
+        if (uri.Scheme is not ("http" or "https")
+            || !ShareLinkDomains.IsSiteHost(SharePlatform.Douyin, uri.IdnHost)) return null;
+        var match = MusicPathRegex().Match(uri.AbsolutePath);
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
     public static string? ExtractDouyinUrl(string text)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -37,7 +45,8 @@ internal static partial class DouyinUrlMatcher
             || string.Equals(host, "webcast.amemv.com", StringComparison.OrdinalIgnoreCase))
             return true;
 
-        return VideoPathRegex().IsMatch(path)
+        return ExtractMusicId(uri) is not null
+               || VideoPathRegex().IsMatch(path)
                || NotePathRegex().IsMatch(path)
                || AwemeDetailPathRegex().IsMatch(path)
                || ShareWorkPathRegex().IsMatch(path)
@@ -75,6 +84,9 @@ internal static partial class DouyinUrlMatcher
 
     [GeneratedRegex(@"^/share/(?:video|note)/(\d{15,25})(?:/|$)", RegexOptions.IgnoreCase)]
     private static partial Regex ShareWorkPathRegex();
+
+    [GeneratedRegex(@"^/(?:share/)?music/([0-9]{15,25})/?$", RegexOptions.IgnoreCase)]
+    private static partial Regex MusicPathRegex();
 
     [GeneratedRegex(@"^\d{15,25}$")]
     private static partial Regex WorkIdRegex();

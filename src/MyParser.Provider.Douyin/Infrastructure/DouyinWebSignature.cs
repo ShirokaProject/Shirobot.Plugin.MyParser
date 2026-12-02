@@ -13,7 +13,7 @@ internal static class DouyinWebSignature
     internal static string Apply(string url, DouyinGuestSession session, long? timestamp = null)
     {
         var uri = new Uri(url);
-        if (uri.AbsolutePath is not ("/aweme/v1/web/aweme/detail/" or "/aweme/v1/web/aweme/post/")) return url;
+        if (uri.AbsolutePath is not ("/aweme/v1/web/aweme/detail/" or "/aweme/v1/web/aweme/post/" or "/aweme/v1/web/music/detail/")) return url;
         var visitor = session.Get("uifid") ?? session.Get("uifid_temp") ?? session.Get("uifidtemp");
         if (string.IsNullOrWhiteSpace(visitor)) return url;
 

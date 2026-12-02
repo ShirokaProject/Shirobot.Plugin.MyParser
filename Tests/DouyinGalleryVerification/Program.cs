@@ -53,14 +53,14 @@ if (args is ["--download-cookie-file" or "--download-fallback-cookie-file", var 
     return;
 }
 
-if (args is ["--live-network-cookie-file", var networkCookiePath])
+if (args is ["--live-network-cookie-file", var networkCookiePath, .. var links] && links.Length > 0)
 {
     typeof(PluginConfig).Assembly.GetType("Shirobot.Plugin.MyParser.MyParserRuntime", true)!
         .GetProperty("DouyinCookie")!.SetValue(null, File.ReadAllText(networkCookiePath).Trim());
     using var http = new HttpClient(new NetworkProbe { InnerHandler = Shirobot.Plugin.MyParser.Parsing.SafeHttpTransport.CreateHandler() })
         { Timeout = TimeSpan.FromSeconds(20) };
     using var parser = new DouyinParser(new PluginConfig { DouyinFetchComments = false }, http);
-    foreach (var link in new[] { "https://v.douyin.com/9y08g87Ec_g/", "https://v.douyin.com/LkJBc45Qqeg/" })
+    foreach (var link in links)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var result = await NetworkRetry.ExecuteAsync(token => parser.ParseAsync(link, token), 2, timeout.Token);
