@@ -17,6 +17,8 @@ var previousCookie = cookieProperty.GetValue(null);
 cookieProperty.SetValue(null, "SESSDATA=verification; bili_jct=verification");
 try
 {
+    await BilibiliCommentVerification.RunAsync();
+    if (args.Contains("--comments-only")) return;
     await BilibiliCdnVerification.RunAsync();
     using var handler = new MetadataHandler();
     using var http = new HttpClient(handler);

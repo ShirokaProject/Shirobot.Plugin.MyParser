@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Web;
 using MyParser.Provider.BiliBili.Models;
 
 namespace MyParser.Provider.BiliBili.Infrastructure;
@@ -38,11 +37,15 @@ public static class BilibiliWbiSigner
         var filtered = signed
             .OrderBy(i => i.Key, StringComparer.Ordinal)
             .ToDictionary(i => i.Key, i => new string(i.Value.Where(ch => !"!'()*".Contains(ch)).ToArray()), StringComparer.Ordinal);
-        var query = string.Join("&", filtered.Select(i => $"{HttpUtility.UrlEncode(i.Key)}={HttpUtility.UrlEncode(i.Value)}"));
+        var query = EncodeQuery(filtered);
         var hash = MD5.HashData(Encoding.UTF8.GetBytes(query + mixinKey));
         filtered["w_rid"] = Convert.ToHexString(hash).ToLowerInvariant();
         return filtered;
     }
+
+    internal static string EncodeQuery(IEnumerable<KeyValuePair<string, string>> parameters) =>
+        string.Join("&", parameters.Select(item =>
+            $"{Uri.EscapeDataString(item.Key)}={Uri.EscapeDataString(item.Value)}"));
 
     private static string ExtractKey(string url)
     {

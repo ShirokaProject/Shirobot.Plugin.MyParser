@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using MyParser.Provider.BiliBili.Infrastructure;
 using MyParser.Provider.BiliBili.Models;
@@ -70,20 +71,21 @@ internal sealed class BilibiliCommentService(
 
     private async Task<JsonDocument> FetchPageAsync(long aid, string referer, string? nextOffset, CancellationToken cancellationToken)
     {
+        // Preserve the cursor's JSON representation before WBI encoding.
+        var offset = JsonEncodedText.Encode(nextOffset ?? string.Empty, JavaScriptEncoder.UnsafeRelaxedJsonEscaping);
         var parameters = new Dictionary<string, object?>
         {
             ["oid"] = aid,
             ["type"] = 1,
             ["mode"] = 3,
-            ["pagination_str"] = JsonSerializer.Serialize(new { offset = nextOffset ?? string.Empty }),
+            ["pagination_str"] = $"{{\"offset\":\"{offset}\"}}",
             ["plat"] = 1,
             ["web_location"] = 1315875,
         };
         if (string.IsNullOrWhiteSpace(nextOffset)) parameters["seek_rpid"] = string.Empty;
 
         var signed = BilibiliWbiSigner.Sign(parameters, await getMixinKey(cancellationToken).ConfigureAwait(false));
-        var query = string.Join("&", signed.Select(item =>
-            $"{Uri.EscapeDataString(item.Key)}={Uri.EscapeDataString(item.Value)}"));
+        var query = BilibiliWbiSigner.EncodeQuery(signed);
         using var request = new HttpRequestMessage(HttpMethod.Get, BilibiliConstants.CommentMainApi + "?" + query);
         request.Headers.TryAddWithoutValidation("User-Agent", BilibiliConstants.UserAgent);
         request.Headers.TryAddWithoutValidation("Referer", referer);
