@@ -113,11 +113,6 @@
                                             <!-- 昵称 + 作者标 / 点赞 -->
                                             <Grid ColumnDefinitions="*,Auto" MinHeight="16">
                                                 <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                                    <Border IsVisible="{Binding HasFloor}" CornerRadius="5" Padding="4.5,1"
-                                                            Background="{DynamicResource PanelBg}" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0.75"
-                                                            VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding FloorText}" Foreground="{DynamicResource TextMeta}" FontSize="8.5" FontWeight="SemiBold" />
-                                                    </Border>
                                                     <TextBlock Text="{Binding UserName}" Foreground="{DynamicResource TextName}"
                                                                FontSize="11" FontWeight="SemiBold" MaxWidth="135"
                                                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
@@ -144,15 +139,16 @@
                                                        FontSize="11.5" LineHeight="17.5" TextWrapping="Wrap"
                                                        MaxLines="12" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
 
-                                            <!-- 评论图片：保持原比例，最大 168；GIF 右上角标注 -->
+                                            <!-- 评论图片：保持原比例，最大 168；左上角取图编号 / GIF 角标 -->
                                             <Border IsVisible="{Binding HasImage}" CornerRadius="8" ClipToBounds="True"
                                                     HorizontalAlignment="Left" Margin="0,7,0,0"
                                                     BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0.75">
                                                 <Panel>
                                                     <Image Source="{Binding Image}" Stretch="Uniform" MaxWidth="168" MaxHeight="168" />
-                                                    <Border IsVisible="{Binding IsGif}" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                                            Margin="5" Padding="5,1.5" CornerRadius="6" Background="#A6000000">
-                                                        <TextBlock Text="GIF" Foreground="#FFFFFF" FontSize="8" FontWeight="Bold" />
+                                                    <!-- 左上角角标：取图编号（回复该数字取这张图），GIF 时合并为 "#N｜GIF" -->
+                                                    <Border IsVisible="{Binding HasImageBadge}" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                            Margin="5" Padding="5,1.5" CornerRadius="6" Background="#33000000">
+                                                        <TextBlock Text="{Binding ImageBadge}" Foreground="#FFFFFF" FontSize="8" FontWeight="Bold"><TextBlock.Effect><DropShadowEffect OffsetX="0" OffsetY="0" BlurRadius="3" Color="#000000" Opacity="0.55" /></TextBlock.Effect></TextBlock>
                                                     </Border>
                                                 </Panel>
                                             </Border>
@@ -203,9 +199,10 @@
                                                                             HorizontalAlignment="Left" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0.75">
                                                                         <Panel>
                                                                             <Image Source="{Binding Image}" Stretch="Uniform" MaxWidth="96" MaxHeight="96" />
-                                                                            <Border IsVisible="{Binding IsGif}" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                                                                    Margin="4" Padding="4,1" CornerRadius="5" Background="#A6000000">
-                                                                                <TextBlock Text="GIF" Foreground="#FFFFFF" FontSize="7.5" FontWeight="Bold" />
+                                                                            <!-- 左上角角标：取图编号（回复该数字取这张图），GIF 时合并为 "#N｜GIF" -->
+                                                                            <Border IsVisible="{Binding HasImageBadge}" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                                                    Margin="4" Padding="4,1" CornerRadius="5" Background="#33000000">
+                                                                                <TextBlock Text="{Binding ImageBadge}" Foreground="#FFFFFF" FontSize="7.5" FontWeight="Bold"><TextBlock.Effect><DropShadowEffect OffsetX="0" OffsetY="0" BlurRadius="3" Color="#000000" Opacity="0.55" /></TextBlock.Effect></TextBlock>
                                                                             </Border>
                                                                         </Panel>
                                                                     </Border>

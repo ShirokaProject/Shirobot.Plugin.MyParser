@@ -21,6 +21,7 @@ public static class CommentCardLoader
         CancellationToken cancellationToken,
         DateTimeOffset? now = null)
     {
+        var imageNumbers = CommentImageNumbering.Number(blocks);
         using var slots = new SemaphoreSlim(4);
         var tasks = blocks.Select(async (block, index) =>
         {
@@ -47,15 +48,19 @@ public static class CommentCardLoader
                 }
 
                 var replyImages = replyImageTasks.Select(task => task.Result).ToArray();
-                return CreateItem(block, index, await avatarTask.ConfigureAwait(false), await imageTask.ConfigureAwait(false), now, replyImages);
+                return CreateItem(block, index, await avatarTask.ConfigureAwait(false), await imageTask.ConfigureAwait(false), now, replyImages, imageNumbers);
             }
             finally { slots.Release(); }
         }).ToArray();
         return await Task.WhenAll(tasks).ConfigureAwait(false);
     }
 
-    public static CommentCardItem CreateItem(MediaContentBlock block, int index, Bitmap? avatar, Bitmap? image, DateTimeOffset? now = null, IReadOnlyList<Bitmap?>? replyImages = null)
+    /// <param name="imageNumbers">整张卡片的取图编号（<see cref="CommentImageNumbering.Number"/>），为 null 时不标编号。</param>
+    public static CommentCardItem CreateItem(MediaContentBlock block, int index, Bitmap? avatar, Bitmap? image, DateTimeOffset? now = null,
+        IReadOnlyList<Bitmap?>? replyImages = null, IReadOnlyList<CommentImageSlot>? imageNumbers = null)
     {
+        int NumberOf(int? replyIndex) =>
+            imageNumbers?.FirstOrDefault(slot => slot.CommentIndex == index && slot.ReplyIndex == replyIndex)?.Number ?? 0;
         var timeText = long.TryParse(block.Attributes.GetValueOrDefault("created"), out var timestamp) && timestamp > 0
             ? CommentCardViewModel.FormatRelativeTime(DateTimeOffset.FromUnixTimeSeconds(timestamp).ToOffset(TimeSpan.FromHours(8)), now)
             : string.Empty;
@@ -68,6 +73,7 @@ public static class CommentCardLoader
         return new CommentCardItem
         {
             Floor = index + 1,
+            ImageNumber = NumberOf(null),
             Avatar = avatar,
             Image = image,
             IsGif = !string.IsNullOrWhiteSpace(block.Attributes.GetValueOrDefault("gif_url"))
@@ -82,7 +88,7 @@ public static class CommentCardLoader
             ReplyText = replies > 0 ? $"{MediaCardViewModel.FormatCount(replies.ToString())} 条回复" : string.Empty,
             ShowDivider = index > 0,
             ReplyPreviews = CommentReplies.Decode(block)
-                .Select((reply, replyIndex) => (reply, replyImage: replyImages is not null && replyIndex < replyImages.Count ? replyImages[replyIndex] : null))
+                .Select((reply, replyIndex) => (reply, replyIndex, replyImage: replyImages is not null && replyIndex < replyImages.Count ? replyImages[replyIndex] : null))
                 .Where(entry => !string.IsNullOrWhiteSpace(entry.reply.Text) || entry.replyImage is not null)
                 .Select(entry =>
                 {
@@ -96,6 +102,7 @@ public static class CommentCardLoader
                         IsAuthor = entry.reply.IsAuthor,
                         Image = entry.replyImage,
                         IsGif = entry.reply.ImageUrl is { Length: > 0 } rUrl && rUrl.Contains(".gif", StringComparison.OrdinalIgnoreCase),
+                        ImageNumber = NumberOf(entry.replyIndex),
                     };
                 })
                 .ToArray(),

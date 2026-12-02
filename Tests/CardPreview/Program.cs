@@ -26,7 +26,7 @@ var assets = Path.Combine(repo, "src", "MyParser", "Assets", "Demo");
 var preview = args.FirstOrDefault(arg => arg is "--bilibili-failure" or "--bilibili-video-unavailable"
     or "--douyin-failure" or "--douyin-content-unavailable" or "--bilibili-login-required" or "--douyin-login-required"
     or "--bilibili-media-delivery" or "--douyin-media-delivery" or "--generic-media-delivery"
-    or "--heybox-failure" or "--weixin-channels-failure" or "--douyin-music");
+    or "--heybox-failure" or "--weixin-channels-failure" or "--douyin-music" or "--comments");
 var paths = args.Where(arg => arg != preview).ToArray();
 var output = paths.FirstOrDefault() is { } outputPath
     ? Path.GetFullPath(outputPath)
@@ -55,7 +55,7 @@ if (preview == "--douyin-music")
     return;
 }
 
-if (preview is not null)
+if (preview is not null and not "--comments")
 {
     var isDouyin = preview.StartsWith("--douyin-", StringComparison.Ordinal);
     var unavailable = preview.EndsWith("-unavailable", StringComparison.Ordinal);
@@ -125,7 +125,11 @@ Bitmap Avatar(double size) => AvatarBitmapResizer.DecodeFile(Path.Combine(assets
 var now = DateTimeOffset.Now;
 
 MediaContentBlock Comment(string user, string text, long likes, long replies, TimeSpan ago, string ip, bool author = false,
-    params (string User, string Text, bool Author)[] subReplies) => new()
+    params (string User, string Text, bool Author)[] subReplies) => CommentWithImages(user, text, likes, replies, ago, ip, author,
+        subReplies.Select(reply => (reply.User, reply.Text, reply.Author, (string?)null)).ToArray());
+
+MediaContentBlock CommentWithImages(string user, string text, long likes, long replies, TimeSpan ago, string ip, bool author,
+    (string User, string Text, bool Author, string? ImageUrl)[] subReplies) => new()
 {
     Kind = MediaContentKind.Text, Text = text, Caption = user,
     Attributes = new Dictionary<string, string>
@@ -133,12 +137,24 @@ MediaContentBlock Comment(string user, string text, long likes, long replies, Ti
         ["category"] = "comment", ["likes"] = likes.ToString(), ["replies"] = replies.ToString(),
         ["created"] = (now - ago).ToUnixTimeSeconds().ToString(), ["ip"] = ip, ["is_author"] = author.ToString(),
         [CommentReplies.AttributeName] = CommentReplies.Encode(subReplies
-            .Select(reply => new CommentReplyPreview { UserName = reply.User, Text = reply.Text, IsAuthor = reply.Author }).ToArray()),
+            .Select(reply => new CommentReplyPreview { UserName = reply.User, Text = reply.Text, IsAuthor = reply.Author, ImageUrl = reply.ImageUrl }).ToArray()),
     },
 };
 
 IReadOnlyList<CommentCardItem> Items(IEnumerable<(MediaContentBlock Block, bool Avatar, Bitmap? Image)> rows) =>
-    rows.Select((row, index) => CommentCardLoader.CreateItem(row.Block, index, row.Avatar ? Avatar(30) : null, row.Image, now)).ToArray();
+    ItemsWithReplyImages(rows.Select(row => (row.Block, row.Avatar, row.Image, (IReadOnlyList<Bitmap?>?)null)));
+
+IReadOnlyList<CommentCardItem> ItemsWithReplyImages(IEnumerable<(MediaContentBlock Block, bool Avatar, Bitmap? Image, IReadOnlyList<Bitmap?>? ReplyImages)> rows)
+{
+    var list = rows.ToArray();
+    // 演示数据：带图的评论补一个占位地址，让取图编号与线上规则一致（编号只看数据里有没有图片地址）。
+    var blocks = list.Select(row => row.Image is null ? row.Block : row.Block with
+    {
+        Attributes = new Dictionary<string, string>(row.Block.Attributes) { ["image_url"] = "https://example.invalid/comment.jpg" },
+    }).ToArray();
+    var numbers = CommentImageNumbering.Number(blocks);
+    return list.Select((row, index) => CommentCardLoader.CreateItem(blocks[index], index, row.Avatar ? Avatar(30) : null, row.Image, now, row.ReplyImages, numbers)).ToArray();
+}
 
 var biliComments = new CommentCardViewModel
 {
@@ -157,13 +173,24 @@ var douyinComments = new CommentCardViewModel
 {
     Platform = MediaCardPlatform.Douyin, Cover = vertical,
     SourceTitle = "敲虾真的太好吃了！一口下去全是弹弹的虾肉 #美食 #家常菜", CountText = "热评 3", SourceMeta = "共 3,412 条评论",
-    Comments = Items([
-        (Comment("干饭人小王", "看饿了，明天就去菜市场买虾！请问用的是什么淀粉呀？", 12603, 236, TimeSpan.FromHours(20), "浙江", false,
-            ("小厨娘", "土豆淀粉就行，玉米淀粉也可以", true)), true, null),
-        (Comment("小厨娘", "用的是土豆淀粉哦～敲的时候力度要轻，不然容易破", 8840, 41, TimeSpan.FromHours(19), "浙江", author: true), true, null),
-        (Comment("夜宵研究所", "做出来了！虽然有点丑但是真的很弹", 1204, 9, TimeSpan.FromDays(9), "四川"), true, vertical),
+    Comments = ItemsWithReplyImages([
+        (CommentWithImages("干饭人小王", "看饿了，明天就去菜市场买虾！请问用的是什么淀粉呀？", 12603, 236, TimeSpan.FromHours(20), "浙江", false,
+            [("小厨娘", "土豆淀粉就行，玉米淀粉也可以", true, null), ("干饭人小王", "[图片]", false, "https://example.invalid/reply.gif")]),
+            true, null, [null, Tile(vertical)]),
+        (Comment("小厨娘", "用的是土豆淀粉哦～敲的时候力度要轻，不然容易破", 8840, 41, TimeSpan.FromHours(19), "浙江", author: true), true, null, null),
+        (Comment("夜宵研究所", "做出来了！虽然有点丑但是真的很弹", 1204, 9, TimeSpan.FromDays(9), "四川"), true, vertical, null),
     ]),
 };
+
+// 演示 GIF 角标：B 站第 3 楼的图按 GIF 显示（抖音回复图的地址本身是 .gif）。
+biliComments.Comments[2].IsGif = true;
+
+if (preview == "--comments")
+{
+    RenderSingleCard("bilibili-comments", () => new CommentCard { DataContext = biliComments });
+    RenderSingleCard("douyin-comments", () => new CommentCard { DataContext = douyinComments });
+    return;
+}
 
 var lrc = "[00:00.00]作词 : 格瑞普\n[00:01.00]作曲 : 格瑞普\n[00:02.00]编曲 : 某某\n[00:03.00]混音 : 某某\n" +
           "[00:12.10]妄想のステップ刻んで、キミのハートにフルコン\n[00:18.40]響けメロディ、夜空を突き抜けて\n[00:24.00]指先が紡ぐ奇跡、誰も止められない\n" +

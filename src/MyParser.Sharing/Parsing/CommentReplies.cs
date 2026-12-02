@@ -50,3 +50,38 @@ public static class CommentReplies
         return candidates.Where((_, index) => chosen.Contains(index)).ToList();
     }
 }
+
+/// <summary>评论卡片上一张可取的图：<see cref="ReplyIndex"/> 为 null 表示评论本身的图，否则是第几条楼中楼回复（从 0 开始）。</summary>
+public sealed record CommentImageSlot(int Number, int CommentIndex, int? ReplyIndex);
+
+/// <summary>
+/// 评论卡片的取图编号：按评论顺序，先评论本身的图、再它的楼中楼回复图，依次编为 1、2、3……
+/// 卡片渲染和回复取图都按这里的规则编号，保证两边一致；编号只看数据里有没有图片地址，不受图片下载成败影响。
+/// </summary>
+public static class CommentImageNumbering
+{
+    public static IReadOnlyList<CommentImageSlot> Number(IReadOnlyList<MediaContentBlock> comments)
+    {
+        var slots = new List<CommentImageSlot>();
+        for (var commentIndex = 0; commentIndex < comments.Count; commentIndex++)
+        {
+            var block = comments[commentIndex];
+            if (HasOwnImage(block))
+                slots.Add(new CommentImageSlot(slots.Count + 1, commentIndex, null));
+            var replies = CommentReplies.Decode(block);
+            for (var replyIndex = 0; replyIndex < replies.Count; replyIndex++)
+                if (!string.IsNullOrWhiteSpace(replies[replyIndex].ImageUrl))
+                    slots.Add(new CommentImageSlot(slots.Count + 1, commentIndex, replyIndex));
+        }
+        return slots;
+    }
+
+    public static bool HasOwnImage(MediaContentBlock block)
+    {
+        if (!string.IsNullOrWhiteSpace(block.Attributes.GetValueOrDefault("image_url"))) return true;
+        var json = block.Attributes.GetValueOrDefault("image_urls");
+        if (string.IsNullOrWhiteSpace(json)) return false;
+        try { return JsonSerializer.Deserialize<List<string>>(json)?.Any(url => !string.IsNullOrWhiteSpace(url)) == true; }
+        catch (JsonException) { return false; }
+    }
+}

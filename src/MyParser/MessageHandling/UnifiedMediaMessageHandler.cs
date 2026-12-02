@@ -211,24 +211,44 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             .Where(block => block.Attributes.GetValueOrDefault("category") == "comment")
             .Take(30)
             .ToArray();
-        if (allComments.Length == 0) return;
+        // 与评论卡片使用同一套编号：卡片上每张图左上角的 #N。
+        var slots = CommentImageNumbering.Number(allComments);
+        if (slots.Count == 0) return;
 
         _contentReplies.Register(BotContext.Message, message, cardMessageId, TimeSpan.FromMinutes(60), async reply =>
         {
-            var floors = ParseRequestedFloors(reply.GetPlainText());
-            BotLog.Info($"MyParser 开始处理评论楼层取图请求: media_id={media.MediaId}, floors={string.Join(',', floors)}, total={allComments.Length}, target={cardMessageId}");
-            var validFloors = floors.Where(f => f >= 1 && f <= allComments.Length).ToArray();
-            if (validFloors.Length == 0)
+            var numbers = ParseRequestedImageNumbers(reply.GetPlainText());
+            BotLog.Info($"MyParser 开始处理评论图片编号取图请求: media_id={media.MediaId}, numbers={string.Join(',', numbers)}, total={slots.Count}, target={cardMessageId}");
+            var selected = numbers.Where(n => n >= 1 && n <= slots.Count).Select(n => slots[n - 1]).ToArray();
+            if (selected.Length == 0)
             {
-                await ReplyAsync(reply, $"当前页共 {allComments.Length} 条评论，请回复 1~{allComments.Length} 的楼层号。").ConfigureAwait(false);
+                await ReplyAsync(reply, $"当前页共 {slots.Count} 张评论图片，请回复 1~{slots.Count} 的图片编号。").ConfigureAwait(false);
                 return;
             }
 
-            var selected = validFloors.Select(f => allComments[f - 1]).ToArray();
-            var mediaComments = selected.Where(block => SelectCommentImageUrls(block).Count > 0).ToArray();
-            await SendCommentMediaDirectlyAsync(reply, media, mediaComments, SelectCommentImageUrls,
-                "comment_floor", includeText: false, emptyMessage: "该楼层没有图片或 GIF。", CancellationToken.None).ConfigureAwait(false);
-        }, IsFloorReplyKeyword);
+            // 同一条评论的多张图合并成一组发送，保持请求顺序并去重。
+            var urlsByComment = new Dictionary<MediaContentBlock, List<string>>();
+            var order = new List<MediaContentBlock>();
+            foreach (var slot in selected)
+            {
+                var block = allComments[slot.CommentIndex];
+                IEnumerable<string> urls = slot.ReplyIndex is { } replyIndex
+                    ? CommentReplies.Decode(block).ElementAtOrDefault(replyIndex)?.ImageUrl is { Length: > 0 } replyUrl ? [replyUrl] : []
+                    : SelectOwnCommentImageUrls(block);
+                if (!urlsByComment.TryGetValue(block, out var list))
+                {
+                    list = [];
+                    urlsByComment[block] = list;
+                    order.Add(block);
+                }
+                foreach (var url in urls)
+                    if (!list.Contains(url)) list.Add(url);
+            }
+
+            var mediaComments = order.Where(block => urlsByComment[block].Count > 0).ToArray();
+            await SendCommentMediaDirectlyAsync(reply, media, mediaComments, block => urlsByComment[block],
+                "comment_floor", includeText: false, emptyMessage: "该编号没有可发送的图片或 GIF。", CancellationToken.None).ConfigureAwait(false);
+        }, IsImageNumberReplyKeyword);
     }
 
     private void RegisterCommentImagesReply(MessageEvent message, string cardMessageId, ParsedMedia media)
@@ -437,19 +457,18 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         BotLog.Info($"MyParser 评论媒体直发完成: media_id={media.MediaId}, prefix={filePrefix}, sent={sentCount}/{flat.Length}");
     }
 
+    /// <summary>评论本身的图片（不含楼中楼回复）。</summary>
+    private static IReadOnlyList<string> SelectOwnCommentImageUrls(MediaContentBlock block)
+    {
+        var list = DecodeUrlListAttribute(block.Attributes.GetValueOrDefault("image_urls"));
+        if (list.Count > 0) return list;
+        var single = block.Attributes.GetValueOrDefault("image_url");
+        return string.IsNullOrWhiteSpace(single) ? [] : [single];
+    }
+
     private static IReadOnlyList<string> SelectCommentImageUrls(MediaContentBlock block)
     {
-        var urls = new List<string>();
-        var list = DecodeUrlListAttribute(block.Attributes.GetValueOrDefault("image_urls"));
-        if (list.Count > 0)
-        {
-            urls.AddRange(list);
-        }
-        else
-        {
-            var single = block.Attributes.GetValueOrDefault("image_url");
-            if (!string.IsNullOrWhiteSpace(single)) urls.Add(single);
-        }
+        var urls = new List<string>(SelectOwnCommentImageUrls(block));
 
         foreach (var reply in CommentReplies.Decode(block))
         {
@@ -513,23 +532,21 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             || value.Equals("all", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsFloorReplyKeyword(string text) => ParseRequestedFloors(text).Count > 0;
+    private static bool IsImageNumberReplyKeyword(string text) => ParseRequestedImageNumbers(text).Count > 0;
 
-    private static IReadOnlyList<int> ParseRequestedFloors(string text)
+    /// <summary>解析 "3"、"#3" 或多个编号 "1 3、5"。</summary>
+    private static IReadOnlyList<int> ParseRequestedImageNumbers(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return [];
         var tokens = text.Trim().Split([' ', '\t', ',', '，', '、', '/'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (tokens.Length == 0 || tokens.Length > 10) return [];
-        var floors = new List<int>(tokens.Length);
+        var numbers = new List<int>(tokens.Length);
         foreach (var raw in tokens)
         {
-            var token = raw.TrimStart('#');
-            if (token.EndsWith('楼')) token = token[..^1];
-            else if (token.EndsWith('f') || token.EndsWith('F')) token = token[..^1];
-            if (!int.TryParse(token, out var floor) || floor <= 0) return [];
-            if (!floors.Contains(floor)) floors.Add(floor);
+            if (!int.TryParse(raw.TrimStart('#', '＃'), out var number) || number <= 0) return [];
+            if (!numbers.Contains(number)) numbers.Add(number);
         }
-        return floors;
+        return numbers;
     }
 
     private async Task<string?> PrepareCommentsCardAsync(ParsedMedia media, CancellationToken cancellationToken)

@@ -36,7 +36,7 @@ public sealed class CommentCardViewModel
     public string CountText { get; init; } = string.Empty;
     public bool HasCountText => !string.IsNullOrWhiteSpace(CountText);
     /// <summary>评论里有图片时，底部提示「回复 原图 获取评论图片」。</summary>
-    public bool HasImageHint => Comments.Any(comment => comment.Image is not null);
+    public bool HasImageHint => Comments.Any(comment => comment.HasAnyImage);
     public bool HasGif { get; init; }
     public bool HasMoreComments { get; init; }
     public bool HasActionHint => HasImageHint || HasGif || HasMoreComments;
@@ -45,7 +45,7 @@ public sealed class CommentCardViewModel
         get
         {
             var actions = new List<string>(2);
-            if (HasImageHint || HasGif) actions.Add("#楼层(如 1) 取原图/GIF");
+            if (HasImageHint || HasGif) actions.Add("图片编号(如 1) 取原图/GIF");
             if (HasMoreComments) actions.Add("下一页/全部");
             return actions.Count == 0 ? string.Empty : "回复 " + string.Join(" · ", actions);
         }
@@ -92,13 +92,24 @@ public sealed class CommentReplyLine
     public Bitmap? Image { get; init; }
     public bool HasImage => Image is not null;
     public bool IsGif { get; set; }
+    /// <summary>取图编号（见 <see cref="CommentImageNumbering"/>），回复该数字取这张图。</summary>
+    public int ImageNumber { get; init; }
+    public string ImageTag => ImageNumber > 0 ? $"#{ImageNumber}" : string.Empty;
+    /// <summary>图片左上角角标：编号与 GIF 合在一起，例如 "#3｜GIF"。</summary>
+    public string ImageBadge => CommentImageBadge.Format(ImageNumber, IsGif);
+    public bool HasImageBadge => HasImage && ImageBadge.Length > 0;
 }
 
 public sealed class CommentCardItem
 {
     public int Floor { get; init; }
-    public string FloorText => Floor > 0 ? $"#{Floor}" : string.Empty;
-    public bool HasFloor => Floor > 0;
+    /// <summary>评论图片的取图编号（见 <see cref="CommentImageNumbering"/>），标在图片左上角，回复该数字取这张图。</summary>
+    public int ImageNumber { get; init; }
+    public string ImageTag => ImageNumber > 0 ? $"#{ImageNumber}" : string.Empty;
+    /// <summary>图片左上角角标：编号与 GIF 合在一起，例如 "#3｜GIF"。</summary>
+    public string ImageBadge => CommentImageBadge.Format(ImageNumber, IsGif);
+    public bool HasImageBadge => HasImage && ImageBadge.Length > 0;
+    public bool HasAnyImage => HasImage || IsGif || ReplyPreviews.Any(reply => reply.HasImage);
     public Bitmap? Avatar { get; init; }
     public bool HasAvatar => Avatar is not null;
     public string UserName { get; init; } = "未知用户";
@@ -162,4 +173,15 @@ public sealed class AuthorAccentConverter : IMultiValueConverter
 
     private static Color WithAlpha(Color color, double alpha) =>
         Color.FromArgb((byte)Math.Round(255 * alpha), color.R, color.G, color.B);
+}
+
+internal static class CommentImageBadge
+{
+    public static string Format(int imageNumber, bool isGif) => (imageNumber > 0, isGif) switch
+    {
+        (true, true) => $"#{imageNumber}｜GIF",
+        (true, false) => $"#{imageNumber}",
+        (false, true) => "GIF",
+        _ => string.Empty,
+    };
 }
