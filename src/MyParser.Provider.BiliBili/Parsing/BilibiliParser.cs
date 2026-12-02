@@ -373,7 +373,12 @@ public sealed class BilibiliParser : IParserHttpClientAccessor, IVideoDownloadGa
         if (code != 0)
         {
             var message = json.RootElement.GetStringOrDefault("message") ?? "未知错误";
-            throw new BilibiliParseException($"B站接口错误 {code}: {message}");
+            var error = $"B站接口错误 {code}: {message}";
+            if (code == -101)
+                throw new BilibiliLoginRequiredException(error);
+            if (url == BilibiliConstants.ViewApi && code is (-404 or 62002))
+                throw new BilibiliVideoUnavailableException(error);
+            throw new BilibiliParseException(error);
         }
 
         return json;

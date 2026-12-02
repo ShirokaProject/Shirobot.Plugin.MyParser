@@ -87,6 +87,13 @@ public sealed record DouyinCommentInfo
     public IReadOnlyList<Shirobot.Plugin.MyParser.Parsing.CommentReplyPreview> ReplyPreviews { get; init; } = [];
 }
 
+internal sealed class DouyinContentUnavailableException(string message) : DouyinParseException(message);
+
+internal sealed class DouyinLoginRequiredException(string message) : DouyinParseException(message)
+{
+    public override ProviderFailureKind FailureKind => ProviderFailureKind.AuthenticationRequired;
+}
+
 public class DouyinParseException(string message) : Exception(message), IProviderClassifiedException
 {
     public virtual ProviderFailureKind FailureKind => ProviderFailureKind.Parse;

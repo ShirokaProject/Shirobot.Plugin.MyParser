@@ -62,7 +62,14 @@
 
     <ItemGroup>
         <EmbeddedResource Include="Assets\ShiroBot.png" LogicalName="MyParser.ShiroBot.png" />
-        <EmbeddedResource Include="..\MyParser.Provider.BiliBili\Assets\BangumiAvatar.jpg" LogicalName="MyParser.Bilibili.BangumiAvatar.jpg" />
+        <EmbeddedResource Include="Assets\ProviderFailure.png" LogicalName="MyParser.ProviderFailure.png" />
+        <EmbeddedResource Include="..\MyParser.Provider.BiliBili\Assets\BangumiAvatar.jpg" Link="Providers\MyParser.Provider.BiliBili\Assets\BangumiAvatar.jpg" LogicalName="MyParser.Bilibili.BangumiAvatar.jpg" />
+        <EmbeddedResource Include="..\MyParser.Provider.BiliBili\Assets\FailureIllustration.png" Link="Providers\MyParser.Provider.BiliBili\Assets\FailureIllustration.png" LogicalName="MyParser.Bilibili.FailureIllustration.png" />
+        <EmbeddedResource Include="..\MyParser.Provider.BiliBili\Assets\VideoUnavailable.png" Link="Providers\MyParser.Provider.BiliBili\Assets\VideoUnavailable.png" LogicalName="MyParser.Bilibili.VideoUnavailable.png" />
+        <EmbeddedResource Include="..\MyParser.Provider.BiliBili\Assets\LoginRequired.png" Link="Providers\MyParser.Provider.BiliBili\Assets\LoginRequired.png" LogicalName="MyParser.Bilibili.LoginRequired.png" />
+        <EmbeddedResource Include="..\MyParser.Provider.Douyin\Assets\ContentUnavailable.png" Link="Providers\MyParser.Provider.Douyin\Assets\ContentUnavailable.png" LogicalName="MyParser.Douyin.ContentUnavailable.png" />
+        <EmbeddedResource Include="..\MyParser.Provider.Douyin\Assets\FailureIllustration.png" Link="Providers\MyParser.Provider.Douyin\Assets\FailureIllustration.png" LogicalName="MyParser.Douyin.FailureIllustration.png" />
+        <EmbeddedResource Include="..\MyParser.Provider.Douyin\Assets\LoginRequired.png" Link="Providers\MyParser.Provider.Douyin\Assets\LoginRequired.png" LogicalName="MyParser.Douyin.LoginRequired.png" />
         <EmbeddedResource Include="Dashboard\Cookies\index.html" LogicalName="dashboard/cookies/index.html" />
     </ItemGroup>
 

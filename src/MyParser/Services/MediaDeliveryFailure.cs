@@ -1,0 +1,42 @@
+using System.Net.Http;
+
+namespace Shirobot.Plugin.MyParser.Services;
+
+internal enum MediaDeliveryStage
+{
+    Download,
+    LiveClip,
+    Prepare,
+    Send,
+    Unconfirmed,
+    AudioDelivery,
+    Upload,
+}
+
+internal sealed class MediaDeliveryFailure(
+    MediaDeliveryStage stage, Exception cause, bool fallbackUploadFailed = false) : Exception(cause.Message, cause)
+{
+    public (string Title, string Description, string Hint) Describe(string platform)
+    {
+        var target = platform.StartsWith("qq", StringComparison.OrdinalIgnoreCase)
+                     || string.Equals(platform, "milky", StringComparison.OrdinalIgnoreCase)
+            ? "QQ"
+            : string.Equals(platform, "telegram", StringComparison.OrdinalIgnoreCase) ? "Telegram"
+            : string.Equals(platform, "discord", StringComparison.OrdinalIgnoreCase) ? "Discord"
+            : "当前会话";
+        var (title, description, code) = stage switch
+        {
+            MediaDeliveryStage.Download => ("媒体下载失败", "作品已解析，但媒体文件未下载成功。", "MEDIA-DOWNLOAD"),
+            MediaDeliveryStage.LiveClip => ("直播片段获取失败", "直播信息已解析，但未能生成回看片段。", "MEDIA-LIVE-CLIP"),
+            MediaDeliveryStage.Prepare => ("视频准备失败", $"视频已下载，但未能准备好发往{target}的视频。", "MEDIA-PREPARE"),
+            MediaDeliveryStage.Send => ($"视频发送到{target}失败", "视频已准备好，但消息发送失败。", "MEDIA-SEND"),
+            MediaDeliveryStage.Unconfirmed => ($"未确认{target}收到视频", "发送没有返回消息 ID，无法确认是否送达。", "MEDIA-NO-ACK"),
+            MediaDeliveryStage.AudioDelivery => ("音频投递失败", $"音频已下载，但未能完成编码或发往{target}。", "MEDIA-AUDIO"),
+            _ => ($"文件上传到{target}失败", "已取得媒体文件，但文件上传未完成。", "MEDIA-UPLOAD"),
+        };
+        if (fallbackUploadFailed) description += "备用文件上传也失败。";
+        var httpCode = (InnerException as HttpRequestException)?.StatusCode;
+        var detail = httpCode is { } status ? $" · HTTP {(int)status}" : "";
+        return (title, description, $"诊断码：{code}{detail}");
+    }
+}

@@ -116,6 +116,8 @@ public class BilibiliParseException(string message) : Exception(message), IProvi
     public virtual ProviderFailureKind FailureKind => ProviderFailureKind.Parse;
 }
 
+internal sealed class BilibiliVideoUnavailableException(string message) : BilibiliParseException(message);
+
 public sealed class BilibiliLoginRequiredException(string message) : BilibiliParseException(message)
 {
     public override ProviderFailureKind FailureKind => ProviderFailureKind.AuthenticationRequired;
