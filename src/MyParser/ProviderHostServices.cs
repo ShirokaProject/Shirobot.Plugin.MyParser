@@ -207,15 +207,20 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
         string? thumbnailUri = null;
         if (config.IsCoverEnabled(request.PlatformDisplayName))
         {
-            // 优先用视频首帧做缩略图：协议端按缩略图尺寸决定气泡比例，平台封面常被裁剪成与视频不同的比例。
-            var thumbPath = await VideoThumbnailExtractor.TryExtractFirstFrameAsync(config, request.LocalPath, cancellationToken).ConfigureAwait(false);
+            // 内嵌或平台封面可用时无需启动外部进程；无封面时再截首帧。
+            var thumbPath = await VideoThumbnailExtractor.TryExtractEmbeddedCoverAsync(request.LocalPath, cancellationToken).ConfigureAwait(false);
             if (thumbPath is not null)
             {
                 thumbnailUri = await BuildLocalFileUriAsync(config, thumbPath, cancellationToken).ConfigureAwait(false);
             }
-            else if (IsThumbnailReachableByAdapter(request.PlatformDisplayName, request.ThumbUri))
+            else if (!string.IsNullOrWhiteSpace(request.ThumbUri)
+                     && IsThumbnailReachableByAdapter(request.PlatformDisplayName, request.ThumbUri))
             {
                 thumbnailUri = request.ThumbUri;
+            }
+            else if (await VideoThumbnailExtractor.TryExtractFirstFrameAsync(config, request.LocalPath, cancellationToken).ConfigureAwait(false) is { } frame)
+            {
+                thumbnailUri = await BuildLocalFileUriAsync(config, frame, cancellationToken).ConfigureAwait(false);
             }
         }
 

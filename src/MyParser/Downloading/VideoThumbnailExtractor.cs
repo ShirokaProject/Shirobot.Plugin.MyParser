@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using SkiaSharp;
 
 namespace Shirobot.Plugin.MyParser.Downloading;
 
@@ -11,6 +12,37 @@ internal static class VideoThumbnailExtractor
 {
     private const int MaxEdge = 720;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
+
+    public static async Task<string?> TryExtractEmbeddedCoverAsync(string videoPath, CancellationToken cancellationToken)
+    {
+        var path = videoPath + ".embedded-cover.jpg";
+        if (File.Exists(path) && new FileInfo(path).Length > 0) return path;
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            return await Task.Run(() =>
+            {
+                var cover = SharpMp4MediaService.ReadEmbeddedCover(videoPath);
+                if (cover is null) return null;
+                using var data = SKData.CreateCopy(cover);
+                using var codec = SKCodec.Create(data);
+                if (codec is null || (long)codec.Info.Width * codec.Info.Height > 32_000_000) return null;
+                using var bitmap = SKBitmap.Decode(codec);
+                if (bitmap is null) return null;
+                using (var output = File.Create(temporary))
+                    if (!bitmap.Encode(output, SKEncodedImageFormat.Jpeg, 88)) return null;
+                cancellationToken.ThrowIfCancellationRequested();
+                File.Move(temporary, path, overwrite: true);
+                return path;
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            DiagnosticLog.Info($"MyParser 跳过 MP4 内嵌封面: error={ex.GetType().Name}");
+            return null;
+        }
+        finally { TryDelete(temporary); }
+    }
 
     public static async Task<string?> TryExtractFirstFrameAsync(
         PluginConfig config,

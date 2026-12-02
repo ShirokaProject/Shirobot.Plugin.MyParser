@@ -65,7 +65,8 @@ internal sealed class ProviderDownloadService
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(request.LoopCount, 1);
         cancellationToken.ThrowIfCancellationRequested();
-        var ffmpeg = ResolveFfmpegPath(config);
+        // Frame compositing is optional; do not launch an auto-discovered ffmpeg for the normal Live Photo path.
+        var ffmpeg = config.UseFfmpegLivePhotoKeyFrame ? ResolveFfmpegPath(config) : null;
         if (!string.IsNullOrWhiteSpace(request.KeyPhotoPath) && ffmpeg is not null)
         {
             var directory = MyParserRuntime.CreateTempDirectory();
@@ -124,9 +125,7 @@ internal sealed class ProviderDownloadService
         string imagePath,
         string audioPath,
         CancellationToken cancellationToken = default)
-    {
-        return CreateGalleryVideoWithAudioAsync(config, imagePath, audioPath, true, cancellationToken);
-    }
+        => CreateGalleryVideoWithAudioAsync(config, imagePath, audioPath, true, cancellationToken);
 
     private static async Task<string> CreateGalleryVideoWithAudioAsync(
         PluginConfig config,
@@ -136,51 +135,65 @@ internal sealed class ProviderDownloadService
         CancellationToken cancellationToken,
         int loopCount = 3)
     {
-        if (loopCount < 1) throw new ArgumentOutOfRangeException(nameof(loopCount));
-        var outputPath = Path.Combine(
-            MyParserRuntime.CreateTempDirectory(),
-            $"{Path.GetFileNameWithoutExtension(visualPath)}_music_{Guid.NewGuid():N}.mp4");
+        ArgumentOutOfRangeException.ThrowIfLessThan(loopCount, 1);
+        var directory = MyParserRuntime.CreateTempDirectory();
+        var outputPath = Path.Combine(directory, stillImage ? "original-sound.mp4" : "live-photo.mp4");
+        try
+        {
+            try
+            {
+                await Task.Run(() =>
+                {
+                    if (stillImage)
+                    {
+                        SharpMp4StillVideo.Encode(visualPath, audioPath!, outputPath, cancellationToken);
+                        return;
+                    }
+                    // 定格末帧后再循环，避免解码和重编码原视频。
+                    var heldClipPath = outputPath + ".clip.mp4";
+                    try
+                    {
+                        SharpMp4MediaService.HoldLastFrame(visualPath, heldClipPath, LivePhotoHoldSeconds, cancellationToken);
+                        SharpMp4MediaService.MuxLoopingVideoWithAudio(heldClipPath, audioPath, outputPath, cancellationToken, loopCount);
+                    }
+                    finally { DeleteLivePhotoCycle(heldClipPath); }
+                }, cancellationToken).ConfigureAwait(false);
+                SharpMp4MediaService.Validate(outputPath);
+                if (new FileInfo(outputPath).Length > GetMaxBytes(config))
+                    throw new InvalidDataException("合成视频超过文件大小限制。");
+                return outputPath;
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var ffmpeg = ResolveFfmpegPath(config)
+                    ?? throw new InvalidDataException("内置视频合成无法处理此媒体，且未找到 FFmpeg 回退。", error);
+                DiagnosticLog.Warning($"MyParser SharpMP4 视频合成失败，回退 ffmpeg: error={error.GetType().Name}");
+                return await CreateVideoWithFfmpegAsync(ffmpeg, config, visualPath, audioPath, outputPath, stillImage,
+                    cancellationToken, loopCount).ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            CleanupEncodingDirectory(directory);
+            throw;
+        }
+    }
+
+    private static async Task<string> CreateVideoWithFfmpegAsync(
+        string ffmpeg, PluginConfig config, string visualPath, string? audioPath, string outputPath, bool stillImage,
+        CancellationToken cancellationToken, int loopCount)
+    {
         var keepEmbeddedAudio = false;
         if (!stillImage)
         {
             try { keepEmbeddedAudio = SharpMp4MediaService.HasEmbeddedAudio(visualPath); }
             catch (Exception ex)
             {
-                global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser Live Photo 原声音轨检查失败: error={ex.Message}");
+                DiagnosticLog.Warning($"MyParser Live Photo 原声音轨检查失败: error={ex.GetType().Name}");
             }
         }
         var mixAudio = keepEmbeddedAudio && audioPath is not null;
-        if (!stillImage)
-        {
-            try
-            {
-                // 先给单段视频末尾加定格，再循环这一段：每一遍都是「播放 → 定格 → 再播放」。
-                var heldClipPath = outputPath + ".clip.mp4";
-                try
-                {
-                    await Task.Run(() => SharpMp4MediaService.HoldLastFrame(visualPath, heldClipPath, LivePhotoHoldSeconds, cancellationToken), cancellationToken);
-                    await Task.Run(() => SharpMp4MediaService.MuxLoopingVideoWithAudio(heldClipPath, audioPath, outputPath, cancellationToken, loopCount), cancellationToken);
-                }
-                finally { File.Delete(heldClipPath); }
-                await ValidateMuxedVideoAsync(outputPath, cancellationToken);
-                if (config.MaxVideoDownloadMegabytes > 0
-                    && new FileInfo(outputPath).Length > config.MaxVideoDownloadMegabytes * 1024L * 1024L)
-                    throw new InvalidOperationException($"Live Photo 音乐合成文件超过 {config.MaxVideoDownloadMegabytes}MB 限制。");
-                global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser SharpMP4 循环 Live Photo 并合成音乐完成: video={visualPath}, audio={audioPath}, output={outputPath}");
-                return outputPath;
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser SharpMP4 循环 Live Photo 失败，回退 ffmpeg: error={ex.Message}");
-            }
-        }
-
-        var ffmpeg = ResolveFfmpegPath(config)
-                     ?? throw new InvalidOperationException("图文合成音乐需要 ffmpeg；请配置 FfmpegPath 或将 ffmpeg 加入 PATH。");
         var duration = await ProbeMediaDurationAsync(ffmpeg, stillImage ? audioPath! : visualPath, cancellationToken, video: !stillImage);
         var originalDuration = duration;
         // 每一遍 = 原视频 + 定格；循环 loopCount 遍，配乐更长时一直循环到配乐结束。
