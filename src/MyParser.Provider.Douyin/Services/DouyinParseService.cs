@@ -287,13 +287,15 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
         var signedUrl = unsignedUrl + "&a_bogus=" + Uri.EscapeDataString(aBogus);
         var hjSignedUrl = signedUrl.Replace("https://www.douyin.com/", "https://www-hj.douyin.com/", StringComparison.OrdinalIgnoreCase);
 
-        var doc = await TryGetAwemeDetailJsonAsync(signedUrl, referer, awemeId, "detail-video", cancellationToken);
+        DouyinLoginRequiredException? loginRequired = null;
+        void OnLoginRequired(DouyinLoginRequiredException error) => loginRequired = error;
+        var doc = await TryGetAwemeDetailJsonAsync(signedUrl, referer, awemeId, "detail-video", OnLoginRequired, cancellationToken);
         if (doc is not null)
         {
             return doc;
         }
 
-        doc = await TryGetAwemeDetailJsonAsync(hjSignedUrl, referer, awemeId, "detail-video-hj", cancellationToken);
+        doc = await TryGetAwemeDetailJsonAsync(hjSignedUrl, referer, awemeId, "detail-video-hj", OnLoginRequired, cancellationToken);
         if (doc is not null)
         {
             return doc;
@@ -302,13 +304,13 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
         if (!referer.Contains("/note/", StringComparison.OrdinalIgnoreCase))
         {
             var noteReferer = $"https://www.douyin.com/note/{awemeId}";
-            doc = await TryGetAwemeDetailJsonAsync(signedUrl, noteReferer, awemeId, "detail-note", cancellationToken);
+            doc = await TryGetAwemeDetailJsonAsync(signedUrl, noteReferer, awemeId, "detail-note", OnLoginRequired, cancellationToken);
             if (doc is not null)
             {
                 return doc;
             }
 
-            doc = await TryGetAwemeDetailJsonAsync(hjSignedUrl, noteReferer, awemeId, "detail-note-hj", cancellationToken);
+            doc = await TryGetAwemeDetailJsonAsync(hjSignedUrl, noteReferer, awemeId, "detail-note-hj", OnLoginRequired, cancellationToken);
             if (doc is not null)
             {
                 return doc;
@@ -325,15 +327,17 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
 
             ssrDoc.Dispose();
         }
-        catch (DouyinParseException ex)
+        catch (DouyinParseException ex) when (ex is not DouyinContentUnavailableException)
         {
             global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser 抖音分享页备用解析失败: aweme_id={awemeId}, error={ex.Message}");
         }
 
+        if (loginRequired is not null) throw loginRequired;
         throw new DouyinParseException("抖音游客解析失败：" + string.Join("; ", phases) + "; detail=未返回作品数据。请稍后重试或在插件的 Cookie 管理页面填写有效的抖音 Cookie。");
     }
 
-    private async Task<JsonDocument?> TryGetAwemeDetailJsonAsync(string signedUrl, string referer, string awemeId, string source, CancellationToken cancellationToken)
+    private async Task<JsonDocument?> TryGetAwemeDetailJsonAsync(string signedUrl, string referer, string awemeId,
+        string source, Action<DouyinLoginRequiredException> onLoginRequired, CancellationToken cancellationToken)
     {
         try
         {
@@ -348,6 +352,7 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
         }
         catch (Exception ex) when (CanTryAlternative(ex, cancellationToken))
         {
+            if (ex is DouyinLoginRequiredException loginRequired) onLoginRequired(loginRequired);
             global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser 抖音详情接口失败，尝试备用解析: aweme_id={awemeId}, source={source}, error={ex.Message}");
         }
 
@@ -373,6 +378,7 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
                 : new[] { videoShareUrl, noteShareUrl, originalUrl })
             .Distinct(StringComparer.OrdinalIgnoreCase);
         Exception? lastNetworkError = null;
+        DouyinContentUnavailableException? unavailable = null;
         foreach (var shareUrl in urls)
         {
             try
@@ -383,6 +389,15 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
                 AddGuestCookies(request);
                 using var response = await http.SendAsync(request, cancellationToken);
                 _guestSession.Capture(response);
+                if (shareUrl == originalUrl
+                    && response.RequestMessage?.RequestUri is { } finalUri
+                    && ShareLinkDomains.IsBuiltInHost(SharePlatform.Douyin, finalUri.IdnHost)
+                    && ExtractAwemeId(finalUri.AbsoluteUri) == awemeId
+                    && (int)response.StatusCode is 404 or 410)
+                {
+                    unavailable = new DouyinContentUnavailableException($"抖音作品页面返回 HTTP {(int)response.StatusCode}。");
+                    continue;
+                }
                 var html = await response.Content.ReadAsStringAsync(cancellationToken);
                 _guestSession.CaptureHtml(html);
                 if (response.IsSuccessStatusCode && TryExtractShareAweme(html, awemeId, out var doc))
@@ -399,6 +414,7 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
                 global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser 抖音分享页网络失败，尝试备用入口: endpoint={SafeEndpoint(shareUrl)}, error={ex.Message}");
             }
         }
+        if (unavailable is not null) throw unavailable;
         if (lastNetworkError is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(lastNetworkError).Throw();
         throw new DouyinParseException("分享页未命中作品数据");
     }
@@ -788,7 +804,7 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
             LogNonJsonResponse(url, referer, response, contentType, whaleAbortText, whaleAbortData, body);
             if (IsForceLoginAbort(whaleAbortText) || IsForceLoginAbort(whaleAbortData))
             {
-                throw new DouyinParseException(BuildForceLoginMessage());
+                throw new DouyinLoginRequiredException(BuildForceLoginMessage());
             }
 
             throw new DouyinParseException("抖音接口返回 HTTP 200 空响应，可能被风控拦截。请在插件的 Cookie 管理页面更新抖音 Cookie 后重试。");
@@ -804,7 +820,7 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
 
             if (IsForceLoginAbort(whaleAbortText) || IsForceLoginAbort(whaleAbortData))
             {
-                throw new DouyinParseException(BuildForceLoginMessage());
+                throw new DouyinLoginRequiredException(BuildForceLoginMessage());
             }
 
             throw new DouyinParseException("抖音接口返回的不是有效 JSON：" + ex.Message);
