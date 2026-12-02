@@ -24,11 +24,14 @@ public sealed class PluginConfig
     [ConfigField("单个视频最大下载大小，单位 MB。", Label = "最大视频下载 MB", Min = 1, Max = 51200)]
     public int MaxVideoDownloadMegabytes { get; set; } = 1024;
 
-    [ConfigField("静图视频编码及不支持的媒体回退所用 ffmpeg；同时需要同目录或 PATH 中有 ffprobe。留空自动查找。", Label = "ffmpeg 路径", Placeholder = "ffmpeg")]
+    [ConfigField("内置媒体处理不支持时使用的 FFmpeg；部分回退还需要 ffprobe。留空自动查找。", Label = "ffmpeg 路径", Placeholder = "ffmpeg")]
     public string FfmpegPath { get; set; } = string.Empty;
 
     [ConfigField("选择视频流时优先更高帧率。", Label = "优先高帧率")]
     public bool PreferHighFps { get; set; } = true;
+
+    [ConfigField("用 FFmpeg 将 Live Photo 的原始照片合成定格帧。关闭时默认由 SharpMP4 直接定格视频末帧。", Label = "Live Photo 使用原始照片定格")]
+    public bool UseFfmpegLivePhotoKeyFrame { get; set; }
 
     [ConfigField("优先视频编码：0 = H265，1 = H264，2 = AV1。", Label = "优先视频编码")]
     public PreferredVideoCodec PreferredVideoCodec { get; set; } = PreferredVideoCodec.H265;

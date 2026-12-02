@@ -611,7 +611,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                 cancellationToken).ConfigureAwait(false);
             if (Config.IsVideoDeliveryEnabled())
             {
-                await SendVideoAsync(reply, media, cancellationToken,
+                await SendVideoAsync(reply, media with { CoverUrl = image.Uri }, cancellationToken,
                     Task.FromResult((new Uri(path).AbsoluteUri, path))).ConfigureAwait(false);
             }
             else if (Config.IsVideoFileUploadEnabled())

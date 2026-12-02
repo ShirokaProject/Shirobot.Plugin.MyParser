@@ -105,6 +105,31 @@ if (args is ["--live-cookie-file", var cookiePath])
 
 if (args is ["--record", var inputAudio]) { await RecordEncodingVerification.RunAsync(inputAudio); return; }
 
+if (args is ["--still-video", var cover, var audio, var output])
+{
+    var assembly = typeof(DouyinParser).Assembly;
+    var runtime = typeof(PluginConfig).Assembly.GetType("Shirobot.Plugin.MyParser.MyParserRuntime", true)!;
+    var verificationDirectory = Directory.CreateDirectory(
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, "myparser-still-" + Guid.NewGuid().ToString("N")));
+    runtime.GetProperty("TemporaryDirectoryFactory")!.SetValue(null,
+        (Func<ShiroBot.SDK.Plugin.TemporaryDirectory>)(() =>
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(verificationDirectory.FullName, Guid.NewGuid().ToString("N")));
+            return new ShiroBot.SDK.Plugin.TemporaryDirectory(directory.FullName, DateTimeOffset.UtcNow.AddMinutes(10));
+        }));
+    var type = assembly.GetType("Shirobot.Plugin.MyParser.Downloading.ProviderDownloadService", true)!;
+    try
+    {
+        var service = Activator.CreateInstance(type)!;
+        var result = (Task<string>)type.GetMethod("CreateStillImageVideoWithAudioAsync")!
+            .Invoke(service, [new PluginConfig(), cover, audio, CancellationToken.None])!;
+        File.Copy(await result, output);
+    }
+    finally { verificationDirectory.Delete(recursive: true); }
+    Console.WriteLine($"Managed still video: {new FileInfo(output).Length} bytes.");
+    return;
+}
+
 if (args is ["--mix"]) { await AudioMixVerification.RunAsync(); return; }
 
 if (args is ["--end-hold"]) { await EndHoldVerification.RunAsync(); return; }

@@ -136,6 +136,31 @@ internal static class SharpMp4MediaService
         return GetTrackBox(ReadContainer(stream), "soun") is not null;
     }
 
+    public static byte[]? ReadEmbeddedCover(string path)
+    {
+        using var stream = OpenRead(path);
+        var container = ReadContainer(stream);
+        return FindCover(container.Children);
+
+        static byte[]? FindCover(IEnumerable<Box> boxes)
+        {
+            foreach (var box in boxes)
+            {
+                if (box is AppleCoverArtBox)
+                {
+                    var image = box.Children.OfType<DataBox>().FirstOrDefault(item =>
+                        item.DataType is 13 or 14 && item.Data is { Length: > 0 and <= 8 * 1024 * 1024 });
+                    if (image is not null) return image.Data;
+                }
+                else if (box is MovieBox or UserDataBox or AppleItemListBox || IsoStream.ToFourCC(box.FourCC) == "meta")
+                {
+                    if (FindCover(box.Children) is { } cover) return cover;
+                }
+            }
+            return null;
+        }
+    }
+
     public static void Validate(string path)
     {
         using var stream = OpenRead(path);

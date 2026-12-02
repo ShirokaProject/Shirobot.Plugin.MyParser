@@ -47,7 +47,7 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
         linkedCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
         if (!await TryBuildFmp4ClipAsync(request, stream, playlist.Path, outputPath, linkedCts.Token))
         {
-            var ffmpeg = ResolveFfmpegPath()
+        var ffmpeg = ProviderDownloadService.ResolveFfmpegPath(config)
                          ?? throw new InvalidOperationException("当前直播流无法由 SharpMP4 直接处理，且未找到 ffmpeg 回退程序。请配置 FfmpegPath 或将 ffmpeg 加入 PATH。");
             await CutStaticLiveClipAsync(ffmpeg, playlist.Path, outputPath, timeoutSeconds, linkedCts.Token);
         }
@@ -566,59 +566,6 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
         {
             throw new InvalidDataException("直播片段输出不像 MP4，可能处理失败。");
         }
-    }
-
-    private string? ResolveFfmpegPath()
-    {
-        if (!string.IsNullOrWhiteSpace(config.FfmpegPath) && File.Exists(config.FfmpegPath))
-        {
-            return config.FfmpegPath;
-        }
-
-        var executableName = OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg";
-        var candidates = new[]
-        {
-            Path.Combine(AppContext.BaseDirectory, executableName),
-            Path.Combine(AppContext.BaseDirectory, "vendor", "ffmpeg", "bin", executableName),
-        };
-        foreach (var candidate in candidates)
-        {
-            if (File.Exists(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        return OperatingSystem.IsWindows()
-            ? FindOnPath("ffmpeg.exe") ?? FindOnPath("ffmpeg")
-            : FindOnPath("ffmpeg") ?? FindOnPath("ffmpeg.exe");
-    }
-
-    private static string? FindOnPath(string fileName)
-    {
-        var path = Environment.GetEnvironmentVariable("PATH");
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return null;
-        }
-
-        foreach (var dir in path.Split(Path.PathSeparator))
-        {
-            try
-            {
-                var candidate = Path.Combine(dir.Trim(), fileName);
-                if (File.Exists(candidate))
-                {
-                    return candidate;
-                }
-            }
-            catch
-            {
-                // ignore invalid PATH entries
-            }
-        }
-
-        return null;
     }
 
     private static string SanitizeFileName(string value, int maxLength)
