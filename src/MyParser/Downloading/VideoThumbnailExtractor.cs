@@ -4,7 +4,7 @@ using SkiaSharp;
 namespace Shirobot.Plugin.MyParser.Downloading;
 
 /// <summary>
-/// 从本地视频截取首帧作为 VideoSegment 缩略图。
+/// 优先用 SharpMP4 读取内嵌封面；需要解码视频首帧时使用可选的 FFmpeg。
 /// QQ 协议端会按缩略图尺寸决定视频气泡比例，平台封面常被裁成 1:1 / 3:4，
 /// 与视频真实比例不一致；使用首帧可以保证比例与视频一致。
 /// </summary>
@@ -33,6 +33,7 @@ internal static class VideoThumbnailExtractor
                     if (!bitmap.Encode(output, SKEncodedImageFormat.Jpeg, 88)) return null;
                 cancellationToken.ThrowIfCancellationRequested();
                 File.Move(temporary, path, overwrite: true);
+                DiagnosticLog.Info($"MyParser 使用 SharpMP4 内嵌封面作为缩略图: file={path}");
                 return path;
             }, cancellationToken).ConfigureAwait(false);
         }
@@ -60,7 +61,7 @@ internal static class VideoThumbnailExtractor
             var ffmpeg = ProviderDownloadService.ResolveFfmpegPath(config);
             if (ffmpeg is null)
             {
-                BotLog.Warning("MyParser 未找到 ffmpeg，无法截取视频首帧作为缩略图，回退平台封面。");
+                DiagnosticLog.Info("MyParser 未配置 FFmpeg，跳过可选的视频首帧缩略图。");
                 return null;
             }
 
@@ -101,7 +102,7 @@ internal static class VideoThumbnailExtractor
                 try { process.Kill(entireProcessTree: true); } catch { /* ignore */ }
                 TryDelete(tempPath);
                 cancellationToken.ThrowIfCancellationRequested();
-                BotLog.Warning($"MyParser 截取视频首帧超时（>{Timeout.TotalSeconds:F0}s），回退平台封面。");
+                BotLog.Warning($"MyParser 截取视频首帧超时（>{Timeout.TotalSeconds:F0}s），继续发送视频。");
                 return null;
             }
 
@@ -111,7 +112,7 @@ internal static class VideoThumbnailExtractor
             {
                 TryDelete(tempPath);
                 var detail = stderr.Length > 500 ? stderr[^500..] : stderr;
-                BotLog.Warning($"MyParser 截取视频首帧失败，回退平台封面: exit={process.ExitCode}, error={detail.Trim()}");
+                BotLog.Warning($"MyParser 截取视频首帧失败，继续发送视频: exit={process.ExitCode}, error={detail.Trim()}");
                 return null;
             }
 
@@ -125,7 +126,7 @@ internal static class VideoThumbnailExtractor
         }
         catch (Exception ex)
         {
-            BotLog.Warning($"MyParser 截取视频首帧异常，回退平台封面: error={ex.Message}");
+            BotLog.Warning($"MyParser 截取视频首帧异常，继续发送视频: error={ex.Message}");
             return null;
         }
     }

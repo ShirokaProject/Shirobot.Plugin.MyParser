@@ -77,6 +77,9 @@ internal static class AudioMixVerification
             var service = Activator.CreateInstance(serviceType);
             var cover = Path.Combine(directory, "cover.png");
             await Run("ffmpeg", "-v", "error", "-i", video, "-frames:v", "1", cover);
+            var withCover = Path.Combine(directory, "with-cover.mp4");
+            await Run("ffmpeg", "-v", "error", "-i", video, "-i", cover, "-map", "0", "-map", "1",
+                "-c", "copy", "-disposition:v:1", "attached_pic", withCover);
             var mislabeledMusic = Path.Combine(directory, "mislabeled.mp3");
             File.Copy(aacMusic, mislabeledMusic);
             string stillVideo;
@@ -84,6 +87,12 @@ internal static class AudioMixVerification
             try
             {
                 Environment.SetEnvironmentVariable("PATH", "");
+                var extractor = serviceType.Assembly.GetType("Shirobot.Plugin.MyParser.Downloading.VideoThumbnailExtractor", true)!;
+                var embedded = await (Task<string?>)extractor.GetMethod("TryExtractEmbeddedCoverAsync")!
+                    .Invoke(null, [withCover, CancellationToken.None])!;
+                using var image = embedded is null ? null : SkiaSharp.SKBitmap.Decode(embedded);
+                if (image is null || image.Width != 160 || image.Height != 120)
+                    throw new Exception("SharpMP4 must read an embedded MP4 cover without FFmpeg.");
                 await (Task<string>)serviceType.GetMethod("MuxLoopingVideoWithAudioAsync")!.Invoke(service, [new PluginConfig(), video, longMusic, CancellationToken.None, 3])!;
                 stillVideo = await (Task<string>)serviceType.GetMethod("CreateStillImageVideoWithAudioAsync")!
                     .Invoke(service, [new PluginConfig(), cover, mislabeledMusic, CancellationToken.None])!;
