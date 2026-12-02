@@ -30,6 +30,8 @@ public sealed record BilibiliParseResult
     public long ShareCount { get; init; }
     public long ReplyCount { get; init; }
     public IReadOnlyList<BilibiliCommentInfo> Comments { get; init; } = [];
+    internal IReadOnlyList<BilibiliCommentInfo> OverflowComments { get; init; } = [];
+    internal string? CommentNextOffset { get; init; }
     public List<BilibiliMediaStream> VideoStreams { get; init; } = [];
     public List<BilibiliMediaStream> AudioStreams { get; init; } = [];
     public BilibiliMediaStream? SelectedVideo => VideoStreams.FirstOrDefault();
@@ -39,6 +41,11 @@ public sealed record BilibiliParseResult
     public bool LocalVideoRegisteredToHttpServer { get; set; }
     public bool IsVideo => SelectedVideo is not null && SelectedAudio is not null;
 }
+
+internal sealed record BilibiliCommentPage(
+    IReadOnlyList<BilibiliCommentInfo> Comments,
+    IReadOnlyList<BilibiliCommentInfo> OverflowComments,
+    string? NextOffset);
 
 public sealed record BilibiliCommentInfo
 {

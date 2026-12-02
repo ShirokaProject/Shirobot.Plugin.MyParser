@@ -205,7 +205,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             try
             {
                 var pageSize = Math.Clamp(Config.DouyinCommentCount, 1, 30);
-                var page = await paginator.FetchCommentsPageAsync(media, 0, pageSize, cancellationToken).ConfigureAwait(false);
+                var page = await paginator.FetchCommentsPageAsync(media, string.Empty, pageSize, cancellationToken).ConfigureAwait(false);
                 if (page is { Comments.Count: > 0 })
                 {
                     commentMedia = media with
@@ -213,7 +213,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                         Content = media.Content.Concat(page.Comments).ToArray(),
                         Attributes = new Dictionary<string, string>(media.Attributes, StringComparer.Ordinal)
                         {
-                            ["comment_cursor"] = page.NextCursor.ToString(),
+                            ["comment_cursor"] = page.NextCursor ?? string.Empty,
                             ["comment_has_more"] = page.HasMore.ToString(),
                         },
                     };
@@ -346,7 +346,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         {
             var fetchAll = IsAllCommentsKeyword(reply.GetPlainText());
             BotLog.Info($"MyParser 开始处理评论翻页请求: media_id={media.MediaId}, fetch_all={fetchAll}, target={cardMessageId}");
-            var pageSize = Math.Clamp(Config.DouyinCommentCount, 1, 30);
+            var pageSize = Math.Clamp(media.ProviderId == "bilibili" ? Config.BilibiliCommentCount : Config.DouyinCommentCount, 1, 30);
             var currentMedia = media;
             var maxPages = fetchAll ? 10 : 1;
             var sentAny = false;
@@ -367,7 +367,10 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                     var nextCard = await PrepareCommentsCardAsync(nextMedia, CancellationToken.None).ConfigureAwait(false);
                     if (string.IsNullOrWhiteSpace(nextCard))
                     {
-                        await SendContentAsync(reply, nextMedia, CancellationToken.None).ConfigureAwait(false);
+                        await SendContentAsync(reply, nextMedia with
+                        {
+                            Content = nextMedia.Content.Where(block => block.Attributes.GetValueOrDefault("category") == "comment").ToArray(),
+                        }, CancellationToken.None).ConfigureAwait(false);
                     }
                     else
                     {
@@ -397,7 +400,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             .Where(block => block.Attributes.GetValueOrDefault("category") == "comment_overflow")
             .ToArray();
         var hasApiMore = string.Equals(media.Attributes.GetValueOrDefault("comment_has_more"), bool.TrueString, StringComparison.OrdinalIgnoreCase);
-        var hasCursor = long.TryParse(media.Attributes.GetValueOrDefault("comment_cursor"), out var cursor) && cursor > 0;
+        var cursor = media.Attributes.GetValueOrDefault("comment_cursor");
 
         if (overflow.Length > 0)
         {
@@ -405,7 +408,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             var remaining = overflow.Skip(pageSize).ToArray();
             var updatedAttributes = new Dictionary<string, string>(media.Attributes, StringComparer.Ordinal)
             {
-                ["comment_has_more"] = (remaining.Length > 0 || (hasApiMore && hasCursor)).ToString(),
+                ["comment_has_more"] = (remaining.Length > 0 || (hasApiMore && !string.IsNullOrWhiteSpace(cursor))).ToString(),
             };
             return media with
             {
@@ -414,13 +417,13 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             };
         }
 
-        if (!hasApiMore || !hasCursor) return null;
+        if (!hasApiMore || string.IsNullOrWhiteSpace(cursor)) return null;
         var page = await paginator.FetchCommentsPageAsync(media, cursor, pageSize, cancellationToken).ConfigureAwait(false);
         if (page is null || page.Comments.Count == 0) return null;
 
         var nextAttributes = new Dictionary<string, string>(media.Attributes, StringComparer.Ordinal)
         {
-            ["comment_cursor"] = page.NextCursor.ToString(),
+            ["comment_cursor"] = page.NextCursor ?? string.Empty,
             ["comment_has_more"] = page.HasMore.ToString(),
         };
         return media with
