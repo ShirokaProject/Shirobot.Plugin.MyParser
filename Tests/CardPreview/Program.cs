@@ -79,9 +79,11 @@ if (preview == "--comment-footer")
                         inset.X + hint.Bounds.Width > badge.Bounds.Width - badge.Padding.Right + 0.5 ||
                         inset.Y + hint.Bounds.Height > badge.Bounds.Height - badge.Padding.Bottom + 0.5)
                         throw new InvalidOperationException($"Action hint overflows its badge: {name}, width {width}.");
-                    if (width == 320 && badge.Bounds.Width >= list.Bounds.Width ||
+                    if (badge.TranslatePoint(default, card) is not { } badgeOrigin ||
+                        Math.Abs(badgeOrigin.X) > 0.5 || Math.Abs(badgeOrigin.Y) > 0.5 ||
+                        Math.Abs(badge.Bounds.Width - card.Bounds.Width) > 0.5 ||
                         width == 145 && hasGif && hint.TextLayout.TextLines.Count < 2)
-                        throw new InvalidOperationException($"Action hint badge does not size to its text: {name}, width {width}.");
+                        throw new InvalidOperationException($"Action hint bar does not fit the card: {name}, width {width}.");
                 }
 
                 Point ValidateLabel(TextBlock label, string expected)
@@ -284,6 +286,7 @@ IReadOnlyList<CommentCardItem> ItemsWithReplyImages(IEnumerable<(MediaContentBlo
 var biliComments = new CommentCardViewModel
 {
     Platform = MediaCardPlatform.Bilibili, Cover = landscape,
+    HasMoreComments = true,
     SourceTitle = "最新证据表明dream使用了新型空气动力学鞘翅", CountText = "热评 4", SourceMeta = "共 3,412 条评论",
     Comments = Items([
         (Comment("强走药大葱", "置顶一下：mod 和地图链接都在简介里，1.16.4 fabric 版本，别下错了[doge]", 2306, 87, TimeSpan.FromHours(5), "IP属地：安徽", author: true), true, null),

@@ -86,11 +86,15 @@
 
             <StackPanel Margin="16,6,16,12" Spacing="10">
                 <Border x:Name="ActionHintBadge" IsVisible="{Binding HasActionHint}"
-                        HorizontalAlignment="Left" Margin="0,6,0,0" Padding="9,5"
-                        CornerRadius="10" Background="{DynamicResource PanelBg}"
-                        BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0.75">
-                    <TextBlock x:Name="ActionHint" Text="{Binding ActionHintText}"
-                               Foreground="{DynamicResource TextName}" FontSize="10" TextWrapping="Wrap" />
+                        Margin="-16,-6,-16,0" Padding="16,7"
+                        CornerRadius="0,0,10,10" Background="{DynamicResource PanelBg}"
+                        BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0,0,0,0.75">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" HorizontalAlignment="Center">
+                        <Path Data="{Binding Source={x:Static vm:MediaCardIcons.Comment}, Converter={x:Static vm:MediaCardGeometryConverter.Instance}}"
+                              Fill="{DynamicResource TextName}" Stretch="Uniform" Width="11" Height="11" VerticalAlignment="Center" />
+                        <TextBlock x:Name="ActionHint" Grid.Column="1" Text="{Binding ActionHintText}"
+                                   Foreground="{DynamicResource TextName}" FontSize="10" TextAlignment="Center" TextWrapping="Wrap" />
+                    </Grid>
                 </Border>
                 <!-- ===== 评论列表：直接铺在氛围底上，条目之间细分隔线 ===== -->
                     <ItemsControl x:Name="CommentList" ItemsSource="{Binding Comments}">
@@ -231,26 +235,25 @@
                     </ItemsControl>
 
                 <!-- ===== 底部：平台徽标 + 说明 / 署名 ===== -->
-                 <StackPanel Margin="2,0" Spacing="6">
-                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
-                         <Panel VerticalAlignment="Center">
-                             <Border Width="16" Height="16" CornerRadius="8" Background="#FFFFFF"
-                                     IsVisible="{Binding IsBilibili}">
-                                 <Path Data="{Binding Source={x:Static vm:MediaCardIcons.BilibiliTv}, Converter={x:Static vm:MediaCardGeometryConverter.Instance}}"
-                                       Fill="#00AEEC" Stretch="Uniform" Width="10" Height="10" />
-                             </Border>
-                             <Border Width="16" Height="16" CornerRadius="8" Background="#161823"
-                                     IsVisible="{Binding IsDouyin}">
-                                 <Path Data="{Binding Source={x:Static vm:MediaCardIcons.DouyinNote}, Converter={x:Static vm:MediaCardGeometryConverter.Instance}}"
-                                       Fill="#FFFFFF" Stretch="Uniform" Width="9" Height="9" />
-                             </Border>
-                         </Panel>
-                         <TextBlock x:Name="CommentSummary" Grid.Column="1" Text="{Binding FooterText}" Foreground="{DynamicResource TextMeta}"
-                                    FontSize="9" VerticalAlignment="Center" TextWrapping="Wrap" />
-                     </Grid>
-                     <vm:CardBrandMark TextSize="8" Opacity="0.8" HorizontalAlignment="Right"
-                                       TextElement.Foreground="{DynamicResource BrandText}" />
-                 </StackPanel>
+                 <Grid Margin="2,0" ColumnDefinitions="Auto,*,*" ColumnSpacing="6">
+                     <Panel VerticalAlignment="Center">
+                         <Border Width="16" Height="16" CornerRadius="8" Background="#FFFFFF"
+                                 IsVisible="{Binding IsBilibili}">
+                             <Path Data="{Binding Source={x:Static vm:MediaCardIcons.BilibiliTv}, Converter={x:Static vm:MediaCardGeometryConverter.Instance}}"
+                                   Fill="#00AEEC" Stretch="Uniform" Width="10" Height="10" />
+                         </Border>
+                         <Border Width="16" Height="16" CornerRadius="8" Background="#161823"
+                                 IsVisible="{Binding IsDouyin}">
+                             <Path Data="{Binding Source={x:Static vm:MediaCardIcons.DouyinNote}, Converter={x:Static vm:MediaCardGeometryConverter.Instance}}"
+                                   Fill="#FFFFFF" Stretch="Uniform" Width="9" Height="9" />
+                         </Border>
+                     </Panel>
+                     <TextBlock x:Name="CommentSummary" Grid.Column="1" Text="{Binding FooterText}" Foreground="{DynamicResource TextMeta}"
+                                FontSize="9" VerticalAlignment="Center" TextWrapping="Wrap" />
+                     <Viewbox Grid.Column="2" StretchDirection="DownOnly" HorizontalAlignment="Right" VerticalAlignment="Center">
+                         <vm:CardBrandMark TextSize="8" Opacity="0.8" TextElement.Foreground="{DynamicResource BrandText}" />
+                     </Viewbox>
+                 </Grid>
             </StackPanel>
         </Grid>
     </Border>
