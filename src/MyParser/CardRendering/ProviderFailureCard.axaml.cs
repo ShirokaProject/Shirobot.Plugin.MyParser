@@ -22,7 +22,8 @@ public partial class ProviderFailureCard : UserControl
         using var stream = typeof(ProviderFailureCard).Assembly
             .GetManifestResourceStream(resource)
             ?? throw new InvalidOperationException($"Missing failure illustration: {resource}");
-        return Bitmap.DecodeToWidth(stream, 420);
+        // The 170px illustration renders at 192 DPI (2x), so the assets are stored at 340px.
+        return Bitmap.DecodeToWidth(stream, 340);
     }
 }
 
