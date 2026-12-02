@@ -59,7 +59,8 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IIncomingMessageP
             ["author_avatar_url"] = result.AuthorAvatarUrl ?? string.Empty,
             ["author_followers"] = result.AuthorFollowerCount.ToString(), ["author_region"] = result.AuthorRegion ?? string.Empty,
             ["create_time"] = result.CreateTimeUnixSeconds.ToString(), ["collects"] = result.CollectCount.ToString(),
-            ["comment_cursor"] = result.CommentNextCursor.ToString(),
+            ["comment_cursor"] = result.CommentHasMore && result.CommentNextCursor > 0
+                ? result.CommentNextCursor.ToString(CultureInfo.InvariantCulture) : string.Empty,
             ["comment_has_more"] = result.CommentHasMore.ToString(),
             ["is_gallery"] = result.IsGallery.ToString(),
             ["is_article"] = result.IsArticle.ToString(),
@@ -191,11 +192,13 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IIncomingMessageP
 
     public async Task<CommentPageResult?> FetchCommentsPageAsync(
         ParsedMedia media,
-        long cursor,
+        string cursor,
         int count,
         CancellationToken cancellationToken = default)
     {
-        if (media.Kind == ParsedMediaKind.Track || string.IsNullOrWhiteSpace(media.MediaId)) return null;
+        if (media.Kind == ParsedMediaKind.Track || string.IsNullOrWhiteSpace(media.MediaId)
+            || !long.TryParse(cursor, NumberStyles.None, CultureInfo.InvariantCulture, out var numericCursor)
+            || numericCursor <= 0) return null;
         var isGallery = string.Equals(media.Attributes.GetValueOrDefault("is_gallery"), bool.TrueString, StringComparison.OrdinalIgnoreCase);
         var authorId = media.Attributes.GetValueOrDefault("author_id");
         var fetched = await Parser.FetchCommentsPageAsync(
@@ -203,7 +206,7 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IIncomingMessageP
             string.IsNullOrWhiteSpace(authorId) ? media.AuthorId : authorId,
             media.SourceUrl,
             isGallery,
-            cursor,
+            numericCursor,
             count,
             cancellationToken);
         var blocks = fetched.Comments.Select(comment => ToCommentBlock(comment, "comment"))
@@ -211,7 +214,7 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IIncomingMessageP
             .ToArray();
         return new CommentPageResult(
             blocks,
-            fetched.NextCursor,
+            fetched.HasMore && fetched.NextCursor > 0 ? fetched.NextCursor.ToString(CultureInfo.InvariantCulture) : null,
             fetched.HasMore || fetched.OverflowComments.Count > 0);
     }
 

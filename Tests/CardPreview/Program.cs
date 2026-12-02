@@ -2,6 +2,7 @@
 // 输出 all-light.png / all-dark.png（默认在 Tests/CardPreview/out，已被 .gitignore 忽略）。
 // 抖音原声单卡：dotnet run --project Tests/CardPreview -- --douyin-music [输出目录] [音乐ID] [详情JSON] [封面] [头像]
 // B 站直播头像预览：--bilibili-live [输出目录] [封面] [头像] [头像框]
+// 评论卡页脚预览：--comment-footer [输出目录]
 // 默认使用仓库自带的演示图片（src/MyParser/Assets/Demo）。
 using Avalonia;
 using Avalonia.Controls;
@@ -27,7 +28,7 @@ var assets = Path.Combine(repo, "src", "MyParser", "Assets", "Demo");
 var preview = args.FirstOrDefault(arg => arg is "--bilibili-failure" or "--bilibili-video-unavailable"
     or "--douyin-failure" or "--douyin-content-unavailable" or "--bilibili-login-required" or "--douyin-login-required"
     or "--bilibili-media-delivery" or "--douyin-media-delivery" or "--generic-media-delivery"
-    or "--heybox-failure" or "--weixin-channels-failure" or "--douyin-music" or "--bilibili-live" or "--comments");
+    or "--heybox-failure" or "--weixin-channels-failure" or "--douyin-music" or "--bilibili-live" or "--comments" or "--comment-footer");
 var paths = args.Where(arg => arg != preview).ToArray();
 var output = paths.FirstOrDefault() is { } outputPath
     ? Path.GetFullPath(outputPath)
@@ -35,6 +36,61 @@ var output = paths.FirstOrDefault() is { } outputPath
 Directory.CreateDirectory(output);
 AppBuilder.Configure<App>().UseSkia().UseHarfBuzz().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
 var fontFamily = new FontFamily(OperatingSystem.IsMacOS() ? "PingFang SC" : OperatingSystem.IsWindows() ? "Microsoft YaHei" : "Noto Sans CJK SC");
+
+if (preview == "--comment-footer")
+{
+    foreach (var (name, platform, hasGif, hasMore, expectedHint) in new[]
+    {
+        ("bilibili-next", MediaCardPlatform.Bilibili, false, true, "回复「下一页」或「全部」"),
+        ("bilibili-last", MediaCardPlatform.Bilibili, false, false, ""),
+        ("douyin-next", MediaCardPlatform.Douyin, true, true, "回复「下一页」或「全部」 · 图片编号(如 1) 取原图/GIF"),
+    })
+    foreach (var width in new[] { 320, 145 })
+    {
+        var model = new CommentCardViewModel
+        {
+            Platform = platform, SourceMeta = "共 41 条评论", HasGif = hasGif, HasMoreComments = hasMore,
+            Comments = [new CommentCardItem { UserName = "示例用户", Message = "这是一条评论。", ShowDivider = false }],
+        };
+        RenderSingleCard($"comment-{name}-{width}", () => new CommentCard { Width = width, DataContext = model },
+            useHostScaling: true, verifyLayout: card =>
+            {
+                var hint = card.FindControl<TextBlock>("ActionHint")!;
+                if (hint.IsEffectivelyVisible != hasMore)
+                    throw new InvalidOperationException($"Unexpected pagination hint visibility: {name}.");
+                var summary = card.FindControl<TextBlock>("CommentSummary")!;
+                ValidateLabel(summary, model.FooterText);
+                if (hasMore)
+                {
+                    var list = card.FindControl<ItemsControl>("CommentList")!;
+                    var badge = card.FindControl<Border>("ActionHintBadge")!;
+                    var hintTop = ValidateLabel(hint, expectedHint).Y;
+                    if (list.TranslatePoint(default, card) is not { } listOrigin || hintTop + hint.Bounds.Height > listOrigin.Y)
+                        throw new InvalidOperationException("Pagination hint is not above the comments.");
+                    if (hint.TranslatePoint(default, badge) is not { } inset ||
+                        inset.X < badge.Padding.Left - 0.5 || inset.Y < badge.Padding.Top - 0.5 ||
+                        inset.X + hint.Bounds.Width > badge.Bounds.Width - badge.Padding.Right + 0.5 ||
+                        inset.Y + hint.Bounds.Height > badge.Bounds.Height - badge.Padding.Bottom + 0.5)
+                        throw new InvalidOperationException($"Action hint overflows its badge: {name}, width {width}.");
+                    if (width == 320 && badge.Bounds.Width >= list.Bounds.Width ||
+                        width == 145 && hasGif && hint.TextLayout.TextLines.Count < 2)
+                        throw new InvalidOperationException($"Action hint badge does not size to its text: {name}, width {width}.");
+                }
+
+                Point ValidateLabel(TextBlock label, string expected)
+                {
+                    if (!label.IsEffectivelyVisible || label.Text != expected || label.Bounds.Width <= 0 ||
+                        label.TranslatePoint(default, card) is not { } origin ||
+                        origin.X < 0 || origin.X + label.Bounds.Width > card.Bounds.Width + 0.5 ||
+                        label.TextLayout.TextLines.Any(line => line.Width > label.Bounds.Width + 0.5))
+                        throw new InvalidOperationException($"Comment card text does not fit: {name}, width {width}.");
+                    return origin;
+                }
+            });
+    }
+    Console.WriteLine("Comment card pagination hint visibility and layout checks passed.");
+    return;
+}
 
 if (preview == "--bilibili-live")
 {
@@ -118,7 +174,8 @@ if (preview is not null and not "--comments")
     return;
 }
 
-void RenderSingleCard(string fileName, Func<UserControl> createCard, bool useHostScaling = false)
+void RenderSingleCard(string fileName, Func<UserControl> createCard, bool useHostScaling = false,
+    Action<UserControl>? verifyLayout = null)
 {
     foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
     {
@@ -135,6 +192,7 @@ void RenderSingleCard(string fileName, Func<UserControl> createCard, bool useHos
         Dispatcher.UIThread.RunJobs();
         root.Measure(Size.Infinity);
         root.Arrange(new Rect(root.DesiredSize));
+        verifyLayout?.Invoke(card);
         var size = root.Bounds.Size;
         var pixels = new PixelSize((int)Math.Ceiling(size.Width * 2), (int)Math.Ceiling(size.Height * 2));
         if (useHostScaling)

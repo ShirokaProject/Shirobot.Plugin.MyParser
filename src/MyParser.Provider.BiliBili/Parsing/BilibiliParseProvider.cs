@@ -6,7 +6,7 @@ using ShiroBot.SDK.Models;
 
 namespace MyParser.Provider.BiliBili.Parsing;
 
-public sealed class BilibiliParseProvider(BilibiliParser parser) : IIncomingMessageParseProvider, IProviderParseTextMatcher, IParseProviderWithParser, IProviderPriority, IDisposable
+public sealed class BilibiliParseProvider(BilibiliParser parser) : IIncomingMessageParseProvider, IProviderParseTextMatcher, IParseProviderWithParser, IProviderPriority, IProviderCommentPaginator, IDisposable
 {
     public BilibiliParser Parser { get; } = parser;
     public object ParserObject => Parser;
@@ -112,6 +112,9 @@ public sealed class BilibiliParseProvider(BilibiliParser parser) : IIncomingMess
                 {
                     ["author_avatar_url"] = video.AuthorAvatarUrl ?? string.Empty,
                     ["author_pendant_url"] = video.AuthorPendantUrl ?? string.Empty,
+                    ["aid"] = video.Aid.ToString(),
+                    ["comment_cursor"] = video.CommentNextOffset ?? string.Empty,
+                    ["comment_has_more"] = (video.CommentNextOffset is not null || video.OverflowComments.Count > 0).ToString(),
                     ["pages"] = video.PageCount.ToString(), ["requested_page"] = video.Page.ToString(),
                     ["preview_only"] = video.IsPreview ? "true" : "false",
                     ["publish_timestamp"] = video.PublishTimestamp.ToString(),
@@ -123,29 +126,47 @@ public sealed class BilibiliParseProvider(BilibiliParser parser) : IIncomingMess
                     ["replies"] = video.ReplyCount.ToString(), ["part_title"] = video.PartTitle ?? string.Empty,
                 },
                 Content = [new MediaContentBlock { Kind = MediaContentKind.Text, Text = video.Description ?? string.Empty },
-                    .. video.Comments.Select(comment => new MediaContentBlock
-                    {
-                        Kind = MediaContentKind.Text,
-                        Text = comment.Message,
-                        Caption = comment.UserName,
-                        Attributes = new Dictionary<string, string>
-                        {
-                            ["category"] = "comment",
-                            ["user_id"] = comment.UserId ?? string.Empty,
-                            ["ip"] = comment.IpLocation ?? string.Empty,
-                            ["likes"] = comment.LikeCount.ToString(),
-                            ["replies"] = comment.ReplyCount.ToString(),
-                            ["created"] = comment.CreateTimeUnixSeconds.ToString(),
-                            ["is_author"] = comment.IsAuthor.ToString(),
-                            ["avatar_url"] = comment.UserAvatarUrl ?? string.Empty,
-                            ["image_url"] = comment.ImageUrl ?? string.Empty,
-                            [CommentReplies.AttributeName] = CommentReplies.Encode(comment.ReplyPreviews),
-                        },
-                    })],
+                    .. ToCommentBlocks(video.Comments, video.OverflowComments)],
             },
             _ => throw new BilibiliParseException("Bilibili 视频解析返回了未知结果类型。"),
         };
     }
+
+    public async Task<CommentPageResult?> FetchCommentsPageAsync(
+        ParsedMedia media, string cursor, int count, CancellationToken cancellationToken = default)
+    {
+        if (media.Kind != ParsedMediaKind.Video || string.IsNullOrWhiteSpace(cursor)
+            || !long.TryParse(media.Attributes.GetValueOrDefault("aid"), out var aid) || aid <= 0) return null;
+
+        var page = await Parser.FetchCommentsPageAsync(media.MediaId, aid, media.AuthorId, count, cursor, cancellationToken).ConfigureAwait(false);
+        return new(ToCommentBlocks(page.Comments, page.OverflowComments), page.NextOffset,
+            page.NextOffset is not null || page.OverflowComments.Count > 0);
+    }
+
+    private static MediaContentBlock[] ToCommentBlocks(
+        IReadOnlyList<BilibiliCommentInfo> comments, IReadOnlyList<BilibiliCommentInfo> overflow) =>
+        [.. comments.Select(comment => ToCommentBlock(comment, "comment")),
+         .. overflow.Select(comment => ToCommentBlock(comment, "comment_overflow"))];
+
+    private static MediaContentBlock ToCommentBlock(BilibiliCommentInfo comment, string category) => new()
+    {
+        Kind = MediaContentKind.Text,
+        Text = comment.Message,
+        Caption = comment.UserName,
+        Attributes = new Dictionary<string, string>
+        {
+            ["category"] = category,
+            ["user_id"] = comment.UserId ?? string.Empty,
+            ["ip"] = comment.IpLocation ?? string.Empty,
+            ["likes"] = comment.LikeCount.ToString(),
+            ["replies"] = comment.ReplyCount.ToString(),
+            ["created"] = comment.CreateTimeUnixSeconds.ToString(),
+            ["is_author"] = comment.IsAuthor.ToString(),
+            ["avatar_url"] = comment.UserAvatarUrl ?? string.Empty,
+            ["image_url"] = comment.ImageUrl ?? string.Empty,
+            [CommentReplies.AttributeName] = CommentReplies.Encode(comment.ReplyPreviews),
+        },
+    };
 
     public void Dispose() => Parser.Dispose();
 

@@ -112,7 +112,7 @@ public sealed class BilibiliParser : IParserHttpClientAccessor, IVideoDownloadGa
 
         var metadataTask = GetVideoMetadataAsync(bvid, view, cid, cancellationToken);
         var commentsTask = previewOnly
-            ? Task.FromResult<IReadOnlyList<BilibiliCommentInfo>>([])
+            ? Task.FromResult(new BilibiliCommentPage([], [], null))
             : TryFetchCommentsAsync(bvid, view, cancellationToken);
         string? playFormat = null;
         var streamsTask = previewOnly
@@ -142,6 +142,7 @@ public sealed class BilibiliParser : IParserHttpClientAccessor, IVideoDownloadGa
         var displayTitle = selectedPage > 1 && !string.IsNullOrWhiteSpace(partTitle)
             ? $"{mainTitle} - P{selectedPage} {partTitle}"
             : mainTitle;
+        var comments = await commentsTask;
         var mainCover = view.GetStringOrDefault("pic");
         var pageCover = FirstNonEmpty(mainCover, pageJson.GetStringOrDefault("first_frame"));
         var result = new BilibiliParseResult
@@ -172,7 +173,9 @@ public sealed class BilibiliParser : IParserHttpClientAccessor, IVideoDownloadGa
             FavoriteCount = stat?.GetInt64OrDefault("favorite") ?? 0,
             ShareCount = stat?.GetInt64OrDefault("share") ?? 0,
             ReplyCount = stat?.GetInt64OrDefault("reply") ?? 0,
-            Comments = await commentsTask,
+            Comments = comments.Comments,
+            OverflowComments = comments.OverflowComments,
+            CommentNextOffset = comments.NextOffset,
             VideoStreams = videos,
             AudioStreams = audios,
         };
@@ -180,26 +183,29 @@ public sealed class BilibiliParser : IParserHttpClientAccessor, IVideoDownloadGa
     }
 
     /// <summary>评论只是附加信息：任何失败都只记日志，不影响视频解析。</summary>
-    private async Task<IReadOnlyList<BilibiliCommentInfo>> TryFetchCommentsAsync(string bvid, JsonElement view, CancellationToken cancellationToken)
+    private async Task<BilibiliCommentPage> TryFetchCommentsAsync(string bvid, JsonElement view, CancellationToken cancellationToken)
     {
         var requestedCount = Math.Clamp(_config.BilibiliCommentCount, 0, 30);
-        if (!_config.BilibiliFetchComments || requestedCount == 0) return [];
         var aid = view.GetInt64OrDefault("aid");
-        if (aid <= 0) return [];
+        if (!_config.BilibiliFetchComments || requestedCount == 0 || aid <= 0) return new([], [], null);
         var authorId = view.GetPropertyOrDefault("owner")?.GetInt64OrDefault("mid").ToString();
         try
         {
-            var comments = await _commentService.FetchAsync(aid, authorId, $"https://www.bilibili.com/video/{bvid}/", requestedCount, cancellationToken,
-                Math.Clamp(_config.CommentReplyPreviewCount, 0, 3), _config.PreferCommentsWithImages).ConfigureAwait(false);
-            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser Bilibili 评论解析完成: bvid={bvid}, aid={aid}, requested={requestedCount}, parsed={comments.Count}");
-            return comments;
+            var page = await FetchCommentsPageAsync(bvid, aid, authorId, requestedCount, null, cancellationToken).ConfigureAwait(false);
+            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser Bilibili 评论解析完成: bvid={bvid}, aid={aid}, requested={requestedCount}, parsed={page.Comments.Count}");
+            return page;
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser Bilibili 评论获取失败，继续发送视频: bvid={bvid}, aid={aid}, error={ex.Message}");
-            return [];
+            BotLog.Warning($"MyParser Bilibili 评论获取失败，继续发送视频: bvid={bvid}, aid={aid}, error={ex.Message}");
+            return new([], [], null);
         }
     }
+
+    internal Task<BilibiliCommentPage> FetchCommentsPageAsync(
+        string bvid, long aid, string? authorId, int count, string? cursor, CancellationToken cancellationToken) =>
+        _commentService.FetchAsync(aid, authorId, $"https://www.bilibili.com/video/{bvid}/", count, cancellationToken,
+            Math.Clamp(_config.CommentReplyPreviewCount, 0, 3), _config.PreferCommentsWithImages, cursor);
 
     private static string? FirstNonEmpty(params string?[] values)
     {

@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using MyParser.Provider.BiliBili.Infrastructure;
 using MyParser.Provider.BiliBili.Models;
@@ -17,20 +18,22 @@ internal sealed class BilibiliCommentService(
 {
     private const int MaxPages = 3;
 
-    public async Task<List<BilibiliCommentInfo>> FetchAsync(
+    public async Task<BilibiliCommentPage> FetchAsync(
         long aid,
         string? authorId,
         string referer,
         int maxCount,
         CancellationToken cancellationToken,
         int replyPreviewCount = 0,
-        bool preferWithImages = false)
+        bool preferWithImages = false,
+        string? nextOffset = null)
     {
-        // 优先带图时多拉候选，挑完再截到 maxCount。
+        if (maxCount <= 0) return new([], [], null);
         var candidateCount = CommentReplies.CandidateCount(maxCount, preferWithImages);
         var comments = new List<BilibiliCommentInfo>(candidateCount);
         var commentIds = new HashSet<string>(StringComparer.Ordinal);
-        string? nextOffset = null;
+        var offsets = new HashSet<string>(StringComparer.Ordinal);
+        if (nextOffset is not null) offsets.Add(nextOffset);
 
         for (var page = 0; comments.Count < candidateCount && page < MaxPages; page++)
         {
@@ -40,50 +43,55 @@ internal sealed class BilibiliCommentService(
 
             // 置顶评论（UP 主置顶）排在最前
             var topReplies = data.GetPropertyOrDefault("top_replies").EnumerateArrayOrEmpty();
-            var replies = page == 0 ? topReplies.Concat(data.GetPropertyOrDefault("replies").EnumerateArrayOrEmpty())
+            var replies = nextOffset is null ? topReplies.Concat(data.GetPropertyOrDefault("replies").EnumerateArrayOrEmpty())
                 : data.GetPropertyOrDefault("replies").EnumerateArrayOrEmpty();
             foreach (var item in replies)
             {
                 var comment = ParseComment(item, authorId, replyPreviewCount);
                 if (comment is null || !commentIds.Add(comment.CommentId)) continue;
                 comments.Add(comment);
-                if (comments.Count >= candidateCount) break;
             }
 
             var cursor = data.GetPropertyOrDefault("cursor");
             var newOffset = cursor?.GetPropertyOrDefault("pagination_reply")?.GetStringOrDefault("next_offset");
             if (cursor?.GetBoolOrDefault("is_end") == true
                 || string.IsNullOrWhiteSpace(newOffset)
-                || string.Equals(newOffset, nextOffset, StringComparison.Ordinal))
+                || !offsets.Add(newOffset))
             {
+                nextOffset = null;
                 break;
             }
 
             nextOffset = newOffset;
-            await Task.Delay(250, cancellationToken).ConfigureAwait(false);
+            if (comments.Count < candidateCount && page + 1 < MaxPages)
+                await Task.Delay(250, cancellationToken).ConfigureAwait(false);
         }
 
-        return preferWithImages
+        var selected = preferWithImages
             ? CommentReplies.SelectPreferringImages(comments, maxCount, comment => !string.IsNullOrWhiteSpace(comment.ImageUrl))
-            : comments;
+            : comments.Take(maxCount).ToList();
+        // Keep the rest of the fetched API pages behind this card.
+        var selectedIds = selected.Select(comment => comment.CommentId).ToHashSet(StringComparer.Ordinal);
+        return new(selected, comments.Where(comment => !selectedIds.Contains(comment.CommentId)).ToArray(), nextOffset);
     }
 
     private async Task<JsonDocument> FetchPageAsync(long aid, string referer, string? nextOffset, CancellationToken cancellationToken)
     {
+        // Preserve the cursor's JSON representation before WBI encoding.
+        var offset = JsonEncodedText.Encode(nextOffset ?? string.Empty, JavaScriptEncoder.UnsafeRelaxedJsonEscaping);
         var parameters = new Dictionary<string, object?>
         {
             ["oid"] = aid,
             ["type"] = 1,
             ["mode"] = 3,
-            ["pagination_str"] = JsonSerializer.Serialize(new { offset = nextOffset ?? string.Empty }),
+            ["pagination_str"] = $"{{\"offset\":\"{offset}\"}}",
             ["plat"] = 1,
             ["web_location"] = 1315875,
         };
         if (string.IsNullOrWhiteSpace(nextOffset)) parameters["seek_rpid"] = string.Empty;
 
         var signed = BilibiliWbiSigner.Sign(parameters, await getMixinKey(cancellationToken).ConfigureAwait(false));
-        var query = string.Join("&", signed.Select(item =>
-            $"{Uri.EscapeDataString(item.Key)}={Uri.EscapeDataString(item.Value)}"));
+        var query = BilibiliWbiSigner.EncodeQuery(signed);
         using var request = new HttpRequestMessage(HttpMethod.Get, BilibiliConstants.CommentMainApi + "?" + query);
         request.Headers.TryAddWithoutValidation("User-Agent", BilibiliConstants.UserAgent);
         request.Headers.TryAddWithoutValidation("Referer", referer);

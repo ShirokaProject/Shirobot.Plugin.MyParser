@@ -87,6 +87,7 @@ internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext contex
                 CountText = $"热评 {comments.Count}",
                 SourceMeta = long.TryParse(total, out var totalCount) && totalCount > 0
                     ? $"共 {FormatCount(total)} 条评论" : string.Empty,
+                HasMoreComments = string.Equals(media.Attributes.GetValueOrDefault("comment_has_more"), bool.TrueString, StringComparison.OrdinalIgnoreCase),
                 Comments = comments,
             };
             return await context.HostServices.RenderCardUriAsync<CommentCard>(model, media.ProviderId, media.MediaId, cancellationToken).ConfigureAwait(false);

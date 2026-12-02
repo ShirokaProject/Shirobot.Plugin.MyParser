@@ -158,14 +158,14 @@ public interface IProviderReplyParseTextBuilder
 
 public sealed record CommentPageResult(
     IReadOnlyList<MediaContentBlock> Comments,
-    long NextCursor,
+    string? NextCursor,
     bool HasMore);
 
 public interface IProviderCommentPaginator
 {
     Task<CommentPageResult?> FetchCommentsPageAsync(
         ParsedMedia media,
-        long cursor,
+        string cursor,
         int count,
         CancellationToken cancellationToken = default);
 }

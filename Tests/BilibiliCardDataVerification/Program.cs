@@ -17,6 +17,8 @@ var previousCookie = cookieProperty.GetValue(null);
 cookieProperty.SetValue(null, "SESSDATA=verification; bili_jct=verification");
 try
 {
+    await BilibiliCommentVerification.RunAsync();
+    if (args.Contains("--comments-only")) return;
     await BilibiliCdnVerification.RunAsync();
     using var handler = new MetadataHandler();
     using var http = new HttpClient(handler);
@@ -316,6 +318,7 @@ sealed class MetadataHandler : HttpMessageHandler
     public bool MultiPage { get; set; }
     public bool SilentVideo { get; set; }
     public bool MissingVideo { get; set; }
+    public Func<HttpRequestMessage, string>? CommentResponse { get; init; }
     public string? LastPlayCid;
     public int PlayRequests;
     public int AppRequests;
@@ -351,6 +354,7 @@ sealed class MetadataHandler : HttpMessageHandler
             "/x/v2/view" => """{"code":0,"data":{"tname":"搞笑","pub_location":"云南"}}""",
             "/x/web-interface/view/detail/tag" => """{"code":0,"data":[{"tag_name":"搞笑"},{"tag_name":"原创"},{"tag_name":"搞笑"}]}""",
             "/x/web-interface/card" => """{"code":0,"data":{"card":{"mid":"123","pendant":{"pid":1,"name":"测试头像框","image":"https://example.com/pendant.png"}}}}""",
+            "/x/v2/reply/wbi/main" => CommentResponse?.Invoke(request) ?? """{"code":0,"data":{"replies":null,"cursor":{"is_end":true}}}""",
             "/x/web-interface/nav" => """{"code":0,"data":{"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}""",
             "/x/player/wbi/playurl" => """{"code":0,"data":{"dash":{"video":[{"id":80,"baseUrl":"https://example.com/video.m4s"}],"audio":[{"id":30280,"baseUrl":"https://example.com/audio.m4s"}]}}}""",
             _ => throw new InvalidOperationException("Unexpected endpoint " + path),
