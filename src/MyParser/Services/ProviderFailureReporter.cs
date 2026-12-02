@@ -16,15 +16,18 @@ internal sealed class ProviderFailureReporter(ProviderMessageSender messageSende
         Exception? exception = null,
         string? diagnosticContext = null)
     {
-        var contextText = !config.DevelopmentMode || string.IsNullOrWhiteSpace(diagnosticContext) ? string.Empty : $", context={diagnosticContext}";
-        if (exception is null)
-            BotLog.Warning($"MyParser provider failure: provider={providerName}, kind={kind}{contextText}");
-        else
+        var contextText = string.IsNullOrWhiteSpace(diagnosticContext) ? string.Empty
+            : $", context={(config.DevelopmentMode ? diagnosticContext : FormatLogDetail(diagnosticContext))}";
+        var log = $"MyParser provider failure: provider={providerName}, kind={kind}{contextText}";
+        if (exception is not null)
         {
-            var detail = config.DevelopmentMode ? exception.ToString() : exception.Message;
-            if (!config.DevelopmentMode && exception is not HttpRequestException && detail.Length > 160) detail = detail[..160] + "…";
-            BotLog.Error($"MyParser provider failure: provider={providerName}, kind={kind}{contextText}, exception={detail}");
+            var detail = config.DevelopmentMode ? exception.ToString() : FormatException(exception);
+            log += $", exception={detail}";
+            var cause = exception.GetBaseException();
+            if (!config.DevelopmentMode && !ReferenceEquals(cause, exception))
+                log += $", cause={FormatException(cause)}";
         }
+        BotLog.Error(log);
 
         if (!config.SendProviderFailureMessages) return;
         if (!config.SendProviderFailureMessagesToGroups && message.Channel.Type is ChannelType.Group or ChannelType.Thread)
@@ -58,6 +61,15 @@ internal sealed class ProviderFailureReporter(ProviderMessageSender messageSende
         if (exception is HttpRequestException { StatusCode: { } status })
             messageText += $"（HTTP {(int)status}）";
         await messageSender.ReplyTextAsync(config, message, messageText).ConfigureAwait(false);
+    }
+
+    private static string FormatException(Exception exception) =>
+        $"{exception.GetType().FullName}: {FormatLogDetail(exception.Message)}";
+
+    private static string FormatLogDetail(string detail)
+    {
+        var line = detail.ReplaceLineEndings(" ");
+        return line.Length > 160 ? line[..160] + "…" : line;
     }
 
     private async Task<bool> TrySendFailureCardAsync(
