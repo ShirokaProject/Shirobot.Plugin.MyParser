@@ -74,13 +74,42 @@ internal static class AudioMixVerification
             }
             // The production entry point must also mix without FFmpeg on PATH.
             var serviceType = typeof(MyParser.Provider.Douyin.Parsing.DouyinParser).Assembly.GetType("Shirobot.Plugin.MyParser.Downloading.ProviderDownloadService", true)!;
+            var service = Activator.CreateInstance(serviceType);
+            var cover = Path.Combine(directory, "cover.png");
+            await Run("ffmpeg", "-v", "error", "-i", video, "-frames:v", "1", cover);
+            var mislabeledMusic = Path.Combine(directory, "mislabeled.mp3");
+            File.Copy(aacMusic, mislabeledMusic);
+            string stillVideo;
             var path = Environment.GetEnvironmentVariable("PATH");
             try
             {
                 Environment.SetEnvironmentVariable("PATH", "");
-                await (Task<string>)serviceType.GetMethod("MuxLoopingVideoWithAudioAsync")!.Invoke(Activator.CreateInstance(serviceType), [new PluginConfig(), video, longMusic, CancellationToken.None, 3])!;
+                await (Task<string>)serviceType.GetMethod("MuxLoopingVideoWithAudioAsync")!.Invoke(service, [new PluginConfig(), video, longMusic, CancellationToken.None, 3])!;
+                stillVideo = await (Task<string>)serviceType.GetMethod("CreateStillImageVideoWithAudioAsync")!
+                    .Invoke(service, [new PluginConfig(), cover, mislabeledMusic, CancellationToken.None])!;
             }
             finally { Environment.SetEnvironmentVariable("PATH", path); }
+            await Run("ffmpeg", "-v", "error", "-xerror", "-i", stillVideo, "-f", "null", "-");
+            var sourceAudio = await Run("ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                "packet=data_hash:stream=duration", "-show_data_hash", "sha256", "-of", "json", aacMusic);
+            var outputAudio = await Run("ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                "packet=data_hash:stream=duration", "-show_data_hash", "sha256", "-of", "json", stillVideo);
+            using var sourceInfo = JsonDocument.Parse(sourceAudio);
+            using var outputInfo = JsonDocument.Parse(outputAudio);
+            var expectedPackets = sourceInfo.RootElement.GetProperty("packets").EnumerateArray();
+            var actualPackets = outputInfo.RootElement.GetProperty("packets").EnumerateArray();
+            if (!expectedPackets.Select(packet => packet.GetProperty("data_hash").GetString())
+                .SequenceEqual(actualPackets.Select(packet => packet.GetProperty("data_hash").GetString())))
+                throw new Exception("The still video must preserve all AAC packets without transcoding.");
+            var expectedDurationSeconds = ReadDuration(sourceInfo.RootElement.GetProperty("streams")[0]);
+            var audioDurationSeconds = ReadDuration(outputInfo.RootElement.GetProperty("streams")[0]);
+            using var stillInfo = JsonDocument.Parse(await Run("ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=duration", "-of", "json", stillVideo));
+            var stillDurationSeconds = ReadDuration(stillInfo.RootElement.GetProperty("streams")[0]);
+            if (Math.Abs(expectedDurationSeconds - audioDurationSeconds) > .002
+                || Math.Abs(stillDurationSeconds - audioDurationSeconds) > .002)
+                throw new Exception("The still video must preserve the AAC presentation duration.");
+            Console.WriteLine("Managed still video preserves mislabeled AAC audio and presentation duration without FFmpeg.");
             var encoder = new ManagedAacEncoder(); var frame = new float[2048]; var packet = new byte[1536];
             for (int i = 0; i < frame.Length; i++) frame[i] = .1f * MathF.Sin(i * .03f);
             for (int i = 0; i < 20; i++) encoder.Encode(frame, packet);
@@ -91,6 +120,10 @@ internal static class AudioMixVerification
         }
         finally { factory.SetValue(null, previousFactory); Directory.Delete(directory, true); }
     }
+
+    private static double ReadDuration(JsonElement stream) =>
+        double.Parse(stream.GetProperty("duration").GetString()!, CultureInfo.InvariantCulture);
+
     private static double Magnitude(float[] pcm, double frequency, double start)
     {
         int offset = (int)(start * 48000), length = 4800;

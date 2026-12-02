@@ -17,26 +17,55 @@ internal static class SharpMp4StillVideo
     public static void Encode(string imagePath, string audioPath, string outputPath, CancellationToken cancellationToken)
     {
         using var input = File.OpenRead(audioPath);
-        using var audio = new MpegFile(input);
-        var rate = audio.SampleRate;
-        var channels = audio.Channels;
-        if (rate is not (44100 or 48000) || channels is not (1 or 2))
-            throw new NotSupportedException("静图视频的托管编码仅支持 44.1/48 kHz 单声道或立体声 MP3。");
+        // Douyin playback can return M4A even when saved with an MP3 extension.
+        Span<byte> header = stackalloc byte[8];
+        var isMp4 = input.ReadAtLeast(header, header.Length, false) == header.Length
+            && header[4..].SequenceEqual("ftyp"u8);
+        input.Position = 0;
 
         var (video, picture) = EncodePicture(imagePath, cancellationToken);
-        var encoder = new ManagedAacEncoder(rate, channels, channels * 64000);
-        var track = new AACTrack((byte)channels, (uint)rate, 16);
         using var output = File.Create(outputPath);
         using var builder = new Mp4Builder(new SingleStreamOutput(output))
         {
             TemporaryStorageFactory = new HostTemporaryStorageFactory(),
         };
         builder.AddTrack(video);
+        long videoTime = 0;
+        var (duration, timescale) = isMp4
+            ? SharpMp4MediaService.CopyAacForStillVideo(input, builder, ExtendVideo, cancellationToken)
+            : EncodeMp3(input, builder, ExtendVideo, cancellationToken);
+        var end = checked((duration * VideoTimescale + timescale - 1) / timescale);
+        if (end > videoTime) WritePicture(checked((int)(end - videoTime)));
+        builder.FinalizeMedia();
+
+        void ExtendVideo(long duration, uint timescale)
+        {
+            var available = checked(duration * VideoTimescale / timescale);
+            while (available - videoTime >= KeyframeInterval) WritePicture(KeyframeInterval);
+        }
+
+        void WritePicture(int duration)
+        {
+            builder.ProcessRawSample(video.TrackID, picture, 0, picture.Length, duration, true, 0);
+            videoTime += duration;
+        }
+    }
+
+    private static (long Duration, uint Timescale) EncodeMp3(Stream input, Mp4Builder builder,
+        Action<long, uint> extendVideo, CancellationToken cancellationToken)
+    {
+        using var audio = new MpegFile(input);
+        var rate = audio.SampleRate;
+        var channels = audio.Channels;
+        if (rate is not (44100 or 48000) || channels is not (1 or 2))
+            throw new NotSupportedException("静图视频的托管编码仅支持 44.1/48 kHz 单声道或立体声 MP3。");
+
+        var encoder = new ManagedAacEncoder(rate, channels, channels * 64000);
+        var track = new AACTrack((byte)channels, (uint)rate, 16);
         builder.AddTrack(track);
         var pcm = new float[ManagedAacEncoder.FrameSamples * channels];
         var aac = new byte[1536];
         long frames = 0;
-        long videoTime = 0;
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -51,8 +80,7 @@ internal static class SharpMp4StillVideo
             if (count % channels != 0) throw new InvalidDataException("不完整的 MP3 PCM 帧。");
             Array.Clear(pcm, count, pcm.Length - count);
             frames += count / channels;
-            var available = frames * VideoTimescale / rate;
-            if (available - videoTime >= KeyframeInterval) WritePicture(KeyframeInterval);
+            extendVideo(frames, (uint)rate);
             WriteAudio();
             if (count < pcm.Length) break;
         }
@@ -60,19 +88,12 @@ internal static class SharpMp4StillVideo
         Array.Clear(pcm);
         WriteAudio(); // Flush the AAC overlap; exclude encoder delay and padding from presentation.
         builder.SetPresentationWindow(track.TrackID, ManagedAacEncoder.FrameSamples, frames);
-        var end = (frames * VideoTimescale + rate - 1) / rate;
-        if (end > videoTime) WritePicture(checked((int)(end - videoTime)));
-        builder.FinalizeMedia();
+        return (frames, (uint)rate);
 
         void WriteAudio()
         {
             var length = encoder.Encode(pcm, aac);
             builder.ProcessRawSample(track.TrackID, aac, 0, length, ManagedAacEncoder.FrameSamples, true, 0);
-        }
-        void WritePicture(int duration)
-        {
-            builder.ProcessRawSample(video.TrackID, picture, 0, picture.Length, duration, true, 0);
-            videoTime += duration;
         }
     }
 

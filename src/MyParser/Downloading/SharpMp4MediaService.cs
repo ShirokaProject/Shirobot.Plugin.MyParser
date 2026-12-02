@@ -64,6 +64,52 @@ internal static class SharpMp4MediaService
         LoopingVideoAudioMuxer.MuxMixingEmbeddedAudio(videoStream, audioStream, outputStream, cancellationToken, new HostTemporaryStorageFactory(), loopCount);
     }
 
+    public static (long Duration, uint Timescale) CopyAacForStillVideo(Stream input, Mp4Builder builder,
+        Action<long, uint> extendVideo, CancellationToken cancellationToken)
+    {
+        var container = ReadContainer(input);
+        var reader = new VideoReader();
+        reader.Parse(container);
+        var source = reader.GetTracks().OfType<AACTrack>().FirstOrDefault()
+            ?? throw new NotSupportedException("静图视频的 MP4 输入没有 AAC 音轨。");
+        var movie = container.Children.OfType<MovieBox>().Single();
+        var box = movie.Children.OfType<TrackBox>()
+            .Single(track => track.Children.OfType<TrackHeaderBox>().Single().TrackID == source.TrackID);
+        var metadata = GetTrackMetadata(box, source);
+        var target = new PassthroughTrack(source, metadata);
+        builder.AddTrack(target);
+
+        var edit = box.Children.OfType<EditBox>().SingleOrDefault()?.Children.OfType<EditListBox>().SingleOrDefault();
+        long start = 0, limit = long.MaxValue;
+        if (edit is { EntryCount: > 0 })
+        {
+            if (edit.EntryCount != 1 || edit.MediaTime[0] < 0
+                || edit.MediaRateInteger[0] != 1 || edit.MediaRateFraction[0] != 0)
+                throw new NotSupportedException("不支持此 AAC 音轨的编辑列表。");
+            start = edit.MediaTime[0];
+            var movieTimescale = movie.Children.OfType<MovieHeaderBox>().Single().Timescale;
+            limit = checked((long)((decimal)edit.EditDuration[0] * metadata.Timescale / movieTimescale));
+        }
+
+        long written = 0;
+        byte[] buffer = null!;
+        while (reader.ReadSample(source.TrackID, ref buffer, out var bytes) is { } sample)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var duration = sample.Duration > 0 ? sample.Duration : metadata.DefaultSampleDuration;
+            if (bytes <= 0 || duration <= 0) throw new InvalidDataException("AAC 音轨包含空采样或无效时长。");
+            builder.ProcessRawSample(target.TrackID, sample.Data, 0, bytes, duration, sample.IsRandomAccessPoint,
+                sample.PTS - sample.DTS);
+            written += duration;
+            if (written > start) extendVideo(Math.Min(written - start, limit), metadata.Timescale);
+        }
+
+        var presented = Math.Min(written - start, limit);
+        if (presented <= 0) throw new InvalidDataException("AAC 音轨没有可播放采样。");
+        if (edit is { EntryCount: > 0 }) builder.SetPresentationWindow(target.TrackID, start, presented);
+        return (presented, metadata.Timescale);
+    }
+
     // Extend the final displayed frame without decoding or re-encoding the video.
     // Decode order can differ from display order for B-frames, so later decoded
     // samples need adjusted composition offsets to retain their original PTS.
