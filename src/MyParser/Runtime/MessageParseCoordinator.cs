@@ -33,7 +33,7 @@ internal sealed class MessageParseCoordinator(
 
         if (!string.IsNullOrWhiteSpace(catalog.GetStrictAutoParseText(message))) return true;
         if (ContainsHttpUrl(text)) return true;
-        if (ShareLinkDomains.ExtractConfiguredLink(text) is not null) return true;
+        if (ShareLinkDomains.ExtractSupportedLink(text) is not null) return true;
         if (CanReadQuotedBilibiliCard(message, text)) return true;
 
         return message.Segments.Any(segment => segment is not TextSegment and not QuoteSegment
@@ -63,8 +63,8 @@ internal sealed class MessageParseCoordinator(
         }
 
         var plainText = GetPlainText(message);
-        if (ShareLinkDomains.ExtractConfiguredLink(plainText) is { } configuredLink && !ContainsHttpUrl(plainText))
-            return QueueParse(message, configuredLink, silentProviderMismatch: true, isAutoParse: true);
+        if (ShareLinkDomains.ExtractSupportedLink(plainText) is { } supportedLink && !ContainsHttpUrl(plainText))
+            return QueueParse(message, supportedLink, silentProviderMismatch: true, isAutoParse: true);
         if (ContainsHttpUrl(plainText))
         {
             return QueueParse(message, plainText, silentProviderMismatch: true, isAutoParse: true);

@@ -54,7 +54,7 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
         if (awemeId is null)
         {
             if (!Uri.TryCreate(sourceUrl, UriKind.Absolute, out var landingUri)
-                || !ShareLinkDomains.IsBuiltInHost(SharePlatform.Douyin, landingUri.IdnHost))
+                || !ShareLinkDomains.IsPlatformHost(SharePlatform.Douyin, landingUri.IdnHost))
                 throw new DouyinParseException("自定义抖音链接未跳转到可识别的作品地址。");
             var landingPage = await InspectLandingPageAsync(sourceUrl, cancellationToken);
             sourceUrl = landingPage.FinalUrl;
@@ -453,7 +453,7 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
                 _guestSession.Capture(response);
                 if (shareUrl == originalUrl
                     && response.RequestMessage?.RequestUri is { } finalUri
-                    && ShareLinkDomains.IsBuiltInHost(SharePlatform.Douyin, finalUri.IdnHost)
+                    && ShareLinkDomains.IsPlatformHost(SharePlatform.Douyin, finalUri.IdnHost)
                     && ExtractAwemeId(finalUri.AbsoluteUri) == awemeId
                     && (int)response.StatusCode is 404 or 410)
                 {
