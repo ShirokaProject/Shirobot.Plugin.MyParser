@@ -3,6 +3,14 @@ using MyParser.Provider.BiliBili.Views;
 using ShiroBot.Model.QQ;
 using ShiroBot.SDK.Models;
 using Shirobot.Plugin.MyParser;
+using Shirobot.Plugin.MyParser.Parsing;
+
+if (args is ["--douyin-music-live", var share])
+{
+    await DouyinMusicVerification.VerifyLiveAsync(share);
+    return;
+}
+await DouyinMusicVerification.VerifyAsync();
 
 var managerType = typeof(BiliArticleDocument).Assembly.GetType("Shirobot.Plugin.MyParser.ParseTaskManager", true)!;
 var manager = Activator.CreateInstance(managerType, nonPublic: true)!;
@@ -67,13 +75,23 @@ Check(ExtractCard("""
 var pluginAssembly = typeof(BiliArticleDocument).Assembly;
 var catalogType = pluginAssembly.GetType("Shirobot.Plugin.MyParser.ProviderCatalog", true)!;
 var coordinatorType = pluginAssembly.GetType("Shirobot.Plugin.MyParser.MessageParseCoordinator", true)!;
-var miniappConfig = new PluginConfig { AutoParseBilibiliLinks = true };
+var miniappConfig = new PluginConfig { AutoParseBilibiliLinks = true, AutoParseDouyinLinks = true };
 using var catalog = (IDisposable)Activator.CreateInstance(catalogType, [null, miniappConfig, null])!;
 catalogType.GetMethod("DiscoverModules")!.Invoke(catalog, null);
 catalogType.GetMethod("CreateProviders")!.Invoke(catalog, null);
 var coordinator = Activator.CreateInstance(coordinatorType, [null, miniappConfig, catalog, null])!;
 var shouldAutoParse = coordinatorType.GetMethod("ShouldAutoParse")!;
 var handleAutoParse = coordinatorType.GetMethod("HandleAutoParseAsync")!;
+
+var originalSound = new MessageEvent
+{
+    Platform = "qq-official", MessageId = "douyin-music", Channel = groupA, Sender = new User("sender"),
+    Segments = [new TextSegment(DouyinMusicVerification.Share)],
+};
+var registry = (ParseProviderRegistry)catalogType.GetProperty("Registry")!.GetValue(catalog)!;
+Check((bool)shouldAutoParse.Invoke(coordinator, [originalSound])!
+    && registry.FindProvider(originalSound, out var soundText)?.Id == "douyin"
+    && soundText == DouyinMusicVerification.Share, "A new standalone sound share must enter auto-parse without a command.");
 
 foreach (var (provider, extractorName, url) in new[]
 {

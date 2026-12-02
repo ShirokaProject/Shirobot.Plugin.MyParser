@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Text.Json;
 using MyParser.Provider.Douyin.Models;
 using MyParser.Provider.Douyin.Infrastructure;
+using ShiroBot.SDK.Models;
 using Shirobot.Plugin.MyParser.Parsing;
 using MyParser.Provider.Douyin.Parsing;
 namespace MyParser.Provider.Douyin.Parsing;
@@ -19,6 +21,7 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IParseProviderWit
     public async Task<ParsedMedia> ParseAsync(string text, CancellationToken cancellationToken = default)
     {
         var result = await Parser.ParseAsync(text, cancellationToken);
+        if (result.StandaloneMusic is { } music) return MapMusic(result, music);
         if (result.IsIgnored)
         {
             return new ParsedMedia
@@ -95,13 +98,58 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IParseProviderWit
         };
     }
 
+    internal static ParsedMedia MapMusic(DouyinParseResult result, DouyinStandaloneMusic music)
+    {
+        var attributes = new Dictionary<string, string>
+        {
+            ["duration_ms"] = result.DurationMilliseconds.ToString(CultureInfo.InvariantCulture),
+            ["author_avatar_url"] = result.AuthorAvatarUrl ?? string.Empty,
+            ["music_is_original_sound"] = music.IsOriginalSound ? "true" : "false",
+        };
+        if (music.Album is { } album) attributes["music_album"] = album;
+        if (music.Artists.Count > 0) attributes["music_artists"] = string.Join(" / ", music.Artists);
+        AddCount("music_user_count", music.UserCount);
+        AddCount("music_collect_count", music.CollectCount);
+        AddCount("music_material_use_count", music.MaterialUseCount);
+
+        return new ParsedMedia
+        {
+            ProviderId = "douyin",
+            ProviderName = "抖音",
+            MediaId = result.AwemeId,
+            Kind = ParsedMediaKind.Track,
+            SourceUrl = result.SourceUrl,
+            Title = result.Title,
+            AuthorName = result.AuthorName,
+            CoverUrl = result.CoverUrl,
+            MusicUrl = result.MusicUrl,
+            Attributes = attributes,
+            Assets = result.MusicUrl is { } url ? [new MediaAsset
+            {
+                Kind = MediaAssetKind.Audio,
+                Url = url,
+                Label = result.Title,
+                Referer = result.SourceUrl,
+                FileExtension = "mp3",
+                CacheKey = $"douyin:{result.AwemeId}:standalone-music",
+                FileNamePrefix = "douyin-music",
+                RequestHeaders = new Dictionary<string, string> { ["User-Agent"] = DouyinConstants.UserAgent },
+            }] : [],
+        };
+
+        void AddCount(string key, long? count)
+        {
+            if (count is >= 0) attributes[key] = count.Value.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
     public async Task<CommentPageResult?> FetchCommentsPageAsync(
         ParsedMedia media,
         long cursor,
         int count,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(media.MediaId)) return null;
+        if (media.Kind == ParsedMediaKind.Track || string.IsNullOrWhiteSpace(media.MediaId)) return null;
         var isGallery = string.Equals(media.Attributes.GetValueOrDefault("is_gallery"), bool.TrueString, StringComparison.OrdinalIgnoreCase);
         var authorId = media.Attributes.GetValueOrDefault("author_id");
         var fetched = await Parser.FetchCommentsPageAsync(

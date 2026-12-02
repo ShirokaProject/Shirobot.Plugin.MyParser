@@ -16,6 +16,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
     private readonly Func<MessageEvent, string, Task>? _replyPreviewHandler = context.ReplyPreviewHandler;
     private readonly ReplyDownloadSubscriptions _audioDownloads = new();
     private readonly ReplyDownloadSubscriptions _contentReplies = new();
+    private static readonly SemaphoreSlim DouyinMusicVideoGate = new(1);
     private ForwardFallbackSender? _forwardSender;
     /// <summary>聊天记录的多平台兜底发送：合并转发 → 单条多媒体 → 长图 → 回复「原图」才发。</summary>
     private ForwardFallbackSender ForwardSender => _forwardSender ??= new ForwardFallbackSender(BotContext?.Message, HostServices, _contentReplies);
@@ -556,7 +557,8 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
     private async Task<string?> SendCoverAsync(MessageEvent message, ParsedMedia media, CancellationToken cancellationToken,
         Task<string?>? audioDownload = null)
     {
-        if (string.IsNullOrWhiteSpace(media.CoverUrl)) return null;
+        if (string.IsNullOrWhiteSpace(media.CoverUrl) && (media.ProviderId != "douyin" || media.Kind != ParsedMediaKind.Track))
+            return null;
 
         var purpose = media.Kind == ParsedMediaKind.Article && media.ProviderId != "heybox" ? ProviderCardPurpose.Article : ProviderCardPurpose.Main;
         var uri = await RenderCardAsync(media, purpose, cancellationToken).ConfigureAwait(false);
@@ -567,7 +569,68 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         // 网易云卡片上提示「回复 mp3 获取 MP3 文件」：回复卡片和回复语音一样能拿到下载好的原音频。
         if (media.ProviderId == "neteasecloudmusic" && sent.IsSuccess && audioDownload is not null)
             RegisterAudioFileReply(message, sent.MessageId, media, () => audioDownload);
+        if (sent.IsSuccess && media.ProviderId == "douyin" && media.Kind == ParsedMediaKind.Track
+            && !string.IsNullOrWhiteSpace(media.CoverUrl) && media.Assets.Any(asset => asset.Kind == MediaAssetKind.Audio)
+            && (Config.IsVideoDeliveryEnabled() || Config.IsVideoFileUploadEnabled()))
+        {
+            _contentReplies.Register(BotContext.Message, message, sent.MessageId, TimeSpan.FromMinutes(60),
+                reply => SendDouyinMusicVideoAsync(reply, media, audioDownload), IsDouyinMusicVideoReply);
+        }
         return sent.IsSuccess && !string.IsNullOrWhiteSpace(sent.MessageId) ? sent.MessageId : null;
+    }
+
+    internal static bool IsDouyinMusicVideoReply(string text) =>
+        string.Equals(text.Trim(), "mp4", StringComparison.OrdinalIgnoreCase);
+
+    private async Task SendDouyinMusicVideoAsync(MessageEvent reply, ParsedMedia media, Task<string?>? preparedAudio)
+    {
+        if (!Config.IsVideoDeliveryEnabled() && !Config.IsVideoFileUploadEnabled()) return;
+        var cancellationToken = MyParserRuntime.BackgroundCancellationToken;
+        if (cancellationToken.IsCancellationRequested) return;
+        if (!DouyinMusicVideoGate.Wait(0))
+        {
+            await ReplyAsync(reply, "正在生成其他原声 MP4，请稍后再试。").ConfigureAwait(false);
+            return;
+        }
+
+        var stage = MediaDeliveryStage.Download;
+        try
+        {
+            var audioPath = preparedAudio is { IsCompletedSuccessfully: true } ? preparedAudio.Result : null;
+            if (!File.Exists(audioPath))
+                audioPath = await DownloadTrackAsync(media, cancellationToken).ConfigureAwait(false);
+            if (!File.Exists(audioPath)) throw new FileNotFoundException("没有取得抖音原声文件。");
+
+            var image = await HostServices.BuildProviderImageAsync(new ProviderImageBuildRequest(
+                media.ProviderName, media.CoverUrl!, media.SourceUrl, $"douyin_{media.MediaId}_cover",
+                PersistLocalFile: true), cancellationToken).ConfigureAwait(false);
+            if (!File.Exists(image.LocalPath)) throw new FileNotFoundException("没有取得抖音原声封面。");
+
+            stage = MediaDeliveryStage.Prepare;
+            var path = await HostServices.CreateStillImageVideoWithAudioAsync(Config, image.LocalPath!, audioPath!,
+                cancellationToken).ConfigureAwait(false);
+            if (Config.IsVideoDeliveryEnabled())
+            {
+                await SendVideoAsync(reply, media, cancellationToken,
+                    Task.FromResult((new Uri(path).AbsoluteUri, path))).ConfigureAwait(false);
+            }
+            else if (Config.IsVideoFileUploadEnabled())
+            {
+                stage = MediaDeliveryStage.Upload;
+                await HostServices.UploadLocalVideoFileAsync(Config, reply, path, media.ProviderName, media.MediaId).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            BotLog.Warning($"MyParser 抖音原声 MP4 投递失败: media_id={media.MediaId}, error={ex.Message}");
+            await ReportFailureAsync(reply, ProviderFailureKind.MediaDelivery,
+                new MediaDeliveryFailure(stage, ex), $"media_id={media.MediaId}").ConfigureAwait(false);
+        }
+        finally
+        {
+            DouyinMusicVideoGate.Release();
+        }
     }
 
     /// <summary>60 分钟内回复这条消息「mp3」（或 dl）上传下载好的原音频文件。</summary>

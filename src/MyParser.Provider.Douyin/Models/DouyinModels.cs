@@ -22,6 +22,7 @@ public sealed record DouyinParseResult
     public string? MusicUrl { get; init; }
     public string? MusicTitle { get; init; }
     public string? MusicAuthor { get; init; }
+    public DouyinStandaloneMusic? StandaloneMusic { get; init; }
     public long LikeCount { get; init; }
     public long CollectCount { get; init; }
     public long CommentCount { get; init; }
@@ -45,6 +46,14 @@ public sealed record DouyinParseResult
         IsIgnored = true,
     };
 }
+
+public sealed record DouyinStandaloneMusic(
+    bool IsOriginalSound,
+    string? Album,
+    IReadOnlyList<string> Artists,
+    long? UserCount,
+    long? CollectCount,
+    long? MaterialUseCount);
 
 public sealed record DouyinVideoQuality
 {

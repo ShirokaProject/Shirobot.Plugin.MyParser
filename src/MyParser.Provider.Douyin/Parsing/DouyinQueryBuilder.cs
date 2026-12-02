@@ -55,6 +55,12 @@ public static class DouyinQueryBuilder
         return Build(pairs);
     }
 
+    internal static string BuildMusicDetailQuery(string musicId, string? msToken)
+    {
+        var token = string.IsNullOrWhiteSpace(msToken) ? GenerateMsTokenFallback() : msToken;
+        return $"music_id={musicId}&device_platform=webapp&aid=6383&channel=channel_pc_web&msToken={Uri.EscapeDataString(token)}";
+    }
+
     public static string BuildCommentListQuery(
         string awemeId,
         long cursor,

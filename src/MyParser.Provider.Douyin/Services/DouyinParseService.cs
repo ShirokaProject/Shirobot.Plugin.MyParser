@@ -1,5 +1,6 @@
 using MyParser.Provider.Douyin.Infrastructure;
 using MyParser.Provider.Douyin.Models;
+using MyParser.Provider.Douyin.Parsing;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -42,6 +43,8 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
         var entryStopwatch = System.Diagnostics.Stopwatch.StartNew();
         var inputUrl = ExtractDouyinUrl(text) ?? throw new DouyinParseException("未检测到抖音链接。请发送作品链接或已配置的短链。");
         var sourceUrl = inputUrl;
+        if (DouyinUrlMatcher.ExtractMusicId(new Uri(sourceUrl)) is { } musicId)
+            return await FetchMusicAsync(musicId, cancellationToken);
         if (IsLiveUrl(sourceUrl))
         {
             return DouyinParseResult.IgnoredLive(sourceUrl);
@@ -55,6 +58,8 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
                 throw new DouyinParseException("自定义抖音链接未跳转到可识别的作品地址。");
             var landingPage = await InspectLandingPageAsync(sourceUrl, cancellationToken);
             sourceUrl = landingPage.FinalUrl;
+            if (landingPage.MusicId is { } redirectedMusicId)
+                return await FetchMusicAsync(redirectedMusicId, cancellationToken);
             awemeId = landingPage.AwemeId;
         }
         global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音入口解析完成: endpoint={SafeEndpoint(sourceUrl)}, elapsed_ms={entryStopwatch.ElapsedMilliseconds}");
@@ -239,7 +244,7 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
                || uri.Query.Contains("share_previous_page=live", StringComparison.OrdinalIgnoreCase);
     }
 
-    private async Task<(string FinalUrl, string? AwemeId)> InspectLandingPageAsync(string url, CancellationToken cancellationToken)
+    private async Task<(string FinalUrl, string? AwemeId, string? MusicId)> InspectLandingPageAsync(string url, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         ApplyDefaultHeaders(request, DouyinConstants.HomeUrl);
@@ -247,18 +252,75 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         _guestSession.Capture(response);
         var finalUrl = response.RequestMessage?.RequestUri?.ToString() ?? url;
+        if (DouyinUrlMatcher.ExtractMusicId(new Uri(finalUrl)) is { } musicId)
+            return (finalUrl, null, musicId);
         var awemeId = ExtractAwemeId(finalUrl);
         if (awemeId is not null)
         {
-            return (finalUrl, awemeId);
+            return (finalUrl, awemeId, null);
         }
 
         var html = await response.Content.ReadAsStringAsync(cancellationToken);
         _guestSession.CaptureHtml(html);
         awemeId = ExtractAwemeId(html);
         return awemeId is null
-            ? (finalUrl, null)
-            : ($"https://www.douyin.com/video/{awemeId}", awemeId);
+            ? (finalUrl, null, null)
+            : ($"https://www.douyin.com/video/{awemeId}", awemeId, null);
+    }
+
+    private async Task<DouyinParseResult> FetchMusicAsync(string musicId, CancellationToken cancellationToken)
+    {
+        var referer = $"https://www.douyin.com/music/{musicId}";
+        try
+        {
+            // The mobile endpoint works without a configured web Cookie.
+            using var request = new HttpRequestMessage(HttpMethod.Get,
+                $"https://api5-normal-c-hl.amemv.com/aweme/v1/music/detail/?music_id={musicId}&aid=1128");
+            request.Headers.TryAddWithoutValidation("Accept", "application/json");
+            request.Headers.TryAddWithoutValidation("User-Agent", DouyinConstants.UserAgent);
+            using var response = await http.SendAsync(request, cancellationToken);
+            response.EnsureSuccessStatusCode();
+            using var detail = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(cancellationToken));
+            return DouyinMusicService.ParseDetail(detail.RootElement, musicId);
+        }
+        catch (Exception mobileError) when (!cancellationToken.IsCancellationRequested
+                                           && mobileError is DouyinParseException or HttpRequestException or IOException or TaskCanceledException or JsonException)
+        {
+            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info(
+                $"MyParser 抖音移动端原声详情不可用，尝试网页详情: music_id={musicId}, error={mobileError.GetType().Name}");
+        }
+
+        try
+        {
+            var query = BuildMusicDetailQuery(musicId, _guestSession.Get("msToken"));
+            var signedUrl = "https://www.douyin.com/aweme/v1/web/music/detail/?" + query
+                + "&a_bogus=" + Uri.EscapeDataString(ABogusSigner.Sign(query, DouyinConstants.UserAgent));
+            using var detail = await GetJsonAsync(signedUrl, referer, cancellationToken, isMusicDetail: true);
+            return DouyinMusicService.ParseDetail(detail.RootElement, musicId);
+        }
+        catch (Exception apiError) when (!cancellationToken.IsCancellationRequested
+                                        && apiError is DouyinParseException or HttpRequestException or IOException or TaskCanceledException)
+        {
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, referer);
+                ApplySharePageHeaders(request);
+                AddGuestCookies(request);
+                using var response = await http.SendAsync(request, cancellationToken);
+                _guestSession.Capture(response);
+                if (response.IsSuccessStatusCode
+                    && DouyinMusicService.TryParsePage(await response.Content.ReadAsStringAsync(cancellationToken), musicId) is { } result)
+                    return result;
+            }
+            catch (Exception pageError) when (!cancellationToken.IsCancellationRequested
+                                              && pageError is HttpRequestException or IOException or TaskCanceledException)
+            {
+                global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning(
+                    $"MyParser 抖音原声分享页读取失败: music_id={musicId}, error={pageError.GetType().Name}");
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            throw;
+        }
     }
 
     private async Task<JsonDocument> FetchAwemeDetailAsync(string awemeId, string originalUrl, List<string> phases, CancellationToken cancellationToken)
@@ -777,11 +839,13 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
         return null;
     }
 
-    private async Task<JsonDocument> GetJsonAsync(string url, string referer, CancellationToken cancellationToken)
+    private async Task<JsonDocument> GetJsonAsync(string url, string referer, CancellationToken cancellationToken, bool isMusicDetail = false)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, DouyinWebSignature.Apply(url, _guestSession));
-        ApplyDefaultHeaders(request, referer);
         var session = _guestSession;
+        using var request = new HttpRequestMessage(HttpMethod.Get, DouyinWebSignature.Apply(url, session));
+        ApplyDefaultHeaders(request, referer);
+        if (isMusicDetail && (session.Get("uifid") ?? session.Get("uifid_temp") ?? session.Get("uifidtemp")) is { Length: > 0 } uifid)
+            request.Headers.TryAddWithoutValidation("uifid", uifid);
         var requestCookie = session.BuildCookieHeader();
         if (!string.IsNullOrWhiteSpace(requestCookie))
         {
@@ -793,6 +857,7 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
+            if (isMusicDetail) response.EnsureSuccessStatusCode();
             throw new DouyinParseException($"抖音接口请求失败：HTTP {(int)response.StatusCode}");
         }
 
