@@ -92,6 +92,7 @@ public sealed class MediaCardViewModel
     /// <summary>官方账号头像（如番剧）小一号、不加渐变描边，和普通用户区分。</summary>
     public bool CompactAvatar { get; init; }
     public double AvatarImageSize => AvatarLayout.AvatarSize;
+    public Geometry AvatarClip => new EllipseGeometry { Rect = new Rect(0, 0, AvatarImageSize, AvatarImageSize) };
     /// <summary>是否画平台渐变描边。B 站设为 false：有头像框就显示头像框，没有就只显示头像。</summary>
     public bool AvatarRing { get; init; } = true;
     /// <summary>B 站头像框（装扮挂件），透明 PNG，按头像的 1.75 倍显示。</summary>
