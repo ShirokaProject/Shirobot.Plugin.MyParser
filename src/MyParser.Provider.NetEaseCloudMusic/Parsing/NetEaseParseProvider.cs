@@ -36,7 +36,19 @@ public sealed class NetEaseParseProvider(NetEaseParser parser) : IParseProviderW
             MusicUrl = result.AudioUrl,
             Tags = [result.Quality],
             Kind = ParsedMediaKind.Track,
-            Assets = [new MediaAsset { Kind = MediaAssetKind.Audio, Url = result.AudioUrl, Label = result.Quality, CacheKey = $"neteasecloudmusic:{result.SongId}:{result.Quality}:{result.FileType}", FileNamePrefix = $"{result.Artists} - {result.Title}_{result.SongId}_{result.Quality}", FileExtension = result.FileType ?? "mp3", RequestHeaders = new Dictionary<string, string> { ["User-Agent"] = NetEaseHttp.UserAgent, ["Referer"] = NetEaseHttp.Referer } }],
+            Assets =
+            [
+                new MediaAsset
+                {
+                    Kind = MediaAssetKind.Audio,
+                    Url = result.AudioUrl,
+                    Label = result.Quality,
+                    CacheKey = $"neteasecloudmusic:{result.SongId}:{result.Quality}:{result.FileType}",
+                    FileNamePrefix = $"{result.Title}_{result.Artists}",
+                    FileExtension = result.FileType ?? "mp3",
+                    RequestHeaders = new Dictionary<string, string> { ["User-Agent"] = NetEaseHttp.UserAgent, ["Referer"] = NetEaseHttp.Referer },
+                },
+            ],
             Description = $"{result.Album} · {result.Quality}",
             Attributes = new Dictionary<string, string>
             {

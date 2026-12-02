@@ -132,7 +132,7 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IParseProviderWit
                 Referer = result.SourceUrl,
                 FileExtension = "mp3",
                 CacheKey = $"douyin:{result.AwemeId}:standalone-music",
-                FileNamePrefix = "douyin-music",
+                FileNamePrefix = "抖音原声",
                 RequestHeaders = new Dictionary<string, string> { ["User-Agent"] = DouyinConstants.UserAgent },
             }] : [],
         };

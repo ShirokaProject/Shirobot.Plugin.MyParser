@@ -54,6 +54,7 @@ internal static class DouyinMusicVerification
             && media.AuthorName == "三帅", "Standalone music mapping or ID precision failed.");
         Check(media.Assets.Single() is { Kind: MediaAssetKind.Audio, Url: "https://example.com/audio.mp3" }
             && media.Content.Count == 0, "Only the original audio should be delivered.");
+        Check(media.Assets.Single().FileNamePrefix == "抖音原声", "Standalone sound files should use a short name.");
         Check(media.Attributes["music_collect_count"] == "0" && media.Attributes["music_user_count"] == "5134"
             && media.Attributes["music_material_use_count"] == "10051", "Music metrics must remain separate, including zero.");
         Check(media.Attributes["music_album"] == "示例专辑" && media.Attributes["music_artists"] == "示例艺人",
