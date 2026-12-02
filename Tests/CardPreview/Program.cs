@@ -1,6 +1,9 @@
 // 一键渲染全部卡片预览：dotnet run --project Tests/CardPreview [输出目录]
 // 输出 all-light.png / all-dark.png（默认在 Tests/CardPreview/out，已被 .gitignore 忽略）。
-// 抖音原声单卡：dotnet run --project Tests/CardPreview -- --douyin-music [输出目录] [音乐ID] [详情JSON] [封面] [头像]
+// 总览包含全部卡片：各平台媒体卡、评论卡、文章长图、X、YouTube、通用兜底卡与全部失败卡片（模拟数据）。
+// 只出评论卡：dotnet run --project Tests/CardPreview -- --comments
+// 单张失败卡：dotnet run --project Tests/CardPreview -- --douyin-login-required（其余见 FailurePreviews）
+// 抖音原声单卡（真实数据）：dotnet run --project Tests/CardPreview -- --douyin-music [输出目录] [音乐ID] [详情JSON] [封面] [头像]
 // B 站直播头像预览：--bilibili-live [输出目录] [封面] [头像] [头像框]
 // 评论卡页脚预览：--comment-footer [输出目录]
 // 默认使用仓库自带的演示图片（src/MyParser/Assets/Demo）。
@@ -20,6 +23,9 @@ using Shirobot.Plugin.MyParser.Parsing;
 using System.Reflection;
 using MyParser.Provider.BiliBili.Views;
 using MyParser.Provider.Douyin.Models;
+using MyParser.Provider.Douyin.Views;
+using MyParser.Provider.X.Views;
+using MyParser.Provider.YouTube.Views;
 using MyParser.Provider.Douyin.Parsing;
 using System.Text.Json;
 
@@ -28,7 +34,8 @@ var assets = Path.Combine(repo, "src", "MyParser", "Assets", "Demo");
 var preview = args.FirstOrDefault(arg => arg is "--bilibili-failure" or "--bilibili-video-unavailable"
     or "--douyin-failure" or "--douyin-content-unavailable" or "--bilibili-login-required" or "--douyin-login-required"
     or "--bilibili-media-delivery" or "--douyin-media-delivery" or "--generic-media-delivery"
-    or "--heybox-failure" or "--weixin-channels-failure" or "--douyin-music" or "--bilibili-live" or "--comments" or "--comment-footer");
+    or "--heybox-failure" or "--weixin-channels-failure" or "--douyin-music"
+    or "--bilibili-live" or "--comments" or "--comment-footer" or "--youtube");
 var paths = args.Where(arg => arg != preview).ToArray();
 var output = paths.FirstOrDefault() is { } outputPath
     ? Path.GetFullPath(outputPath)
@@ -135,12 +142,19 @@ if (preview == "--douyin-music")
     return;
 }
 
-if (preview is not null and not "--comments")
+string[] FailurePreviews =
+[
+    "--bilibili-failure", "--bilibili-video-unavailable", "--bilibili-login-required", "--bilibili-media-delivery",
+    "--douyin-failure", "--douyin-content-unavailable", "--douyin-login-required", "--douyin-media-delivery",
+    "--generic-media-delivery", "--heybox-failure", "--weixin-channels-failure",
+];
+
+ProviderFailureCardViewModel FailureModel(string failurePreview)
 {
-    var isDouyin = preview.StartsWith("--douyin-", StringComparison.Ordinal);
-    var unavailable = preview.EndsWith("-unavailable", StringComparison.Ordinal);
-    var loginRequired = preview.EndsWith("-login-required", StringComparison.Ordinal);
-    var otherProvider = preview switch
+    var isDouyin = failurePreview.StartsWith("--douyin-", StringComparison.Ordinal);
+    var unavailable = failurePreview.EndsWith("-unavailable", StringComparison.Ordinal);
+    var loginRequired = failurePreview.EndsWith("-login-required", StringComparison.Ordinal);
+    var otherProvider = failurePreview switch
     {
         "--generic-media-delivery" => "网易云音乐",
         "--heybox-failure" => "小黑盒",
@@ -148,8 +162,8 @@ if (preview is not null and not "--comments")
         _ => null,
     };
     var isGeneric = otherProvider is not null;
-    using var illustration = ProviderFailureCard.LoadIllustration(isDouyin, unavailable, loginRequired, isGeneric);
-    var model = preview.EndsWith("-media-delivery", StringComparison.Ordinal)
+    var illustration = ProviderFailureCard.LoadIllustration(isDouyin, unavailable, loginRequired, isGeneric);
+    return failurePreview.EndsWith("-media-delivery", StringComparison.Ordinal)
         ? new ProviderFailureCardViewModel(illustration, isDouyin, "媒体发送",
             isGeneric ? "音频投递失败" : "视频发送到QQ失败",
             isGeneric ? "音频已下载，但未能完成编码或发往QQ。" : "视频已准备好，但消息发送失败。",
@@ -170,7 +184,13 @@ if (preview is not null and not "--comments")
         _ => new ProviderFailureCardViewModel(illustration, false, "播放接口", "没有找到可用播放流",
             "已识别视频，但未获取到播放流。", "请在 B 站确认能否播放。"),
     };
-    RenderSingleCard(preview[2..], () => new ProviderFailureCard { DataContext = model });
+}
+
+if (preview is not null and not ("--comments" or "--youtube"))
+{
+    var model = FailureModel(preview);
+    using (model.Illustration)
+        RenderSingleCard(preview[2..], () => new ProviderFailureCard { DataContext = model });
     return;
 }
 
@@ -419,27 +439,160 @@ var forwardLong = new ForwardLongImageViewModel
     Platform = MediaCardPlatform.Douyin, Title = "抖音图文：敲虾真的太好吃了", Subtitle = "共 2 张图片 · 另有 1 个视频",
     Items = [new ForwardLongImageItem { Text = "土豆淀粉 + 轻轻敲，弹到飞起" }, new ForwardLongImageItem { Image = vertical }, new ForwardLongImageItem { Image = landscape }],
 };
-var columns = new Func<Control>[][]
+// ===== 抖音：音乐 / 图文（走线上渲染器的 CreateViewModel） =====
+var douyinRenderer = typeof(DouyinArticleDocument).Assembly.GetType("MyParser.Provider.Douyin.DouyinMediaCardRenderer", throwOnError: true)!;
+MediaCardViewModel DouyinCard(ParsedMedia media, Bitmap? cover, Bitmap? avatar) =>
+    (MediaCardViewModel)douyinRenderer.GetMethod("CreateViewModel", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [media, cover, avatar])!;
+var douyinMusic = DouyinCard(new ParsedMedia
 {
-    [() => new MediaCard { DataContext = biliVideo }, () => new MediaCard { DataContext = live }],
-    [() => new MediaCard { DataContext = bangumi }, () => new MediaCard { DataContext = douyin }],
-    [() => new MediaCard { DataContext = wxLand }, () => new HeyboxCard { DataContext = hbFull }],
-    [() => new CommentCard { DataContext = biliComments }, () => new NetEaseMusicCard { DataContext = music }],
-    [() => new CommentCard { DataContext = douyinComments }, () => new BiliDynamicCard { DataContext = dynamic }],
-    [() => new BiliArticleDocument { DataContext = biliArticle }],
-    [() => new HeyboxArticleDocument { DataContext = hbArticle }],
-    [() => new ForwardLongImage { DataContext = forwardLong }],
+    ProviderId = "douyin", ProviderName = "抖音", MediaId = "7301234567890123456", Kind = ParsedMediaKind.Track,
+    Title = "@小厨娘创作的原声", AuthorName = "小厨娘",
+    Assets = [new MediaAsset { Kind = MediaAssetKind.Audio, Url = "https://example.invalid/sound.mp3" }],
+    Attributes = new Dictionary<string, string>
+    {
+        ["music_is_original_sound"] = "true", ["duration_ms"] = "42000", ["music_album"] = "敲虾日记",
+        ["music_artists"] = "小厨娘", ["music_user_count"] = "12603", ["music_collect_count"] = "884", ["music_material_use_count"] = "37",
+    },
+}, albumArt, Avatar(32));
+var douyinGallery = DouyinCard(new ParsedMedia
+{
+    ProviderId = "douyin", ProviderName = "抖音", MediaId = "7309876543210987654", Kind = ParsedMediaKind.Gallery,
+    Title = "周末去山里露营，拍到了一整晚的星空", AuthorName = "山野日记", Tags = ["露营", "星空"],
+    Assets = Enumerable.Range(0, 6).Select(i => new MediaAsset { Kind = MediaAssetKind.Image, Url = $"https://example.invalid/{i}.jpg" }).ToArray(),
+    Attributes = new Dictionary<string, string>
+    {
+        ["create_time"] = DateTimeOffset.Now.AddDays(-1).ToUnixTimeSeconds().ToString(), ["likes"] = "58210", ["comments"] = "1204",
+        ["collects"] = "9932", ["shares"] = "2210", ["author_followers"] = "352000", ["author_region"] = "IP属地：云南",
+        ["music_title"] = "夏夜晚风", ["music_author"] = "某某乐队",
+    },
+}, landscape, Avatar(32));
+
+// ===== 抖音长文章（与线上一致：复用小黑盒文章模型，换抖音品牌） =====
+var douyinArticle = new HeyboxArticleDocumentViewModel
+{
+    BrandName = "抖音", FooterText = "抖音 · douyin", BrandIcon = MediaCardIcons.DouyinNote, KindText = "文章",
+    Cover = vertical, Avatar = Avatar(72), AuthorName = "小厨娘", MetaText = "2026-11-26 19:30 发布",
+    Title = "敲虾的完整做法：从挑虾到出锅的每一个细节", Topics = ["#美食", "#家常菜", "#教程"],
+    Stats = HeyboxCardViewModel.CreateStats(string.Empty, "126000", "8840", "3412"),
+    Blocks =
+    [
+        HeyboxArticleBlockViewModel.Paragraph("很多人问敲虾为什么会破，其实关键是淀粉和力度。这篇把每一步都拆开讲清楚。"),
+        HeyboxArticleBlockViewModel.Heading("一、挑虾", 2),
+        HeyboxArticleBlockViewModel.Paragraph("选个头均匀的鲜虾，去头去壳留尾巴，开背挑掉虾线。"),
+        HeyboxArticleBlockViewModel.Picture(landscape, "开背后的虾"),
+        HeyboxArticleBlockViewModel.Quote("提示：一定要用土豆淀粉，玉米淀粉也可以，但口感会差一点。"),
+    ],
+};
+
+// ===== X / Twitter =====
+var xCard = new XCardViewModel
+{
+    Cover = landscape, Avatar = Avatar(40), HasCover = true, ShowCoverPlaceholder = false, HasAvatar = true, ShowAvatarPlaceholder = false,
+    Verified = true, DisplayName = "Avalonia UI", ScreenName = "@AvaloniaUI", PublishTime = "2026-11-25 20:14", KindText = "图集", MediaPage = "1/4",
+    Description = "New release is out! Faster text layout, better headless rendering and a lot of bug fixes. 🎉",
+    ReplyCount = "128", RetweetCount = "1,024", LikeCount = "8.6万", ViewCount = "120万", SourceUrl = "x.com/AvaloniaUI/status/2108127977871733092",
+};
+var xCardBare = new XCardViewModel
+{
+    HasCover = false, ShowCoverPlaceholder = true, HasAvatar = false, ShowAvatarPlaceholder = true,
+    DisplayName = "路过的用户", ScreenName = "@someone", PublishTime = "2026-11-26 08:00", KindText = "推文", MediaPage = string.Empty,
+    Description = "一条没有图也没有头像的纯文字推文。", ReplyCount = "0", RetweetCount = "0", LikeCount = "3", ViewCount = "56",
+    SourceUrl = "x.com/someone/status/1",
+};
+
+// ===== 通用兜底卡片（没有专属渲染器的平台，internal，用反射构造） =====
+var pluginAssembly = typeof(CommentCard).Assembly;
+var genericCardType = pluginAssembly.GetType("Shirobot.Plugin.MyParser.Views.MediaCard", throwOnError: true)!;
+var genericModelType = pluginAssembly.GetType("Shirobot.Plugin.MyParser.Views.MediaCardViewModel", throwOnError: true)!;
+object GenericModel(Bitmap? cover, string provider, string kind, string title, string author, string description, string metadata)
+{
+    var model = Activator.CreateInstance(genericModelType)!;
+    foreach (var (name, value) in new (string, object?)[]
+             {
+                 ("Cover", cover), ("ProviderName", provider), ("KindName", kind), ("Title", title),
+                 ("Author", author), ("Description", description), ("Metadata", metadata),
+             })
+        genericModelType.GetProperty(name)!.SetValue(model, value);
+    return model;
+}
+Control GenericCard(object model)
+{
+    var card = (Control)Activator.CreateInstance(genericCardType)!;
+    card.DataContext = model;
+    return card;
+}
+var generic = GenericModel(landscape, "示例平台", "Video", "没有专属卡片的平台会用这张兜底卡", "某某作者",
+    "展示标题、作者、简介与部分属性。", "duration: 754  ·  views: 120000");
+var genericBare = GenericModel(null, "示例平台", "Other", "没有封面的内容", "", "", "");
+
+// ===== YouTube（Material Design 3，走线上渲染器的 CreateViewModel） =====
+var youTubeRenderer = typeof(YouTubeCard).Assembly.GetType("MyParser.Provider.YouTube.YouTubeMediaCardRenderer", throwOnError: true)!;
+YouTubeCardViewModel YouTube(ParsedMedia media, Bitmap? cover) =>
+    (YouTubeCardViewModel)youTubeRenderer.GetMethod("CreateViewModel", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [media, cover])!;
+var youTube = YouTube(new ParsedMedia
+{
+    ProviderId = "youtube", ProviderName = "YouTube", MediaId = "dQw4w9WgXcQ", Kind = ParsedMediaKind.Video,
+    Title = "Avalonia 12 发布会完整回放：新的文本排版引擎、无头渲染改进与迁移指南", AuthorName = "Avalonia UI",
+    Attributes = new Dictionary<string, string> { ["duration_seconds"] = "4350", ["likes"] = "86210", ["views"] = "1204355", ["video_quality"] = "2160p AV1", ["audio_quality"] = "160kbps AAC" },
+}, landscape);
+var youTubeBare = YouTube(new ParsedMedia
+{
+    ProviderId = "youtube", ProviderName = "YouTube", MediaId = "abcdefghijk", Kind = ParsedMediaKind.Video,
+    Title = "封面和频道信息都没拿到的视频", Attributes = new Dictionary<string, string> { ["video_quality"] = "1080p AV1" },
+}, null);
+
+if (preview == "--youtube")
+{
+    RenderSingleCard("youtube", () => new YouTubeCard { DataContext = youTube });
+    RenderSingleCard("youtube-bare", () => new YouTubeCard { DataContext = youTubeBare });
+    return;
+}
+
+// ===== 解析失败 / 发送失败卡片：每种一张 =====
+var failureModels = FailurePreviews.Select(FailureModel).ToArray();
+var failureColumns = failureModels.Chunk((failureModels.Length + 1) / 2)
+    .Select(chunk => chunk.Select(model => (Func<Control>)(() => new ProviderFailureCard { DataContext = model })).ToArray())
+    .ToArray();
+
+// 第一行：各平台主卡片与评论；第二行：边界情况、文章长图与失败卡片。
+var rows = new Func<Control>[][][]
+{
+    [
+        [() => new MediaCard { DataContext = biliVideo }, () => new MediaCard { DataContext = live }],
+        [() => new MediaCard { DataContext = bangumi }, () => new MediaCard { DataContext = douyin }],
+        [() => new MediaCard { DataContext = douyinGallery }, () => new MediaCard { DataContext = douyinMusic }],
+        [() => new MediaCard { DataContext = wxLand }, () => new MediaCard { DataContext = wxTall }],
+        [() => new HeyboxCard { DataContext = hbFull }, () => new HeyboxCard { DataContext = hbBare }],
+        [() => new NetEaseMusicCard { DataContext = music }, () => new NetEaseMusicCard { DataContext = musicEmpty }],
+        [() => new XCard { DataContext = xCard }, () => new XCard { DataContext = xCardBare }],
+        [() => new YouTubeCard { DataContext = youTube }, () => new YouTubeCard { DataContext = youTubeBare }],
+        [() => GenericCard(generic), () => GenericCard(genericBare)],
+        [() => new CommentCard { DataContext = biliComments }, () => new BiliDynamicCard { DataContext = dynamic }],
+        [() => new CommentCard { DataContext = douyinComments }],
+    ],
+    [
+        [() => new BiliArticleDocument { DataContext = biliArticle }],
+        [() => new HeyboxArticleDocument { DataContext = hbArticle }, () => new HeyboxArticleDocument { DataContext = hbArticleBare }],
+        [() => new DouyinArticleDocument { DataContext = douyinArticle }],
+        [() => new ForwardLongImage { DataContext = forwardLong }],
+        .. failureColumns,
+    ],
 };
 foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
 {
-    var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 24, Margin = new Thickness(24) };
-    foreach (var column in columns)
+    var sections = new StackPanel { Spacing = 48, Margin = new Thickness(24) };
+    foreach (var columns in rows)
     {
-        var stack = new StackPanel { Spacing = 24, VerticalAlignment = VerticalAlignment.Top };
-        foreach (var f in column) stack.Children.Add(f());
-        row.Children.Add(new ThemeVariantScope { RequestedThemeVariant = theme, Child = stack, VerticalAlignment = VerticalAlignment.Top });
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 24 };
+        foreach (var column in columns)
+        {
+            var stack = new StackPanel { Spacing = 24, VerticalAlignment = VerticalAlignment.Top };
+            foreach (var f in column) stack.Children.Add(f());
+            row.Children.Add(new ThemeVariantScope { RequestedThemeVariant = theme, Child = stack, VerticalAlignment = VerticalAlignment.Top });
+        }
+        sections.Children.Add(row);
     }
-    var root = new Border { Background = new SolidColorBrush(Color.Parse(theme == ThemeVariant.Light ? "#D9DCE1" : "#15171C")), Child = row };
+    var root = new Border { Background = new SolidColorBrush(Color.Parse(theme == ThemeVariant.Light ? "#D9DCE1" : "#15171C")), Child = sections };
     var window = new Window { Content = root, SizeToContent = SizeToContent.WidthAndHeight, FontFamily = fontFamily };
     window.Show();
     Dispatcher.UIThread.RunJobs();

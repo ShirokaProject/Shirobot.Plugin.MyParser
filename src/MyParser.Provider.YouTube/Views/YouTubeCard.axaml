@@ -1,0 +1,122 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:MyParser.Provider.YouTube.Views"
+             xmlns:brand="using:Shirobot.Plugin.MyParser.CardRendering"
+             x:Class="MyParser.Provider.YouTube.Views.YouTubeCard"
+             x:DataType="vm:YouTubeCardViewModel"
+             Width="320">
+
+    <Design.DataContext>
+        <vm:YouTubeCardViewModel />
+    </Design.DataContext>
+
+    <!-- Material Design 3：以 YouTube 红 #FF0000 为种子色生成的明暗两套色调 -->
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="Md3SurfaceContainerLow">#FFF0EE</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3SurfaceContainerHigh">#F6E4E1</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3SurfaceContainerHighest">#F1DEDB</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3OnSurface">#231918</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3OnSurfaceVariant">#534341</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3Primary">#C0000A</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3PrimaryContainer">#FFDAD5</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3OnPrimaryContainer">#410001</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3SecondaryContainer">#FFDAD5</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3OnSecondaryContainer">#2C1512</SolidColorBrush>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="Md3SurfaceContainerLow">#231918</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3SurfaceContainerHigh">#322826</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3SurfaceContainerHighest">#3D3231</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3OnSurface">#F1DFDC</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3OnSurfaceVariant">#D8C2BE</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3Primary">#FFB4AA</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3PrimaryContainer">#930005</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3OnPrimaryContainer">#FFDAD5</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3SecondaryContainer">#5D3F3B</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3OnSecondaryContainer">#FFDAD5</SolidColorBrush>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <!--
+        填充式卡片：封面铺满顶部；内容区是一块四角圆角的 surfaceContainerLow 面板，上沿压住封面、下沿压住底栏。
+        外层用底栏的 surfaceContainerHigh 打底，面板下方两个圆角露出的就是底栏色，与底栏圆弧衔接，不用线条。
+    -->
+    <StackPanel Background="{DynamicResource Md3SurfaceContainerHigh}">
+        <!-- 16:9 缩略图铺满宽度，下沿 20px 被内容面板盖住 -->
+        <Border Height="180" ClipToBounds="True" Background="{DynamicResource Md3SurfaceContainerHighest}">
+                <Grid>
+                    <Image Source="{Binding Cover}" Stretch="UniformToFill" IsVisible="{Binding HasCover}" />
+                    <Border IsVisible="{Binding !HasCover}" Width="56" Height="56" CornerRadius="16" Margin="0,0,0,20"
+                            Background="{DynamicResource Md3PrimaryContainer}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Path Data="M8 5v14l11-7z" Fill="{DynamicResource Md3OnPrimaryContainer}" Width="22" Height="22" Stretch="Uniform"
+                              HorizontalAlignment="Center" VerticalAlignment="Center" Margin="3,0,0,0" />
+                    </Border>
+                </Grid>
+        </Border>
+
+        <Border Margin="0,-20,0,0" CornerRadius="20" Background="{DynamicResource Md3SurfaceContainerLow}">
+        <StackPanel Spacing="12" Margin="12,16,12,16">
+            <!-- 标题（titleMedium） -->
+            <TextBlock Text="{Binding Title}" Margin="4,0" FontSize="15" LineHeight="21" FontWeight="SemiBold"
+                       Foreground="{DynamicResource Md3OnSurface}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+
+            <!-- 频道：首字母头像（primaryContainer） -->
+            <Grid IsVisible="{Binding HasChannel}" ColumnDefinitions="Auto,*" Margin="4,0">
+                <Border Width="34" Height="34" CornerRadius="17" Background="{DynamicResource Md3PrimaryContainer}">
+                    <TextBlock Text="{Binding ChannelInitial}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource Md3OnPrimaryContainer}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="1">
+                    <TextBlock Text="{Binding ChannelName}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Md3OnSurface}"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="YouTube 频道" FontSize="11" Foreground="{DynamicResource Md3OnSurfaceVariant}" />
+                </StackPanel>
+            </Grid>
+
+            <!-- 时长 / 点赞 / 播放：tonal 色块，无描边 -->
+            <ItemsControl IsVisible="{Binding HasChips}" ItemsSource="{Binding Chips}" Margin="4,0">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel ItemSpacing="6" LineSpacing="6" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:YouTubeCardChip">
+                        <Border CornerRadius="8" Padding="9,5,11,5" Background="{DynamicResource Md3SecondaryContainer}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <!-- 按 Material 的 24×24 网格整体缩放，保留图标自带的光学居中；按各自轮廓拉伸会让宽扁的图标偏小偏移 -->
+                                <Viewbox Width="15" Height="15" VerticalAlignment="Center">
+                                    <Canvas Width="24" Height="24">
+                                        <Path Data="{Binding Icon}" Fill="{DynamicResource Md3Primary}" />
+                                    </Canvas>
+                                </Viewbox>
+                                <TextBlock Text="{Binding Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Md3OnSecondaryContainer}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+        </Border>
+
+        <!-- 底栏色块：左 YouTube 标志，右署名 -->
+        <Grid ColumnDefinitions="*,Auto" Background="{DynamicResource Md3SurfaceContainerHigh}">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="16,10,0,10">
+                <Border Width="20" Height="14" CornerRadius="4" Background="#FF0000" VerticalAlignment="Center">
+                    <Path Data="M0 0 L7 4 L0 8 Z" Fill="#FFFFFF" Width="6" Height="7" Stretch="Fill"
+                          HorizontalAlignment="Center" VerticalAlignment="Center" Margin="1,0,0,0" />
+                </Border>
+                <TextBlock Text="YouTube" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Md3OnSurface}"
+                           VerticalAlignment="Center" />
+            </StackPanel>
+            <brand:CardBrandMark Grid.Column="1" TextSize="8" Opacity="0.8" Margin="8,8,16,8" VerticalAlignment="Center"
+                                 TextElement.Foreground="{DynamicResource Md3OnSurfaceVariant}" />
+        </Grid>
+    </StackPanel>
+</UserControl>
