@@ -105,6 +105,8 @@ if (args is ["--live-cookie-file", var cookiePath])
 
 if (args is ["--record", var inputAudio]) { await RecordEncodingVerification.RunAsync(inputAudio); return; }
 
+if (args is ["--sound-reply"]) { await SoundReplyVerification.RunAsync(); return; }
+
 if (args is ["--still-video", var cover, var audio, var output])
 {
     var assembly = typeof(DouyinParser).Assembly;

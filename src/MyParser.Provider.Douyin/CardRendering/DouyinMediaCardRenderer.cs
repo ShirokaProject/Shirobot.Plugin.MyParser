@@ -35,7 +35,7 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
                 avatar = await LoadImageAsync(avatarUrl, media, "avatar", cancellationToken, avatarSize: 32).ConfigureAwait(false);
             }
             var model = media.Kind == ParsedMediaKind.Track
-                ? CreateMusicViewModel(media, cover, avatar, context.Config.IsVideoDeliveryEnabled() || context.Config.IsVideoFileUploadEnabled())
+                ? CreateMusicViewModel(media, cover, avatar, !context.Config.DevelopmentMode)
                 : CreateViewModel(media, cover, avatar);
             return await context.HostServices.RenderCardUriAsync<MediaCard>(model, media.ProviderId, media.MediaId, cancellationToken).ConfigureAwait(false);
         }
@@ -136,7 +136,7 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
             Tags = [],
             Metrics = metrics,
             ExtraIcon = MediaCardIcons.Play,
-            ExtraText = allowMp4 && hasAudio && !string.IsNullOrWhiteSpace(media.CoverUrl) ? "回复 mp4 获取原声视频" : string.Empty,
+            ExtraText = allowMp4 && hasAudio && !string.IsNullOrWhiteSpace(media.CoverUrl) ? "群内回复 mp4 获取文件" : string.Empty,
         };
 
         void AddMetric(string icon, string label, string key)
