@@ -2,6 +2,7 @@
 // 输出 all-light.png / all-dark.png（默认在 Tests/CardPreview/out，已被 .gitignore 忽略）。
 // 抖音原声单卡：dotnet run --project Tests/CardPreview -- --douyin-music [输出目录] [音乐ID] [详情JSON] [封面] [头像]
 // B 站直播头像预览：--bilibili-live [输出目录] [封面] [头像] [头像框]
+// 评论卡页脚预览：--comment-footer [输出目录]
 // 默认使用仓库自带的演示图片（src/MyParser/Assets/Demo）。
 using Avalonia;
 using Avalonia.Controls;
@@ -27,7 +28,7 @@ var assets = Path.Combine(repo, "src", "MyParser", "Assets", "Demo");
 var preview = args.FirstOrDefault(arg => arg is "--bilibili-failure" or "--bilibili-video-unavailable"
     or "--douyin-failure" or "--douyin-content-unavailable" or "--bilibili-login-required" or "--douyin-login-required"
     or "--bilibili-media-delivery" or "--douyin-media-delivery" or "--generic-media-delivery"
-    or "--heybox-failure" or "--weixin-channels-failure" or "--douyin-music" or "--bilibili-live" or "--comments");
+    or "--heybox-failure" or "--weixin-channels-failure" or "--douyin-music" or "--bilibili-live" or "--comments" or "--comment-footer");
 var paths = args.Where(arg => arg != preview).ToArray();
 var output = paths.FirstOrDefault() is { } outputPath
     ? Path.GetFullPath(outputPath)
@@ -35,6 +36,36 @@ var output = paths.FirstOrDefault() is { } outputPath
 Directory.CreateDirectory(output);
 AppBuilder.Configure<App>().UseSkia().UseHarfBuzz().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
 var fontFamily = new FontFamily(OperatingSystem.IsMacOS() ? "PingFang SC" : OperatingSystem.IsWindows() ? "Microsoft YaHei" : "Noto Sans CJK SC");
+
+if (preview == "--comment-footer")
+{
+    var model = new CommentCardViewModel
+    {
+        Platform = MediaCardPlatform.Douyin, SourceMeta = "共 41 条评论", HasGif = true, HasMoreComments = true,
+        Comments = [new CommentCardItem { UserName = "示例用户", Message = "这是一条评论。", ShowDivider = false }],
+    };
+    foreach (var width in new[] { 320, 145 })
+    {
+        RenderSingleCard($"comment-footer-{width}", () => new CommentCard { Width = width, DataContext = model },
+            useHostScaling: true, verifyLayout: card =>
+            {
+                var hint = card.FindControl<TextBlock>("ActionHint")!;
+                var summary = card.FindControl<TextBlock>("CommentSummary")!;
+                foreach (var (label, expected) in new[] { (hint, model.ActionHintText), (summary, model.FooterText) })
+                {
+                    if (!label.IsVisible || label.Text != expected || label.Bounds.Width <= 0 ||
+                        label.TranslatePoint(default, card) is not { } origin ||
+                        origin.X < 0 || origin.X + label.Bounds.Width > card.Bounds.Width + 0.5 ||
+                        label.TextLayout.TextLines.Any(line => line.Width > label.Bounds.Width + 0.5))
+                        throw new InvalidOperationException($"Comment footer text does not fit at width {width}.");
+                }
+                var lineCount = hint.TextLayout.TextLines.Count;
+                if (width == 145 ? lineCount < 2 : lineCount != 1)
+                    throw new InvalidOperationException($"Comment footer hint has {lineCount} lines at width {width}.");
+            });
+    }
+    return;
+}
 
 if (preview == "--bilibili-live")
 {
@@ -118,7 +149,8 @@ if (preview is not null and not "--comments")
     return;
 }
 
-void RenderSingleCard(string fileName, Func<UserControl> createCard, bool useHostScaling = false)
+void RenderSingleCard(string fileName, Func<UserControl> createCard, bool useHostScaling = false,
+    Action<UserControl>? verifyLayout = null)
 {
     foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
     {
@@ -135,6 +167,7 @@ void RenderSingleCard(string fileName, Func<UserControl> createCard, bool useHos
         Dispatcher.UIThread.RunJobs();
         root.Measure(Size.Infinity);
         root.Arrange(new Rect(root.DesiredSize));
+        verifyLayout?.Invoke(card);
         var size = root.Bounds.Size;
         var pixels = new PixelSize((int)Math.Ceiling(size.Width * 2), (int)Math.Ceiling(size.Height * 2));
         if (useHostScaling)

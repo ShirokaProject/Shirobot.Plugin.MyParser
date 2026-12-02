@@ -19,7 +19,7 @@ public sealed class CommentCardViewModel
     public bool IsDouyin => Platform.IsDouyin;
     public IBrush AccentGradient => Platform.CreateGradient(1, 1);
     public IBrush AccentSoftGradient => Platform.CreateGradient(0.13, 0.13);
-    public IBrush AccentTintGradient => Platform.CreateGradient(0.22, 0.16);
+    public IBrush AccentTintGradient => Platform.CreateGradient(0.10, 0.06);
     public IBrush PrimaryBrush => new SolidColorBrush(Platform.Primary);
 
     /// <summary>作品封面：用作氛围底和标题旁的缩略图。</summary>
