@@ -7,7 +7,7 @@ using Shirobot.Plugin.MyParser.Parsing;
 using MyParser.Provider.Douyin.Parsing;
 namespace MyParser.Provider.Douyin.Parsing;
 
-public sealed class DouyinParseProvider(DouyinParser parser) : IParseProviderWithParser, IProviderPriority, IProviderCommentPaginator, IDisposable
+public sealed class DouyinParseProvider(DouyinParser parser) : IIncomingMessageParseProvider, IProviderParseTextMatcher, IParseProviderWithParser, IProviderPriority, IProviderCommentPaginator, IDisposable
 {
     public DouyinParser Parser { get; } = parser;
     public object ParserObject => Parser;
@@ -16,7 +16,23 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IParseProviderWit
     public string Name => "抖音";
     public int Priority => 10;
 
-    public bool CanHandle(string text) => DouyinParser.ContainsDouyinUrl(text);
+    public bool CanHandle(string text) => DouyinParser.ContainsDouyinUrl(text) || DouyinShareCommandExtractor.ContainsShareCommand(text);
+
+    public string? ExtractParseText(MessageEvent message)
+    {
+        var text = string.Concat(message.Segments.OfType<TextSegment>().Select(segment => segment.Text));
+        return DouyinShareCommandExtractor.ExtractShareCommand(text);
+    }
+
+    public string? TryNormalizeParseText(string text, ProviderParseTextContext context)
+    {
+        if (context.IsUrlLike)
+        {
+            return text;
+        }
+
+        return DouyinShareCommandExtractor.ExtractShareCommand(text);
+    }
 
     public async Task<ParsedMedia> ParseAsync(string text, CancellationToken cancellationToken = default)
     {
@@ -46,6 +62,7 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IParseProviderWit
             ["comment_cursor"] = result.CommentNextCursor.ToString(),
             ["comment_has_more"] = result.CommentHasMore.ToString(),
             ["is_gallery"] = result.IsGallery.ToString(),
+            ["is_article"] = result.IsArticle.ToString(),
             ["author_id"] = result.AuthorId ?? string.Empty,
         };
         for (var index = 0; index < result.Images.Count; index++)
@@ -55,6 +72,31 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IParseProviderWit
                 attributes[$"gallery_live_photo_{index}"] = result.Images[index].LivePhotoUrl!;
         }
 
+        var articleAssets = result.ArticleBlocks
+            .Where(block => block.Type == DouyinArticleBlockType.Image && !string.IsNullOrWhiteSpace(block.Url))
+            .Select(block => new MediaAsset
+            {
+                Kind = MediaAssetKind.Image,
+                Url = block.Url!,
+                Referer = result.SourceUrl,
+                RequestHeaders = CreateMediaHeaders(result.SourceUrl),
+            });
+
+        var articleContent = result.ArticleBlocks.Select(block => new MediaContentBlock
+        {
+            Kind = block.Type switch
+            {
+                DouyinArticleBlockType.Image => MediaContentKind.Image,
+                DouyinArticleBlockType.Heading => MediaContentKind.Heading,
+                DouyinArticleBlockType.Quote => MediaContentKind.Quote,
+                _ => MediaContentKind.Text,
+            },
+            Text = block.Text ?? string.Empty,
+            Url = block.Url ?? string.Empty,
+            Caption = block.Caption ?? string.Empty,
+            Level = block.HeadingLevel,
+        });
+
         return new ParsedMedia
         {
             ProviderId = Id,
@@ -62,37 +104,41 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IParseProviderWit
             MediaId = result.AwemeId,
             SourceUrl = result.SourceUrl,
             Title = result.Title,
+            Description = result.Description,
             AuthorName = result.AuthorName,
             AuthorId = result.AuthorId,
             CoverUrl = result.CoverUrl,
             MusicUrl = result.MusicUrl,
             Tags = result.Tags,
-            Kind = result.IsGallery ? ParsedMediaKind.Gallery : result.IsVideo ? ParsedMediaKind.Video : ParsedMediaKind.Other,
-            Assets = result.Qualities.Select(quality => new MediaAsset
-                { Kind = MediaAssetKind.Video, Url = quality.Url, Label = quality.Label, Referer = result.SourceUrl, CacheKey = $"douyin:{result.AwemeId}:{quality.GearName}:{quality.Ratio}:{quality.Codec}", QualityId = quality.BitRate, Width = quality.Width, Height = quality.Height, FrameRate = quality.Fps, Codec = quality.Codec, FileNamePrefix = "douyin", RequestHeaders = CreateMediaHeaders(result.SourceUrl) })
-                .Concat(result.Images.Select(image => new MediaAsset
-                {
-                    Kind = MediaAssetKind.Image,
-                    Url = image.Url,
-                    Referer = result.SourceUrl,
-                    RequestHeaders = CreateMediaHeaders(result.SourceUrl),
-                }))
-                .Concat(result.IsGallery && !string.IsNullOrWhiteSpace(result.MusicUrl)
-                    ? [new MediaAsset
+            Kind = result.IsArticle ? ParsedMediaKind.Article : result.IsGallery ? ParsedMediaKind.Gallery : result.IsVideo ? ParsedMediaKind.Video : ParsedMediaKind.Other,
+            Assets = result.IsArticle
+                ? articleAssets.ToArray()
+                : result.Qualities.Select(quality => new MediaAsset
+                    { Kind = MediaAssetKind.Video, Url = quality.Url, Label = quality.Label, Referer = result.SourceUrl, CacheKey = $"douyin:{result.AwemeId}:{quality.GearName}:{quality.Ratio}:{quality.Codec}", QualityId = quality.BitRate, Width = quality.Width, Height = quality.Height, FrameRate = quality.Fps, Codec = quality.Codec, FileNamePrefix = "douyin", RequestHeaders = CreateMediaHeaders(result.SourceUrl) })
+                    .Concat(result.Images.Select(image => new MediaAsset
                     {
-                        Kind = MediaAssetKind.Audio,
-                        Url = result.MusicUrl,
-                        Label = result.MusicTitle,
-                        FileExtension = "mp3",
-                        CacheKey = $"douyin:{result.AwemeId}:gallery-music",
-                        FileNamePrefix = "douyin-gallery-music",
-
+                        Kind = MediaAssetKind.Image,
+                        Url = image.Url,
+                        Referer = result.SourceUrl,
                         RequestHeaders = CreateMediaHeaders(result.SourceUrl),
-                    }]
-                    : [])
-                .ToArray(),
+                    }))
+                    .Concat(result.IsGallery && !string.IsNullOrWhiteSpace(result.MusicUrl)
+                        ? [new MediaAsset
+                        {
+                            Kind = MediaAssetKind.Audio,
+                            Url = result.MusicUrl,
+                            Label = result.MusicTitle,
+                            FileExtension = "mp3",
+                            CacheKey = $"douyin:{result.AwemeId}:gallery-music",
+                            FileNamePrefix = "douyin-gallery-music",
+
+                            RequestHeaders = CreateMediaHeaders(result.SourceUrl),
+                        }]
+                        : [])
+                    .ToArray(),
             Attributes = attributes,
-            Content = result.Comments.Select(comment => ToCommentBlock(comment, "comment"))
+            Content = articleContent
+                .Concat(result.Comments.Select(comment => ToCommentBlock(comment, "comment")))
                 .Concat(result.OverflowComments.Select(comment => ToCommentBlock(comment, "comment_overflow")))
                 .ToArray(),
         };

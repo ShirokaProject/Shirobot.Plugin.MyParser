@@ -88,8 +88,8 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                 || string.IsNullOrWhiteSpace(media.Attributes.GetValueOrDefault("gallery_live_photo_0")));
         var coverEnabled = Config.IsCoverEnabled(media.ProviderId) && !singlePictureGallery;
         string? coverMessageId = null;
-        // 小黑盒文章在只能走长图的平台上，长图本身就是完整文章，不再额外发封面卡片。
-        if (coverEnabled && !(media.ProviderId == "heybox" && media.Kind == ParsedMediaKind.Article
+        // 长文章在只能走长图的平台上，长图本身就是完整文章，不再额外发封面卡片。
+        if (coverEnabled && !(media.ProviderId is ("heybox" or "douyin") && media.Kind == ParsedMediaKind.Article
                               && ForwardSender.PredictLevel(message) >= ForwardDeliveryLevel.LongImage))
         {
             coverMessageId = await SendCoverAsync(message, media, cancellationToken, audioDownload).ConfigureAwait(false);
@@ -146,7 +146,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                     succeeded = await SendTrackAsync(message, media, cancellationToken, preparedDownload: audioDownload, preparedRecords: recordPreparation).ConfigureAwait(false);
                     break;
                 case ParsedMediaKind.Article:
-                    if (media.ProviderId == "heybox")
+                    if (media.ProviderId is "heybox" or "douyin")
                         await SendArticleForwardAsync(message, media, cancellationToken).ConfigureAwait(false);
                     else if (media.ProviderId != "bilibili-article" || !coverSent)
                         await SendContentAsync(message, media, cancellationToken).ConfigureAwait(false);
@@ -949,13 +949,14 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         var content = nodes.Where(node => node.Segments.Count > 0).ToArray();
         if (content.Length == 0) return;
         cancellationToken.ThrowIfCancellationRequested();
-        var title = string.IsNullOrWhiteSpace(media.Title) ? "小黑盒文章" : TextPreviewFormatter.TrimLine(media.Title, 48);
+        var defaultArticleTitle = media.ProviderId == "douyin" ? "抖音文章" : "小黑盒文章";
+        var title = string.IsNullOrWhiteSpace(media.Title) ? defaultArticleTitle : TextPreviewFormatter.TrimLine(media.Title, 48);
         var preview = media.Content.Where(block => !string.IsNullOrWhiteSpace(block.Text)).Take(3)
             .Select(block => TextPreviewFormatter.TrimLine(block.Text!, 48)).ToArray();
         // 不支持合并转发、也不能一条发多图的平台，第 3 级用文章长图（含正文排版），比通用长图好看。
         await ForwardSender.SendAsync(message, new ForwardPackage(content, title)
         {
-            Preview = preview, Summary = $"共 {content.Length} 条", Prompt = "小黑盒文章",
+            Preview = preview, Summary = $"共 {content.Length} 条", Prompt = defaultArticleTitle,
             ProviderId = media.ProviderId, MediaId = media.MediaId,
             RenderLongImageAsync = token => CardRenderer is null
                 ? Task.FromResult<string?>(null)

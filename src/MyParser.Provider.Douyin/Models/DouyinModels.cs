@@ -6,6 +6,7 @@ public sealed record DouyinParseResult
     public bool IsIgnored { get; init; }
     public string? SourceUrl { get; init; }
     public string? Title { get; init; }
+    public string? Description { get; init; }
     public string? AuthorName { get; init; }
     public string? AuthorId { get; init; }
     public string? AuthorAvatarUrl { get; init; }
@@ -31,12 +32,14 @@ public sealed record DouyinParseResult
     public List<string> Tags { get; init; } = [];
     public List<DouyinVideoQuality> Qualities { get; init; } = [];
     public List<DouyinImageInfo> Images { get; init; } = [];
+    public List<DouyinArticleBlock> ArticleBlocks { get; init; } = [];
     public List<DouyinCommentInfo> Comments { get; init; } = [];
     public List<DouyinCommentInfo> OverflowComments { get; init; } = [];
     public long CommentNextCursor { get; init; }
     public bool CommentHasMore { get; init; }
-    public bool IsGallery => Images.Count > 0;
-    public bool IsVideo => !string.IsNullOrWhiteSpace(VideoUrl);
+    public bool IsArticle => ArticleBlocks.Count > 0;
+    public bool IsGallery => !IsArticle && Images.Count > 0;
+    public bool IsVideo => !IsArticle && !string.IsNullOrWhiteSpace(VideoUrl);
 
     public static DouyinParseResult IgnoredLive(string sourceUrl) => new()
     {
@@ -111,4 +114,21 @@ public class DouyinParseException(string message) : Exception(message), IProvide
 public sealed class DouyinUnsupportedWorkTypeException(string message) : DouyinParseException(message)
 {
     public override ProviderFailureKind FailureKind => ProviderFailureKind.UnsupportedContent;
+}
+
+public enum DouyinArticleBlockType
+{
+    Text,
+    Heading,
+    Quote,
+    Image,
+}
+
+public sealed record DouyinArticleBlock
+{
+    public DouyinArticleBlockType Type { get; init; }
+    public string? Text { get; init; }
+    public string? Url { get; init; }
+    public string? Caption { get; init; }
+    public int HeadingLevel { get; init; }
 }
