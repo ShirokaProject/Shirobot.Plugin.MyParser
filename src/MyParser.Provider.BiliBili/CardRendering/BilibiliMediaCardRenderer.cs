@@ -62,6 +62,8 @@ internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext contex
 
     /// <summary>头像框按 B 站官方比例显示为头像（32）的 1.75 倍。</summary>
     private const double PendantSize = 56;
+    // 直播头像框会按装饰范围二次缩放，保留 2 倍采样余量给最终渲染。
+    private const double LiveAvatarDecodeDpi = AvatarBitmapResizer.DefaultDpi * 2;
 
     private async Task<string?> RenderCommentsAsync(ParsedMedia media, CancellationToken cancellationToken)
     {
@@ -165,11 +167,12 @@ internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext contex
         return metrics;
     }
 
-    private async Task<Bitmap?> LoadOptionalImageAsync(string? url, ParsedMedia media, string name, CancellationToken cancellationToken, double avatarSize = 0)
+    private async Task<Bitmap?> LoadOptionalImageAsync(string? url, ParsedMedia media, string name, CancellationToken cancellationToken,
+        double avatarSize = 0, double avatarDpi = AvatarBitmapResizer.DefaultDpi)
     {
         try
         {
-            return await LoadImageAsync(url, media, name, cancellationToken, avatarSize).ConfigureAwait(false);
+            return await LoadImageAsync(url, media, name, cancellationToken, avatarSize, avatarDpi).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex)
@@ -285,19 +288,15 @@ internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext contex
         if (live && DateTimeOffset.TryParse(Value(media, "live_start"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var start))
             meta.Add(start.ToOffset(TimeSpan.FromHours(8)).ToString("MM-dd HH:mm", CultureInfo.InvariantCulture) + " 开播");
 
-        // 未开播只剩「看过」一项，单独占一整栏太空，改为放进元信息行，不显示数据栏。
-        var watched = FormatCount(Value(media, "watched_count"));
         var metrics = new List<MediaCardMetric>();
-        if (live)
-        {
-            metrics.Add(new(MediaCardIcons.Play, "看过", watched));
-            metrics.Add(new(MediaCardIcons.Fire, "高能用户", FormatCount(Value(media, "audience_count"))));
-            metrics.Add(new(MediaCardIcons.Clock, "已播", string.IsNullOrWhiteSpace(duration) ? "--" : duration));
-        }
-        else if (watched != "--")
-        {
-            meta.Add(watched + "人看过");
-        }
+        var audience = FormatCount(Value(media, "audience_count"));
+        var guards = FormatCount(Value(media, "guard_count"));
+        if (live && audience != "--")
+            metrics.Add(new(MediaCardIcons.Fire, "房间观众", audience));
+        if (guards != "--")
+            metrics.Add(new(MediaCardIcons.Star, "大航海", guards));
+        if (live && !string.IsNullOrWhiteSpace(duration))
+            metrics.Add(new(MediaCardIcons.Clock, "已播", duration));
 
         return new MediaCardViewModel
         {
@@ -321,8 +320,10 @@ internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext contex
     private async Task<string> RenderLiveAsync(ParsedMedia media, CancellationToken cancellationToken)
     {
         var coverTask = LoadOptionalImageAsync(media.CoverUrl, media, "live_cover", cancellationToken);
-        var avatarTask = LoadOptionalImageAsync(Value(media, "anchor_avatar_url"), media, "live_avatar", cancellationToken, avatarSize: 32);
-        var pendantTask = LoadOptionalImageAsync(Value(media, "anchor_pendant_url"), media, "live_pendant", cancellationToken, avatarSize: PendantSize);
+        var avatarTask = LoadOptionalImageAsync(Value(media, "anchor_avatar_url"), media, "live_avatar", cancellationToken,
+            avatarSize: 32, avatarDpi: LiveAvatarDecodeDpi);
+        var pendantTask = LoadOptionalImageAsync(Value(media, "anchor_pendant_url"), media, "live_pendant", cancellationToken,
+            avatarSize: PendantSize, avatarDpi: LiveAvatarDecodeDpi);
         try
         {
             await Task.WhenAll(coverTask, avatarTask, pendantTask).ConfigureAwait(false);
@@ -419,15 +420,16 @@ internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext contex
         }
     }
 
-    private async Task<Bitmap?> LoadImageAsync(string? url, ParsedMedia media, string suffix, CancellationToken cancellationToken, double avatarSize = 0)
+    private async Task<Bitmap?> LoadImageAsync(string? url, ParsedMedia media, string suffix, CancellationToken cancellationToken,
+        double avatarSize = 0, double avatarDpi = AvatarBitmapResizer.DefaultDpi)
     {
         if (string.IsNullOrWhiteSpace(url)) return null;
         var image = await context.HostServices.BuildProviderImageAsync(new ProviderImageBuildRequest(
             media.ProviderName, url, media.SourceUrl, $"bilibili_{media.MediaId}_{suffix}", PersistLocalFile: true), cancellationToken).ConfigureAwait(false);
         if (avatarSize > 0)
             return !string.IsNullOrWhiteSpace(image.LocalPath)
-                ? AvatarBitmapResizer.DecodeFile(image.LocalPath, avatarSize)
-                : AvatarBitmapResizer.DecodeBase64(image.Uri, avatarSize);
+                ? AvatarBitmapResizer.DecodeFile(image.LocalPath, avatarSize, avatarDpi)
+                : AvatarBitmapResizer.DecodeBase64(image.Uri, avatarSize, avatarDpi);
         return !string.IsNullOrWhiteSpace(image.LocalPath)
             ? context.HostServices.DecodeImageFileForRender(image.LocalPath)
             : context.HostServices.DecodeBase64ImageForRender(image.Uri);

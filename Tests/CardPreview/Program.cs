@@ -1,6 +1,7 @@
 // 一键渲染全部卡片预览：dotnet run --project Tests/CardPreview [输出目录]
 // 输出 all-light.png / all-dark.png（默认在 Tests/CardPreview/out，已被 .gitignore 忽略）。
 // 抖音原声单卡：dotnet run --project Tests/CardPreview -- --douyin-music [输出目录] [音乐ID] [详情JSON] [封面] [头像]
+// B 站直播头像预览：--bilibili-live [输出目录] [封面] [头像] [头像框]
 // 默认使用仓库自带的演示图片（src/MyParser/Assets/Demo）。
 using Avalonia;
 using Avalonia.Controls;
@@ -26,7 +27,7 @@ var assets = Path.Combine(repo, "src", "MyParser", "Assets", "Demo");
 var preview = args.FirstOrDefault(arg => arg is "--bilibili-failure" or "--bilibili-video-unavailable"
     or "--douyin-failure" or "--douyin-content-unavailable" or "--bilibili-login-required" or "--douyin-login-required"
     or "--bilibili-media-delivery" or "--douyin-media-delivery" or "--generic-media-delivery"
-    or "--heybox-failure" or "--weixin-channels-failure" or "--douyin-music" or "--comments");
+    or "--heybox-failure" or "--weixin-channels-failure" or "--douyin-music" or "--bilibili-live" or "--comments");
 var paths = args.Where(arg => arg != preview).ToArray();
 var output = paths.FirstOrDefault() is { } outputPath
     ? Path.GetFullPath(outputPath)
@@ -34,6 +35,29 @@ var output = paths.FirstOrDefault() is { } outputPath
 Directory.CreateDirectory(output);
 AppBuilder.Configure<App>().UseSkia().UseHarfBuzz().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
 var fontFamily = new FontFamily(OperatingSystem.IsMacOS() ? "PingFang SC" : OperatingSystem.IsWindows() ? "Microsoft YaHei" : "Noto Sans CJK SC");
+
+if (preview == "--bilibili-live")
+{
+    if (paths.Length != 4)
+        throw new ArgumentException("用法：--bilibili-live [输出目录] [封面] [头像] [头像框]");
+    using var cover = new Bitmap(paths[1]);
+    using var avatar = AvatarBitmapResizer.DecodeFile(paths[2], 32, AvatarBitmapResizer.DefaultDpi * 2);
+    using var pendant = AvatarBitmapResizer.DecodeFile(paths[3], 56, AvatarBitmapResizer.DefaultDpi * 2);
+    var media = new ParsedMedia
+    {
+        ProviderId = "bilibili-live", ProviderName = "Bilibili", MediaId = "123456", Kind = ParsedMediaKind.Live,
+        Title = "直播预览", AuthorName = "主播",
+        Attributes = new Dictionary<string, string>
+        {
+            ["room_id"] = "123456", ["live_status"] = "1", ["audience_count"] = "1234", ["guard_count"] = "398", ["duration"] = "01:50:00",
+        },
+    };
+    var liveRenderer = typeof(MediaCard).Assembly.GetType("MyParser.Provider.BiliBili.BilibiliMediaCardRenderer", true)!;
+    var model = liveRenderer.GetMethod("CreateLiveViewModel", BindingFlags.NonPublic | BindingFlags.Static)!
+        .Invoke(null, [media, cover, avatar, pendant]);
+    RenderSingleCard("bilibili-live", () => new MediaCard { DataContext = model }, useHostScaling: true);
+    return;
+}
 
 if (preview == "--douyin-music")
 {
@@ -94,22 +118,45 @@ if (preview is not null and not "--comments")
     return;
 }
 
-void RenderSingleCard(string fileName, Func<UserControl> createCard)
+void RenderSingleCard(string fileName, Func<UserControl> createCard, bool useHostScaling = false)
 {
     foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
     {
         var card = createCard();
         card.FontFamily = fontFamily;
         var root = new ThemeVariantScope { RequestedThemeVariant = theme, Child = card };
-        var window = new Window { Content = root, SizeToContent = SizeToContent.WidthAndHeight };
+        var host = new Grid { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        var viewbox = new Viewbox { Stretch = Stretch.Fill, Child = host };
+        if (useHostScaling) host.Children.Add(root);
+        var window = useHostScaling
+            ? new Window { Content = viewbox, Width = 1, Height = 1 }
+            : new Window { Content = root, SizeToContent = SizeToContent.WidthAndHeight };
         window.Show();
         Dispatcher.UIThread.RunJobs();
         root.Measure(Size.Infinity);
         root.Arrange(new Rect(root.DesiredSize));
         var size = root.Bounds.Size;
-        using var bitmap = new RenderTargetBitmap(
-            new PixelSize((int)Math.Ceiling(size.Width * 2), (int)Math.Ceiling(size.Height * 2)), new Vector(192, 192));
-        bitmap.Render(root);
+        var pixels = new PixelSize((int)Math.Ceiling(size.Width * 2), (int)Math.Ceiling(size.Height * 2));
+        if (useHostScaling)
+        {
+            card.Width = host.Width = size.Width;
+            card.Height = host.Height = size.Height;
+            window.Width = size.Width;
+            window.Height = size.Height;
+            host.Measure(size);
+            host.Arrange(new Rect(size));
+            window.Measure(size);
+            window.Arrange(new Rect(size));
+            window.UpdateLayout();
+            viewbox.Width = window.Width = pixels.Width;
+            viewbox.Height = window.Height = pixels.Height;
+            var target = new Size(pixels.Width, pixels.Height);
+            viewbox.Measure(target);
+            viewbox.Arrange(new Rect(target));
+            window.UpdateLayout();
+        }
+        using var bitmap = new RenderTargetBitmap(pixels, useHostScaling ? new Vector(96, 96) : new Vector(192, 192));
+        bitmap.Render(useHostScaling ? viewbox : root);
         var file = Path.Combine(output, $"{fileName}-{(theme == ThemeVariant.Light ? "light" : "dark")}.png");
         bitmap.Save(file);
         Console.WriteLine($"{file} {size}");

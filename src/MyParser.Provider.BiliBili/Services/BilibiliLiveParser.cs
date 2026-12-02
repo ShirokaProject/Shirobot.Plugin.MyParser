@@ -1,16 +1,21 @@
 using System.Net;
+using System.Globalization;
 using System.Text.Json;
 using MyParser.Provider.BiliBili.Infrastructure;
 using MyParser.Provider.BiliBili.Models;
 using MyParser.Provider.BiliBili.Parsing;
+using ShiroBot.SDK.Abstractions;
 
 namespace MyParser.Provider.BiliBili.Services;
 
 public sealed class BilibiliLiveParser(HttpClient http, PluginConfig? config = null)
 {
     private const string RoomInitApi = "https://api.live.bilibili.com/room/v1/Room/room_init";
-    private const string RoomInfoApi = "https://api.live.bilibili.com/xlive/web-room/v1/index/getInfoByRoom";
+    private const string RoomInfoApi = "https://api.live.bilibili.com/room/v1/Room/get_info";
+    private const string AnchorInfoApi = "https://api.live.bilibili.com/live_user/v1/UserInfo/get_anchor_in_room";
     private const string RoomPlayInfoApi = "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo";
+    private const string AudienceApi = "https://api.live.bilibili.com/xlive/general-interface/v1/rank/getOnlineGoldRank";
+    private const string GuardApi = "https://api.live.bilibili.com/xlive/app-room/v2/guardTab/topList";
 
     public async Task<BilibiliLiveParseResult> ParseAsync(string text, CancellationToken cancellationToken = default)
     {
@@ -30,17 +35,11 @@ public sealed class BilibiliLiveParser(HttpClient http, PluginConfig? config = n
 
         var liveStatus = roomData.GetInt32OrDefault("live_status");
         var anchorUid = roomData.GetInt64OrDefault("uid");
-        var pendantTask = GetAnchorPendantAsync(anchorUid, realRoomId, cancellationToken);
-        JsonElement? infoData = null;
-        try
-        {
-            using var infoJson = await GetJsonDocumentAsync(RoomInfoApi, new Dictionary<string, string> { ["room_id"] = realRoomId }, $"https://live.bilibili.com/{realRoomId}", cancellationToken);
-            infoData = infoJson.RootElement.GetPropertyOrDefault("data")?.Clone();
-        }
-        catch
-        {
-            // getRoomPlayInfo is enough for playback; room info/cover is best-effort.
-        }
+        var referer = $"https://live.bilibili.com/{realRoomId}";
+        using var infoJson = await GetJsonDocumentAsync(RoomInfoApi, new Dictionary<string, string> { ["room_id"] = realRoomId }, referer, cancellationToken);
+        var infoRoom = infoJson.RootElement.GetPropertyOrDefault("data") ?? throw new BilibiliParseException("B站直播 get_info 接口未返回 data。");
+        using var anchorJson = await GetJsonDocumentAsync(AnchorInfoApi, new Dictionary<string, string> { ["roomid"] = realRoomId }, referer, cancellationToken);
+        var anchorInfo = anchorJson.RootElement.GetPropertyOrDefault("data")?.GetPropertyOrDefault("info");
 
         using var playJson = await GetJsonDocumentAsync(RoomPlayInfoApi, new Dictionary<string, string>
         {
@@ -54,23 +53,30 @@ public sealed class BilibiliLiveParser(HttpClient http, PluginConfig? config = n
             ["codec"] = "0,1,2",
             ["dolby"] = "5",
             ["panorama"] = "1",
-        }, $"https://live.bilibili.com/{realRoomId}", cancellationToken);
+        }, referer, cancellationToken);
 
         var data = playJson.RootElement.GetPropertyOrDefault("data") ?? throw new BilibiliParseException("B站直播播放接口未返回 data。");
-        var playRoomInfo = data.GetPropertyOrDefault("room_info");
-        var infoRoomInfo = infoData?.GetPropertyOrDefault("room_info");
-        var anchorInfo = infoData?.GetPropertyOrDefault("anchor_info")?.GetPropertyOrDefault("base_info");
         var streams = ParseStreams(data);
         if (config?.BilibiliBlockPcdn ?? true)
         {
             streams = streams.OrderBy(stream => BilibiliCdnPolicy.IsPcdnUrl(stream.Url)).ToList();
         }
-        var watchedShow = infoData?.GetPropertyOrDefault("watched_show");
-        var audienceEntry = infoData?
-            .GetPropertyOrDefault("room_rank_info")
-            ?.GetPropertyOrDefault("user_rank_entry")
-            ?.GetPropertyOrDefault("user_contribution_rank_entry");
-        var liveStartTs = Math.Max(infoRoomInfo?.GetInt64OrDefault("live_start_time") ?? 0, roomData.GetInt64OrDefault("live_time"));
+        if (anchorUid <= 0) anchorUid = infoRoom.GetInt64OrDefault("uid");
+        var pendant = GetAnchorPendantAsync(anchorUid, realRoomId, cancellationToken);
+        var audience = liveStatus == 1 ? GetCountAsync(AudienceApi, "房间观众", "roomId", "pageSize", "onlineNum",
+            anchorUid, realRoomId, cancellationToken) : Task.FromResult<long?>(null);
+        var guards = GetCountAsync(GuardApi, "大航海", "roomid", "page_size", "num",
+            anchorUid, realRoomId, cancellationToken);
+        await Task.WhenAll((Task)pendant, audience, guards).ConfigureAwait(false);
+        return BuildResult(roomId, realRoomId, liveStatus, roomData, infoRoom, anchorInfo,
+            await pendant, await audience, await guards, streams);
+    }
+
+    private static BilibiliLiveParseResult BuildResult(string roomId, string realRoomId, int liveStatus,
+        JsonElement roomData, JsonElement infoRoom, JsonElement? anchorInfo, string? pendant,
+        long? audienceCount, long? guardCount, List<BilibiliLiveStream> streams)
+    {
+        var liveStartTs = roomData.GetInt64OrDefault("live_time");
         var liveStartTime = liveStartTs > 0 ? DateTimeOffset.FromUnixTimeSeconds(liveStartTs).ToLocalTime() : (DateTimeOffset?)null;
         var now = DateTimeOffset.Now;
 
@@ -79,32 +85,53 @@ public sealed class BilibiliLiveParser(HttpClient http, PluginConfig? config = n
             RoomId = roomId,
             RealRoomId = realRoomId,
             SourceUrl = $"https://live.bilibili.com/{realRoomId}",
-            LiveStatus = liveStatus == 0 ? infoRoomInfo?.GetInt32OrDefault("live_status") ?? 0 : liveStatus,
-            Title = FirstNonEmpty(infoRoomInfo?.GetStringOrDefault("title"), playRoomInfo?.GetStringOrDefault("title")),
-            AnchorName = FirstNonEmpty(anchorInfo?.GetStringOrDefault("uname"), playRoomInfo?.GetPropertyOrDefault("anchor_info")?.GetPropertyOrDefault("base_info")?.GetStringOrDefault("uname")),
-            AnchorPendantUrl = await pendantTask,
-            AnchorAvatarUrl = FirstNonEmpty(anchorInfo?.GetStringOrDefault("face"), playRoomInfo?.GetPropertyOrDefault("anchor_info")?.GetPropertyOrDefault("base_info")?.GetStringOrDefault("face")),
-            CoverUrl = FirstNonEmpty(
-                infoRoomInfo?.GetStringOrDefault("cover"),
-                infoRoomInfo?.GetStringOrDefault("user_cover"),
-                infoRoomInfo?.GetStringOrDefault("keyframe"),
-                playRoomInfo?.GetStringOrDefault("cover"),
-                playRoomInfo?.GetStringOrDefault("user_cover"),
-                playRoomInfo?.GetStringOrDefault("keyframe")),
-            AreaName = FirstNonEmpty(infoRoomInfo?.GetStringOrDefault("area_name")),
-            ParentAreaName = FirstNonEmpty(infoRoomInfo?.GetStringOrDefault("parent_area_name")),
-            Tags = (infoRoomInfo?.GetStringOrDefault("tags") ?? string.Empty)
+            LiveStatus = liveStatus,
+            Title = infoRoom.GetStringOrDefault("title"),
+            AnchorName = anchorInfo?.GetStringOrDefault("uname"),
+            AnchorPendantUrl = pendant,
+            AnchorAvatarUrl = anchorInfo?.GetStringOrDefault("face"),
+            CoverUrl = FirstNonEmpty(infoRoom.GetStringOrDefault("user_cover"), infoRoom.GetStringOrDefault("keyframe")),
+            AreaName = infoRoom.GetStringOrDefault("area_name"),
+            ParentAreaName = infoRoom.GetStringOrDefault("parent_area_name"),
+            Tags = (infoRoom.GetStringOrDefault("tags") ?? string.Empty)
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Distinct().Take(6).ToArray(),
-            OnlineCount = infoRoomInfo?.GetInt64OrDefault("online") ?? 0,
-            RoomAudienceCount = audienceEntry?.GetInt64OrDefault("count") ?? 0,
-            RoomAudienceText = audienceEntry?.GetStringOrDefault("count_text"),
-            WatchedCount = watchedShow?.GetInt64OrDefault("num") ?? 0,
-            WatchedText = FirstNonEmpty(watchedShow?.GetStringOrDefault("text_large"), watchedShow?.GetStringOrDefault("text_small")),
+            RoomAudienceCount = audienceCount,
+            GuardCount = guardCount,
             LiveStartTime = liveStartTime,
             LiveDuration = liveStartTime is not null && liveStatus == 1 && now > liveStartTime.Value ? now - liveStartTime.Value : null,
             Streams = streams,
         };
+    }
+
+    private async Task<long?> GetCountAsync(string endpoint, string label, string roomKey, string pageSizeKey,
+        string countKey, long uid, string roomId, CancellationToken cancellationToken)
+    {
+        if (uid <= 0) return null;
+        try
+        {
+            using var json = await GetJsonDocumentAsync(endpoint, new Dictionary<string, string>
+            {
+                ["ruid"] = uid.ToString(CultureInfo.InvariantCulture),
+                [roomKey] = roomId,
+                ["page"] = "1",
+                [pageSizeKey] = "1",
+            }, $"https://live.bilibili.com/{roomId}", cancellationToken).ConfigureAwait(false);
+            var data = json.RootElement.GetPropertyOrDefault("data");
+            if (endpoint == GuardApi) data = data?.GetPropertyOrDefault("info");
+            return data?.GetPropertyOrDefault(countKey) is { } count
+                && long.TryParse(count.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
+                && value >= 0 ? value : null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            BotLog.Warning($"MyParser Bilibili {label}获取失败: room_id={roomId}, {ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
     }
 
     private static List<BilibiliLiveStream> ParseStreams(JsonElement data)
@@ -214,7 +241,7 @@ public sealed class BilibiliLiveParser(HttpClient http, PluginConfig? config = n
         }
         catch (Exception ex)
         {
-            global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser Bilibili 主播头像框加载失败: room_id={roomId}, error={ex.GetType().Name}");
+            BotLog.Warning($"MyParser Bilibili 主播头像框加载失败: room_id={roomId}, {ex.GetType().Name}: {ex.Message}");
             return null;
         }
     }

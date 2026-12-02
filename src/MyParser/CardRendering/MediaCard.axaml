@@ -297,11 +297,10 @@
                             <!-- 渐变描边头像：B 站不加描边（有头像框时用头像框），官方账号（如番剧）小一号 -->
                             <Ellipse Width="38" Height="38" Fill="{Binding AccentGradient}" IsVisible="{Binding ShowAvatarRing}" />
                             <Ellipse Width="34.5" Height="34.5" Fill="{DynamicResource AvatarGap}" IsVisible="{Binding ShowAvatarRing}" />
-                            <Ellipse Width="{Binding AvatarImageSize}" Height="{Binding AvatarImageSize}" IsVisible="{Binding HasAvatar}">
-                                <Ellipse.Fill>
-                                    <ImageBrush Source="{Binding Avatar}" Stretch="UniformToFill" />
-                                </Ellipse.Fill>
-                            </Ellipse>
+                            <Image Source="{Binding Avatar}" Width="{Binding AvatarImageSize}" Height="{Binding AvatarImageSize}"
+                                   IsVisible="{Binding HasAvatar}" Clip="{Binding AvatarClip}" Stretch="UniformToFill"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   RenderOptions.BitmapInterpolationMode="HighQuality" />
                             <Ellipse Width="{Binding AvatarImageSize}" Height="{Binding AvatarImageSize}" IsVisible="{Binding !HasAvatar}"
                                      Fill="{Binding AccentSoftGradient}" />
                             <!-- 没有头像时显示昵称首字 -->
@@ -311,6 +310,7 @@
                                  装饰大的头像框整体缩小，间距按装饰实际伸出范围留（AvatarPendantLayout） -->
                             <Image Source="{Binding AvatarPendant}" IsVisible="{Binding HasAvatarPendant}"
                                    Width="{Binding PendantSize}" Height="{Binding PendantSize}" Margin="{Binding PendantMargin}" Stretch="Uniform"
+                                   RenderOptions.BitmapInterpolationMode="HighQuality"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="{Binding AuthorTextMargin}">
                                 <TextBlock Text="{Binding AuthorName}" Foreground="{DynamicResource TextTitle}"
