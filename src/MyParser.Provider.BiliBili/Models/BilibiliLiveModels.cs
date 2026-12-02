@@ -27,25 +27,13 @@ public sealed class BilibiliLiveParseResult
 
     public IReadOnlyList<string> Tags { get; init; } = [];
 
-    public long OnlineCount { get; init; }
+    public long? RoomAudienceCount { get; init; }
 
-    public long RoomAudienceCount { get; init; }
-
-    public string? RoomAudienceText { get; init; }
-
-    public long WatchedCount { get; init; }
-
-    public string? WatchedText { get; init; }
+    public long? GuardCount { get; init; }
 
     public DateTimeOffset? LiveStartTime { get; init; }
 
     public TimeSpan? LiveDuration { get; init; }
-
-    public string? LocalClipPath { get; set; }
-
-    public string? LocalClipFileUri { get; set; }
-
-    public bool LocalClipRegisteredToHttpServer { get; set; }
 
     public IReadOnlyList<BilibiliLiveStream> Streams { get; init; } = [];
 }

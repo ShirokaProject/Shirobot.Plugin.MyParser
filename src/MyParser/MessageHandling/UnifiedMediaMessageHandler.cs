@@ -574,13 +574,19 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
     private async Task<string?> SendCoverAsync(MessageEvent message, ParsedMedia media, CancellationToken cancellationToken,
         Task<string?>? audioDownload = null)
     {
-        if (string.IsNullOrWhiteSpace(media.CoverUrl) && (media.ProviderId != "douyin" || media.Kind != ParsedMediaKind.Track))
+        if (string.IsNullOrWhiteSpace(media.CoverUrl) && media.Kind != ParsedMediaKind.Live
+            && (media.ProviderId != "douyin" || media.Kind != ParsedMediaKind.Track))
             return null;
 
         var purpose = media.Kind == ParsedMediaKind.Article && media.ProviderId != "heybox" ? ProviderCardPurpose.Article : ProviderCardPurpose.Main;
         var uri = await RenderCardAsync(media, purpose, cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(uri)) return null;
-        var sent = await SendImageAsync(message, new ImageSegment(uri)).ConfigureAwait(false);
+        var image = new ImageSegment(uri);
+        var sent = media.ProviderId == "bilibili-live" && media.Kind == ParsedMediaKind.Live
+            ? await HostServices.SendSegmentsAsync(message, [image, new TextSegment(
+                $"📺 播放地址: https://live.bilibili.com/blackboard/activity-player-v3.html?cid={Uri.EscapeDataString(media.MediaId)}&danmaku=0&entrance=0&recommend=0")])
+                .ConfigureAwait(false)
+            : await SendImageAsync(message, image).ConfigureAwait(false);
         if (media.ProviderId is ("bilibili" or "bilibili-bangumi") && int.TryParse(media.Attributes.GetValueOrDefault("pages"), out var pageCount))
             RegisterMediaSelection(message, sent, media, pageCount);
         // 网易云卡片上提示「回复 mp3 获取 MP3 文件」：回复卡片和回复语音一样能拿到下载好的原音频。
