@@ -5,6 +5,7 @@ using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser.Parsing;
 using Shirobot.Plugin.MyParser.CardRendering;
+using Shirobot.Plugin.MyParser.Services;
 using MyParser.Provider.BiliBili.Parsing;
 
 namespace Shirobot.Plugin.MyParser.MessageHandling;
@@ -688,6 +689,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         Task<(string FileUri, string LocalPath)>? preparedDownload = null)
     {
         string? localPath = null;
+        var stage = MediaDeliveryStage.Download;
 
         try
         {
@@ -695,18 +697,24 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             localPath = downloadedPath;
 
             cancellationToken.ThrowIfCancellationRequested();
+            stage = MediaDeliveryStage.Prepare;
             var segment = await HostServices.BuildLocalVideoSegmentAsync(Config,
                 new ProviderLocalVideoSegmentRequest(media.ProviderName, media.MediaId, localPath, fileUri, media.CoverUrl),
                 cancellationToken).ConfigureAwait(false);
 
+            stage = MediaDeliveryStage.Send;
             var sent = await HostServices.SendSegmentsAsync(message, [segment.Segment]).ConfigureAwait(false);
+            if (!sent.IsSuccess)
+                throw new InvalidOperationException("适配器报告视频发送失败。");
             if (string.IsNullOrWhiteSpace(sent.MessageId))
             {
+                stage = MediaDeliveryStage.Unconfirmed;
                 throw new InvalidOperationException("视频发送没有返回消息 ID。");
             }
 
             if (Config.IsVideoFileUploadEnabled() && !Config.UploadVideoAsFileOnlyOnVideoSendFailure)
             {
+                stage = MediaDeliveryStage.Upload;
                 await HostServices.UploadLocalVideoFileAsync(Config, message, localPath, media.ProviderName, media.MediaId).ConfigureAwait(false);
             }
             return true;
@@ -723,6 +731,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             }
 
             BotLog.Warning($"MyParser {media.ProviderName} 视频投递失败: media_id={media.MediaId}, error={ex.Message}");
+            var fallbackUploadFailed = false;
             if (Config.IsVideoFileUploadEnabled() && !string.IsNullOrWhiteSpace(localPath))
             {
                 try
@@ -734,11 +743,13 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                 }
                 catch (Exception uploadException)
                 {
+                    fallbackUploadFailed = true;
                     BotLog.Warning($"MyParser {media.ProviderName} 视频文件回退上传失败: media_id={media.MediaId}, error={uploadException.Message}");
                 }
             }
 
-            await ReportFailureAsync(message, ProviderFailureKind.MediaDelivery, ex, $"media_id={media.MediaId}").ConfigureAwait(false);
+            await ReportFailureAsync(message, ProviderFailureKind.MediaDelivery,
+                new MediaDeliveryFailure(stage, ex, fallbackUploadFailed), $"media_id={media.MediaId}").ConfigureAwait(false);
             await ReactAsync(message, "9", ReactionPlatformName).ConfigureAwait(false);
             return false;
         }
@@ -786,6 +797,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         var audio = media.Assets.FirstOrDefault(asset => asset.Kind == MediaAssetKind.Audio);
         if (audio is null) return true;
 
+        var stage = MediaDeliveryStage.Download;
         try
         {
             var localAudioPath = existingPath ?? await (preparedDownload ?? DownloadTrackAsync(media, cancellationToken)).ConfigureAwait(false)
@@ -794,6 +806,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             Action<string>? onVoiceSent = media.ProviderId == "neteasecloudmusic"
                 ? messageId => RegisterAudioFileReply(message, messageId, media, () => Task.FromResult<string?>(localAudioPath))
                 : null;
+            stage = MediaDeliveryStage.AudioDelivery;
             var level = await VoiceSender.SendAsync(message, CreateVoicePackage(media, localAudioPath, preparedRecords, onVoiceSent),
                 cancellationToken).ConfigureAwait(false);
             if (level == VoiceDeliveryLevel.File) await ReactAsync(message, "426", ReactionPlatformName).ConfigureAwait(false);
@@ -806,7 +819,8 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         catch (Exception ex)
         {
             BotLog.Warning($"MyParser {media.ProviderName} 音频投递失败: media_id={media.MediaId}, error={ex.Message}");
-            await ReportFailureAsync(message, ProviderFailureKind.MediaDelivery, ex, $"media_id={media.MediaId}").ConfigureAwait(false);
+            await ReportFailureAsync(message, ProviderFailureKind.MediaDelivery,
+                new MediaDeliveryFailure(stage, ex), $"media_id={media.MediaId}").ConfigureAwait(false);
             await ReactAsync(message, "9", ReactionPlatformName).ConfigureAwait(false);
             return false;
         }
@@ -1121,6 +1135,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         if (!Config.IsBilibiliLiveReplayEnabled()) return true;
 
         string? localPath = null;
+        var stage = MediaDeliveryStage.LiveClip;
 
         try
         {
@@ -1132,12 +1147,20 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                 CreateRequestFactory(selected), CreateRequestFactory(selected), GetLiveStreamRank, "room_id");
             var clip = await HostServices.DownloadLiveReplayClipAsync(Config, request, cancellationToken).ConfigureAwait(false);
             localPath = clip.LocalPath;
+            stage = MediaDeliveryStage.Prepare;
             var video = await HostServices.BuildLocalVideoSegmentAsync(Config,
                 new ProviderLocalVideoSegmentRequest(media.ProviderName, media.MediaId, clip.LocalPath, clip.FileUri, media.CoverUrl, "room_id"),
                 cancellationToken).ConfigureAwait(false);
 
+            stage = MediaDeliveryStage.Send;
             var sent = await HostServices.SendSegmentsAsync(message, [video.Segment]).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(sent.MessageId)) throw new InvalidOperationException("直播回看片段发送没有返回消息 ID。");
+            if (!sent.IsSuccess)
+                throw new InvalidOperationException("适配器报告直播回看片段发送失败。");
+            if (string.IsNullOrWhiteSpace(sent.MessageId))
+            {
+                stage = MediaDeliveryStage.Unconfirmed;
+                throw new InvalidOperationException("直播回看片段发送没有返回消息 ID。");
+            }
             return true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -1147,6 +1170,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         catch (Exception ex)
         {
             BotLog.Warning($"MyParser {media.ProviderName} 直播回看片段投递失败: room_id={media.MediaId}, error={ex.Message}");
+            var fallbackUploadFailed = false;
             if (Config.IsVideoFileUploadEnabled() && !string.IsNullOrWhiteSpace(localPath))
             {
                 try
@@ -1157,11 +1181,13 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                 }
                 catch (Exception uploadException)
                 {
+                    fallbackUploadFailed = true;
                     BotLog.Warning($"MyParser {media.ProviderName} 直播回看片段文件上传失败: room_id={media.MediaId}, error={uploadException.Message}");
                 }
             }
 
-            await ReportFailureAsync(message, ProviderFailureKind.MediaDelivery, ex, $"room_id={media.MediaId}; feature=live-replay").ConfigureAwait(false);
+            await ReportFailureAsync(message, ProviderFailureKind.MediaDelivery,
+                new MediaDeliveryFailure(stage, ex, fallbackUploadFailed), $"room_id={media.MediaId}; feature=live-replay").ConfigureAwait(false);
             await ReactAsync(message, "9", ReactionPlatformName).ConfigureAwait(false);
             return false;
         }

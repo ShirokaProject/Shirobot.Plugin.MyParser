@@ -62,6 +62,11 @@ internal sealed class ProviderFailureReporter(ProviderMessageSender messageSende
             var model = isDouyin ? DescribeDouyinFailure(kind, exception, illustration)
                 : isBilibili ? DescribeBilibiliFailure(kind, exception, illustration)
                 : DescribeGenericFailure(config, providerName, kind, exception, illustration);
+            if (kind == ProviderFailureKind.MediaDelivery && exception is MediaDeliveryFailure delivery)
+            {
+                var (title, description, hint) = delivery.Describe(message.Platform);
+                model = model with { Title = title, Description = description, Hint = hint };
+            }
             var uri = await hostServices.RenderCardUriAsync<ProviderFailureCard>(model, providerId, "failure")
                 .ConfigureAwait(false);
             var image = new ImageSegment(uri) { Summary = $"{model.Title}：{model.Description}" };
