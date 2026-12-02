@@ -9,16 +9,17 @@ internal static class SoundReplyVerification
     public static async Task RunAsync()
     {
         var audio = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.m4a");
+        var originalMp3 = Path.ChangeExtension(audio, ".mp3");
         File.WriteAllBytes(audio, [1, 2, 3]);
         try
         {
-            ReplyMessageHandler? onReply = null;
+            File.WriteAllBytes(originalMp3, [4, 5, 6]);
+            var replies = new Dictionary<string, ReplyMessageHandler>();
             var calls = new List<string>();
             var messages = SoundReplyProxy.Create<IMessageContext>((method, args) => method switch
             {
                 "GetMessageCapabilities" => null,
-                "SubscribeReply" when ((MessageReference)args[0]!).MessageId == "voice" =>
-                    Capture((ReplyMessageHandler)args[2]!),
+                "SubscribeReply" => Capture((MessageReference)args[0]!, (ReplyMessageHandler)args[2]!),
                 _ => throw new InvalidOperationException(method),
             });
             var context = SoundReplyProxy.Create<IBotContext>((method, _) => method == "get_Message"
@@ -31,10 +32,13 @@ internal static class SoundReplyVerification
                     "BuildRecordUriAsync" => Task.FromResult(new Uri(audio).AbsoluteUri),
                     "SendSegmentsAsync" when ((IReadOnlyList<MessageSegment>)args[1]!).Single() is AudioSegment =>
                         Task.FromResult(new SentMessage("voice")),
+                    "SendImageAsync" => Task.FromResult(new SentMessage("card")),
                     "BuildProviderImageAsync" => Task.FromResult(new ProviderImageBuildResult("https://example.test/cover", audio)),
                     "CreateStillImageVideoWithAudioAsync" when (string?)args[2] == audio => Task.FromResult(audio + ".mp4"),
                     "UploadLocalFileAsync" when ((MessageEvent)args[1]!).MessageId == "reply"
                         && (string?)args[2] == audio => Task.FromResult("original audio"),
+                    "UploadLocalFileAsync" when ((MessageEvent)args[1]!).MessageId == "card-reply"
+                        && (string?)args[2] == originalMp3 => Task.FromResult("original MP3"),
                     "UploadLocalVideoFileAsync" when ((MessageEvent)args[1]!).MessageId == "reply"
                         && (string?)args[2] == audio + ".mp4" => Task.FromResult("group file"),
                     _ => throw new InvalidOperationException(method),
@@ -43,7 +47,9 @@ internal static class SoundReplyVerification
             var config = new PluginConfig { EnableSilkEncoding = false, SendVideoSegment = true, UploadVideoAsFile = false };
             var type = typeof(MyParserPlugin).Assembly.GetType(
                 "Shirobot.Plugin.MyParser.MessageHandling.UnifiedMediaMessageHandler", true)!;
-            var handler = Activator.CreateInstance(type, new ProviderMessageHandlerContext(context, config, null!, host))!;
+            var renderer = SoundReplyProxy.Create<IProviderMediaCardRenderer>((method, _) => method == "RenderAsync"
+                ? Task.FromResult<string?>("https://example.test/card") : throw new InvalidOperationException(method));
+            var handler = Activator.CreateInstance(type, new ProviderMessageHandlerContext(context, config, null!, host, renderer))!;
             var sendTrack = type.GetMethod("SendTrackAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
             var media = new ParsedMedia
             {
@@ -51,7 +57,7 @@ internal static class SoundReplyVerification
                 CoverUrl = "https://example.test/cover", Assets = [new MediaAsset { Kind = MediaAssetKind.Audio, Url = "https://example.test/audio" }],
             };
             if (!await (Task<bool>)sendTrack.Invoke(handler, [Message("source", ""), media, CancellationToken.None, audio, null, null])!
-                || onReply is null || !calls.SequenceEqual(["BuildRecordUriAsync", "SendSegmentsAsync"]))
+                || !replies.TryGetValue("voice", out var onReply) || !calls.SequenceEqual(["BuildRecordUriAsync", "SendSegmentsAsync"]))
                 throw new Exception("A standalone Douyin sound must send voice first without creating or uploading video.");
 
             await onReply(Message("reply", "dl"));
@@ -65,15 +71,29 @@ internal static class SoundReplyVerification
             if (!calls.SequenceEqual(["BuildRecordUriAsync", "SendSegmentsAsync", "UploadLocalFileAsync", "BuildProviderImageAsync",
                     "CreateStillImageVideoWithAudioAsync", "UploadLocalVideoFileAsync"]))
                 throw new Exception("An MP4 reply must generate and upload exactly one group file, not a video message.");
-            Console.WriteLine("Douyin sound: voice first, MP3 replies upload the original, MP4 replies upload one group file.");
+            calls.Clear();
+            var sendCover = type.GetMethod("SendCoverAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            if (await (Task<string?>)sendCover.Invoke(handler,
+                    [Message("source", ""), media, CancellationToken.None, Task.FromResult<string?>(originalMp3)])! != "card"
+                || !replies.TryGetValue("card", out var onCardReply))
+                throw new Exception("The Douyin music card must register file replies on its own message ID.");
+            await onCardReply(Message("card-reply", "mp3"));
+            if (!calls.SequenceEqual(["SendImageAsync", "UploadLocalFileAsync"]))
+                throw new Exception("Replying mp3 to the card must upload the original MP3 without generating a video.");
+            Console.WriteLine("Douyin sound: MP3 replies to the card or voice upload the original; MP4 replies upload one group file.");
+            await FileDeliveryVerification.RunAsync(audio, Message("reply", "mp3"));
 
-            IReplySubscription Capture(ReplyMessageHandler callback)
+            IReplySubscription Capture(MessageReference reference, ReplyMessageHandler callback)
             {
-                onReply = callback;
+                replies.Add(reference.MessageId, callback);
                 return SoundReplyProxy.Create<IReplySubscription>((_, _) => null);
             }
         }
-        finally { File.Delete(audio); }
+        finally
+        {
+            File.Delete(audio);
+            File.Delete(originalMp3);
+        }
     }
 
     private static MessageEvent Message(string id, string text, ChannelType channel = ChannelType.Group) => new()

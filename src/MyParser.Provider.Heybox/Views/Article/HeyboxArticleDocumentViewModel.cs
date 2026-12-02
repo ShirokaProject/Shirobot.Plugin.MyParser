@@ -21,6 +21,9 @@ public sealed class HeyboxArticleDocumentViewModel
     public bool HasNoAvatar => Avatar is null;
     public string AvatarInitial => string.IsNullOrWhiteSpace(AuthorName) ? "盒" : AuthorName.Trim()[..1];
 
+    public string BrandName { get; init; } = "小黑盒";
+    public string FooterText { get; init; } = "小黑盒 · heybox";
+    public string BrandIcon { get; init; } = HeyboxIcons.Brand;
     public string KindText { get; init; } = "文章";
     public string Title { get; init; } = "《黑神话：悟空》全收集路线整理：每一章的隐藏 Boss 与珍玩位置";
     public string AuthorName { get; init; } = "盒友小黑";

@@ -32,6 +32,10 @@ internal sealed class MessageParseCoordinator(
         }
 
         if (!string.IsNullOrWhiteSpace(catalog.GetStrictAutoParseText(message))) return true;
+        if (catalog.Registry.FindProvider(message, out var incomingText) is { } incomingProvider
+            && !string.IsNullOrWhiteSpace(incomingText)
+            && catalog.IsAutoParseEnabled(incomingProvider))
+            return true;
         if (ContainsHttpUrl(text)) return true;
         if (ShareLinkDomains.ExtractSupportedLink(text) is not null) return true;
         if (CanReadQuotedBilibiliCard(message, text)) return true;

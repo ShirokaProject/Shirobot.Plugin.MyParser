@@ -32,7 +32,7 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
         _messageSender = new ProviderMessageSender(context);
         _reactionService = new ProviderReactionService(context);
         _failureReporter = new ProviderFailureReporter(_messageSender, this);
-        _localFiles = new ProviderLocalFileService(context);
+        _localFiles = new ProviderLocalFileService(context, _messageSender);
     }
 
     public Task ReactAsync(IncomingMessage message, string faceId, string platformName)

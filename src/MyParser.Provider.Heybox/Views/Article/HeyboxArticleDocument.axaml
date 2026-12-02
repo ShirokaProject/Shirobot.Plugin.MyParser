@@ -56,11 +56,11 @@
                     <Border Width="20" Height="20" CornerRadius="5" Background="{DynamicResource Accent}">
                         <Viewbox Width="13" Height="13">
                             <Canvas Width="24" Height="24">
-                                <Path Data="{Binding Source={x:Static vm:HeyboxIcons.Brand}, Converter={x:Static cr:MediaCardGeometryConverter.Instance}}" Fill="White" />
+                                <Path Data="{Binding BrandIcon, Converter={x:Static cr:MediaCardGeometryConverter.Instance}}" Fill="White" />
                             </Canvas>
                         </Viewbox>
                     </Border>
-                    <TextBlock Text="小黑盒" Foreground="{DynamicResource TextBody}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding BrandName}" Foreground="{DynamicResource TextBody}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
                     <TextBlock Text="·" Foreground="{DynamicResource TextMeta}" FontSize="13" VerticalAlignment="Center" />
                     <TextBlock Text="{Binding KindText}" Foreground="{DynamicResource TextMeta}" FontSize="13" VerticalAlignment="Center" />
                 </StackPanel>
@@ -193,7 +193,7 @@
             <Grid ColumnDefinitions="Auto,*" Margin="40,16,40,20">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <Border Width="6" Height="6" CornerRadius="3" Background="{DynamicResource Accent}" VerticalAlignment="Center" />
-                    <TextBlock Text="小黑盒 · heybox" Foreground="{DynamicResource TextMeta}" FontSize="12" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding FooterText}" Foreground="{DynamicResource TextMeta}" FontSize="12" VerticalAlignment="Center" />
                 </StackPanel>
                 <cr:CardBrandMark Grid.Column="1" TextSize="10" VerticalAlignment="Center"
                                   TextElement.Foreground="{DynamicResource TextMeta}" />

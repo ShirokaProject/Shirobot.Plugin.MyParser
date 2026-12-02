@@ -41,16 +41,34 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
     public async Task<DouyinParseResult> ParseAsync(string text, CancellationToken cancellationToken = default)
     {
         var entryStopwatch = System.Diagnostics.Stopwatch.StartNew();
-        var inputUrl = ExtractDouyinUrl(text) ?? throw new DouyinParseException("未检测到抖音链接。请发送作品链接或已配置的短链。");
-        var sourceUrl = inputUrl;
-        if (DouyinUrlMatcher.ExtractMusicId(new Uri(sourceUrl)) is { } musicId)
-            return await FetchMusicAsync(musicId, cancellationToken);
-        if (IsLiveUrl(sourceUrl))
+        var inputUrl = ExtractDouyinUrl(text);
+        string sourceUrl;
+        string? awemeId;
+        if (inputUrl is null)
         {
-            return DouyinParseResult.IgnoredLive(sourceUrl);
-        }
+            var shareCommand = DouyinShareCommandExtractor.ExtractShareCommand(text)
+                ?? throw new DouyinParseException("未检测到抖音链接或口令。请发送作品链接、已配置的短链或分享口令。");
+            var (articleResult, resolvedUrl, resolvedAwemeId) = await ResolveShareCommandAsync(shareCommand, entryStopwatch, cancellationToken).ConfigureAwait(false);
+            if (articleResult is not null)
+            {
+                return articleResult;
+            }
 
-        var awemeId = ExtractAwemeId(sourceUrl);
+            sourceUrl = resolvedUrl ?? throw new DouyinParseException("抖音口令未解析出有效的作品链接。");
+            awemeId = resolvedAwemeId;
+        }
+        else
+        {
+            sourceUrl = inputUrl;
+            if (DouyinUrlMatcher.ExtractMusicId(new Uri(sourceUrl)) is { } musicId)
+                return await FetchMusicAsync(musicId, cancellationToken);
+            if (IsLiveUrl(sourceUrl))
+            {
+                return DouyinParseResult.IgnoredLive(sourceUrl);
+            }
+
+            awemeId = ExtractAwemeId(sourceUrl);
+        }
         if (awemeId is null)
         {
             if (!Uri.TryCreate(sourceUrl, UriKind.Absolute, out var landingUri)
@@ -998,5 +1016,318 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
         var keyword = Regex.Replace(title.ReplaceLineEndings(" "), @"#\S+", " ").Trim();
         keyword = Regex.Replace(keyword, @"\s+", " ");
         return keyword.Length <= 80 ? keyword : keyword[..80];
+    }
+
+    private string? _cachedSignDeviceId;
+    private string? _cachedSignIid;
+
+    private async Task<(string DeviceId, string Iid)> ResolveAppDeviceIdsAsync(CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(_cachedSignDeviceId) && !string.IsNullOrWhiteSpace(_cachedSignIid))
+        {
+            return (_cachedSignDeviceId, _cachedSignIid);
+        }
+
+        try
+        {
+            var (deviceId, iid) = await SignServerClient.GetDeviceAsync(
+                config.SignServerBaseUrl,
+                "/v1/sign/dy/device",
+                cancellationToken).ConfigureAwait(false);
+            _cachedSignDeviceId = deviceId;
+            _cachedSignIid = iid;
+            return (deviceId, iid);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new DouyinParseException(ex.Message);
+        }
+    }
+
+    private async Task<(DouyinParseResult? Article, string? ResolvedUrl, string? AwemeId)> ResolveShareCommandAsync(
+        string shareCommand,
+        System.Diagnostics.Stopwatch stopwatch,
+        CancellationToken cancellationToken)
+    {
+        if (!config.DouyinParseShareCommandArticle)
+        {
+            throw new DouyinParseException("已关闭抖音口令图文解析。请在插件设置中启用【抖音】启用口令图文解析。");
+        }
+        if (string.IsNullOrWhiteSpace(config.SignServerBaseUrl))
+        {
+            throw new DouyinParseException("解析抖音口令需要先配置通用 Sign 服务地址（SignServerBaseUrl）。");
+        }
+
+        var (deviceId, iid) = await ResolveAppDeviceIdsAsync(cancellationToken).ConfigureAwait(false);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var query = BuildAppBaseQuery(nowMs, deviceId, iid);
+        query["command"] = shareCommand;
+        query["support_type"] = "16";
+        query["clipboard_timestamp"] = (nowMs - 2000).ToString();
+        query["patterns"] = "[\"email\",\"datetime\"]";
+        query["start_from"] = string.Empty;
+
+        var shareUrl = "https://aweme.snssdk.com/aweme/v2/platform/share/command/trans/?" + EncodeQuery(query);
+        var baseHeaders = new Dictionary<string, string>
+        {
+            ["user-agent"] = "com.ss.android.ugc.aweme/400201 (Linux; U; Android 15; en_US; Pixel 9; Build/AD1A.240905.004)",
+            ["accept"] = "application/json",
+            ["accept-encoding"] = "gzip",
+        };
+
+        using var shareDoc = await SendSignedAppRequestAsync(shareUrl, HttpMethod.Get, baseHeaders, null, cancellationToken).ConfigureAwait(false);
+        var root = shareDoc.RootElement;
+        if (!root.TryGetProperty("status_code", out var statusEl) || statusEl.ValueKind != JsonValueKind.Number || statusEl.GetInt32() != 0)
+        {
+            throw new DouyinParseException("抖音口令解析接口未返回成功状态。");
+        }
+
+        var schema = root.TryGetProperty("schema", out var schemaEl) ? schemaEl.GetString() : null;
+        var itemId = DouyinShareCommandExtractor.TryExtractArticleItemId(schema);
+        if (itemId is not null)
+        {
+            var article = await FetchLongArticleAsync(itemId, stopwatch, cancellationToken).ConfigureAwait(false);
+            return (article, article.SourceUrl, article.AwemeId);
+        }
+
+        var awemeId = schema is null ? null : ExtractAwemeId(schema);
+        if (!string.IsNullOrWhiteSpace(awemeId))
+        {
+            return (null, $"https://www.douyin.com/video/{awemeId}", awemeId);
+        }
+
+        throw new DouyinUnsupportedWorkTypeException("该抖音口令暂不支持或未包含长图文/作品信息。");
+    }
+
+    private async Task<DouyinParseResult> FetchLongArticleAsync(
+        string itemId,
+        System.Diagnostics.Stopwatch stopwatch,
+        CancellationToken cancellationToken)
+    {
+        var (deviceId, iid) = await ResolveAppDeviceIdsAsync(cancellationToken).ConfigureAwait(false);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var query = BuildAppBaseQuery(nowMs, deviceId, iid);
+        var articleUrl = "https://search5-search-lq.amemv.com/aweme/v1/search/long_article/detail/?" + EncodeQuery(query);
+        var form = new Dictionary<string, string>
+        {
+            ["keyword"] = itemId,
+            ["search_source"] = "long_article",
+            ["request_source"] = "690",
+            ["count"] = "1",
+            ["cursor"] = "0",
+        };
+        var bodyBytes = Encoding.UTF8.GetBytes(EncodeQuery(form));
+        var baseHeaders = new Dictionary<string, string>
+        {
+            ["user-agent"] = "com.ss.android.ugc.aweme/400201 (Linux; U; Android 15; en_US; Pixel 9; Build/AD1A.240905.004)",
+            ["accept"] = "application/json",
+            ["accept-encoding"] = "gzip",
+            ["content-type"] = "application/x-www-form-urlencoded; charset=UTF-8",
+            ["x-ss-stub"] = Convert.ToHexString(System.Security.Cryptography.MD5.HashData(bodyBytes)),
+        };
+
+        using var doc = await SendSignedAppRequestAsync(articleUrl, HttpMethod.Post, baseHeaders, bodyBytes, cancellationToken).ConfigureAwait(false);
+        var root = doc.RootElement;
+        if (!root.TryGetProperty("status_code", out var statusEl) || statusEl.ValueKind != JsonValueKind.Number || statusEl.GetInt32() != 0)
+        {
+            throw new DouyinParseException("抖音长图文正文接口未返回成功状态。");
+        }
+
+        if (!root.TryGetProperty("business_config", out var bc)
+            || !bc.TryGetProperty("extra", out var extra)
+            || !extra.TryGetProperty("long_article_aweme", out var aweme))
+        {
+            throw new DouyinParseException("抖音长图文响应缺少正文数据。");
+        }
+
+        var awemeId = GetString(aweme, "aweme_id") ?? itemId;
+        var title = GetString(aweme, "desc") ?? "抖音长图文";
+        var createTime = GetLong(aweme, "create_time");
+        var articleInfo = aweme.TryGetProperty("article_info", out var infoEl) && infoEl.ValueKind == JsonValueKind.Object ? infoEl : default;
+        if (articleInfo.ValueKind != JsonValueKind.Object)
+        {
+            throw new DouyinParseException("抖音长图文响应缺少 article_info。");
+        }
+
+        string? markdown = null;
+        if (articleInfo.TryGetProperty("article_content", out var contentEl))
+        {
+            if (contentEl.ValueKind == JsonValueKind.String)
+            {
+                var rawContent = contentEl.GetString();
+                if (!string.IsNullOrWhiteSpace(rawContent))
+                {
+                    using var contentDoc = JsonDocument.Parse(rawContent);
+                    markdown = GetString(contentDoc.RootElement, "markdown");
+                }
+            }
+            else if (contentEl.ValueKind == JsonValueKind.Object)
+            {
+                markdown = GetString(contentEl, "markdown");
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(markdown))
+        {
+            throw new DouyinParseException("抖音长图文 Markdown 正文为空。");
+        }
+
+        var blocks = DouyinArticleMarkdownParser.Parse(markdown);
+        if (blocks.Count == 0)
+        {
+            throw new DouyinParseException("抖音长图文正文解析为空。");
+        }
+
+        var coverUrl = blocks.FirstOrDefault(b => b.Type == DouyinArticleBlockType.Image)?.Url;
+        if (string.IsNullOrWhiteSpace(coverUrl) && aweme.TryGetProperty("video", out var videoEl) && videoEl.ValueKind == JsonValueKind.Object)
+        {
+            coverUrl = ExtractFirstUrlFromObject(videoEl, "cover") ?? ExtractFirstUrlFromObject(videoEl, "origin_cover");
+        }
+
+        string? authorName = null;
+        string? authorId = null;
+        string? authorAvatarUrl = null;
+        long authorFollowers = 0;
+        if (aweme.TryGetProperty("author", out var authorEl) && authorEl.ValueKind == JsonValueKind.Object)
+        {
+            authorName = GetString(authorEl, "nickname");
+            authorId = GetString(authorEl, "uid") ?? GetString(authorEl, "sec_uid");
+            authorAvatarUrl = ExtractFirstUrlFromObject(authorEl, "avatar_thumb") ?? ExtractFirstUrlFromObject(authorEl, "avatar_medium");
+            authorFollowers = GetLong(authorEl, "follower_count");
+        }
+
+        long likes = 0, comments = 0, collects = 0, shares = 0;
+        if (aweme.TryGetProperty("statistics", out var statsEl) && statsEl.ValueKind == JsonValueKind.Object)
+        {
+            likes = GetLong(statsEl, "digg_count");
+            comments = GetLong(statsEl, "comment_count");
+            collects = GetLong(statsEl, "collect_count");
+            shares = GetLong(statsEl, "share_count");
+        }
+
+        var excerpt = DouyinArticleMarkdownParser.BuildExcerpt(blocks);
+        global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音口令长图文解析完成: item_id={awemeId}, blocks={blocks.Count}, elapsed_ms={stopwatch.ElapsedMilliseconds}");
+        return new DouyinParseResult
+        {
+            AwemeId = awemeId,
+            SourceUrl = $"https://www.douyin.com/note/{awemeId}",
+            Title = title,
+            Description = excerpt,
+            AuthorName = authorName,
+            AuthorId = authorId,
+            AuthorAvatarUrl = authorAvatarUrl,
+            AuthorFollowerCount = authorFollowers,
+            CreateTimeUnixSeconds = createTime,
+            CoverUrl = coverUrl,
+            LikeCount = likes,
+            CommentCount = comments,
+            CollectCount = collects,
+            ShareCount = shares,
+            ArticleBlocks = blocks,
+        };
+    }
+
+    private async Task<JsonDocument> SendSignedAppRequestAsync(
+        string url,
+        HttpMethod method,
+        IReadOnlyDictionary<string, string> baseHeaders,
+        byte[]? bodyBytes,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyDictionary<string, string> signedHeaders;
+        try
+        {
+            signedHeaders = await SignServerClient.SignAsync(
+                config.SignServerBaseUrl,
+                "/v1/sign/dy/",
+                url,
+                method.Method,
+                baseHeaders,
+                bodyBytes,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new DouyinParseException(ex.Message);
+        }
+
+        using var request = new HttpRequestMessage(method, url);
+        if (bodyBytes is not null)
+        {
+            request.Content = new ByteArrayContent(bodyBytes);
+            if (signedHeaders.TryGetValue("content-type", out var ct))
+            {
+                request.Content.Headers.TryAddWithoutValidation("Content-Type", ct);
+            }
+        }
+
+        foreach (var (key, value) in signedHeaders)
+        {
+            if (string.Equals(key, "content-type", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            request.Headers.TryAddWithoutValidation(key, value);
+        }
+
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
+        var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new DouyinParseException($"抖音 App 接口返回 HTTP {(int)response.StatusCode}。");
+        }
+
+        return JsonDocument.Parse(bytes);
+    }
+
+    private static Dictionary<string, string> BuildAppBaseQuery(long nowMs, string deviceId, string iid) => new()
+    {
+        ["iid"] = iid,
+        ["device_id"] = deviceId,
+        ["ac"] = "5g",
+        ["channel"] = "oppo_1128_64",
+        ["aid"] = "1128",
+        ["app_name"] = "aweme",
+        ["version_code"] = "400200",
+        ["version_name"] = "40.2.0",
+        ["device_platform"] = "android",
+        ["os"] = "android",
+        ["ssmix"] = "a",
+        ["device_type"] = "Pixel 9",
+        ["device_brand"] = "Google",
+        ["language"] = "en",
+        ["os_api"] = "35",
+        ["os_version"] = "15",
+        ["manifest_version_code"] = "400201",
+        ["resolution"] = "1080*2424",
+        ["dpi"] = "420",
+        ["_rticket"] = nowMs.ToString(),
+        ["package"] = "com.ss.android.ugc.aweme",
+        ["cpu_support64"] = "true",
+        ["host_abi"] = "arm64-v8a",
+        ["ts"] = (nowMs / 1000).ToString(),
+    };
+
+    private static string EncodeQuery(IReadOnlyDictionary<string, string> pairs)
+        => string.Join('&', pairs.Select(kv => Uri.EscapeDataString(kv.Key) + "=" + Uri.EscapeDataString(kv.Value)));
+
+    private static string? ExtractFirstUrlFromObject(JsonElement parent, string property)
+    {
+        if (!parent.TryGetProperty(property, out var obj) || obj.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+        if (!obj.TryGetProperty("url_list", out var urls) || urls.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+        foreach (var item in urls.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+            {
+                return item.GetString();
+            }
+        }
+        return null;
     }
 }
