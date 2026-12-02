@@ -135,10 +135,8 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
             AuthorMeta = string.Empty,
             Tags = [],
             Metrics = metrics,
-            ExtraIcon = MediaCardIcons.Play,
-            ExtraText = !allowFileReplies || !hasAudio ? string.Empty : !string.IsNullOrWhiteSpace(media.CoverUrl)
-                ? "回复 mp3 获取原音频 · 群内回复 mp4 获取视频"
-                : "回复 mp3 获取原音频",
+            ExtraIcon = MediaCardIcons.Music,
+            ExtraText = allowFileReplies && hasAudio ? "回复 mp3 获取原音频" : string.Empty,
         };
 
         void AddMetric(string icon, string label, string key)
