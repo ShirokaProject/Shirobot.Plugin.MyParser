@@ -19,10 +19,73 @@ using MyParser.Provider.BiliBili.Views;
 
 var repo = FindRepositoryRoot();
 var assets = Path.Combine(repo, "src", "MyParser", "Assets", "Demo");
-var output = args.Length > 0 ? Path.GetFullPath(args[0]) : Path.Combine(repo, "Tests", "CardPreview", "out");
+var preview = args.FirstOrDefault(arg => arg is "--bilibili-failure" or "--bilibili-video-unavailable"
+    or "--douyin-failure" or "--douyin-content-unavailable" or "--bilibili-login-required" or "--douyin-login-required"
+    or "--bilibili-media-delivery" or "--douyin-media-delivery" or "--generic-media-delivery"
+    or "--heybox-failure" or "--weixin-channels-failure");
+var output = args.FirstOrDefault(arg => arg != preview) is { } outputPath
+    ? Path.GetFullPath(outputPath)
+    : Path.Combine(repo, "Tests", "CardPreview", "out");
 Directory.CreateDirectory(output);
 AppBuilder.Configure<App>().UseSkia().UseHarfBuzz().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
 var fontFamily = new FontFamily(OperatingSystem.IsMacOS() ? "PingFang SC" : OperatingSystem.IsWindows() ? "Microsoft YaHei" : "Noto Sans CJK SC");
+
+if (preview is not null)
+{
+    var isDouyin = preview.StartsWith("--douyin-", StringComparison.Ordinal);
+    var unavailable = preview.EndsWith("-unavailable", StringComparison.Ordinal);
+    var loginRequired = preview.EndsWith("-login-required", StringComparison.Ordinal);
+    var otherProvider = preview switch
+    {
+        "--generic-media-delivery" => "网易云音乐",
+        "--heybox-failure" => "小黑盒",
+        "--weixin-channels-failure" => "微信视频号",
+        _ => null,
+    };
+    var isGeneric = otherProvider is not null;
+    using var illustration = ProviderFailureCard.LoadIllustration(isDouyin, unavailable, loginRequired, isGeneric);
+    var model = preview.EndsWith("-media-delivery", StringComparison.Ordinal)
+        ? new ProviderFailureCardViewModel(illustration, isDouyin, "媒体发送",
+            isGeneric ? "音频投递失败" : "视频发送到QQ失败",
+            isGeneric ? "音频已下载，但未能完成编码或发往QQ。" : "视频已准备好，但消息发送失败。",
+            isGeneric ? "诊断码：MEDIA-AUDIO" : "诊断码：MEDIA-SEND", otherProvider)
+        : (isDouyin, unavailable, loginRequired) switch
+    {
+        (_, _, _) when isGeneric => new ProviderFailureCardViewModel(illustration, false, "作品解析",
+            "解析失败", "未能读取完整的作品信息。", "可尝试重新发送完整链接。", otherProvider),
+        (_, _, true) => new ProviderFailureCardViewModel(illustration, isDouyin, "登录状态",
+            isDouyin ? "抖音登录态不可用" : "B 站登录态不可用", "解析此内容需要登录。",
+            isDouyin ? "请联系管理员检查抖音 Cookie。" : "请联系管理员检查 B 站 Cookie。"),
+        (true, true, _) => new ProviderFailureCardViewModel(illustration, true, "作品状态", "作品已失效",
+            "抖音作品页面已无法访问。", "请检查原链接。"),
+        (true, false, _) => new ProviderFailureCardViewModel(illustration, true, "作品解析", "未能解析抖音内容",
+            "插件未能读取完整的作品信息。", "可尝试重新发送完整链接。"),
+        (false, true, _) => new ProviderFailureCardViewModel(illustration, false, "作品状态", "视频已失效",
+            "视频不存在或当前不可见。", "请检查原链接。"),
+        _ => new ProviderFailureCardViewModel(illustration, false, "播放接口", "没有找到可用播放流",
+            "已识别视频，但未获取到播放流。", "请在 B 站确认能否播放。"),
+    };
+    var fileName = preview[2..];
+    foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
+    {
+        var card = new ProviderFailureCard { DataContext = model, FontFamily = fontFamily };
+        var root = new ThemeVariantScope { RequestedThemeVariant = theme, Child = card };
+        var window = new Window { Content = root, SizeToContent = SizeToContent.WidthAndHeight };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        root.Measure(Size.Infinity);
+        root.Arrange(new Rect(root.DesiredSize));
+        var size = root.Bounds.Size;
+        using var bitmap = new RenderTargetBitmap(
+            new PixelSize((int)Math.Ceiling(size.Width * 2), (int)Math.Ceiling(size.Height * 2)), new Vector(192, 192));
+        bitmap.Render(root);
+        var file = Path.Combine(output, $"{fileName}-{(theme == ThemeVariant.Light ? "light" : "dark")}.png");
+        bitmap.Save(file);
+        Console.WriteLine($"{file} {size}");
+        window.Close();
+    }
+    return;
+}
 
 var landscape = new Bitmap(Path.Combine(assets, "background.png"));
 // 仓库里只有横图，竖图从横图中间裁出来。

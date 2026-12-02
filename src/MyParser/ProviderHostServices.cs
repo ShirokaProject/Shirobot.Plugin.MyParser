@@ -31,7 +31,7 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
         this.pluginConfig = pluginConfig;
         _messageSender = new ProviderMessageSender(context);
         _reactionService = new ProviderReactionService(context);
-        _failureReporter = new ProviderFailureReporter(_messageSender);
+        _failureReporter = new ProviderFailureReporter(_messageSender, this);
         _localFiles = new ProviderLocalFileService(context);
     }
 
