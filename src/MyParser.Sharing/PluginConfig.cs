@@ -22,7 +22,8 @@ public sealed class PluginConfig
     [ConfigField("留空使用系统网络设置。", Label = "HTTP 代理", Placeholder = "http://127.0.0.1:7890")]
     public string HttpProxy { get; set; } = string.Empty;
 
-    [ConfigField("签名服务的基础地址。留空禁用。", Label = "签名服务地址", Placeholder = "http://127.0.0.1:8787")]
+    [ConfigField("留空禁用。", Label = "签名服务地址", Placeholder = "http://127.0.0.1:8787",
+        Group = "sign-service", GroupLabel = "签名服务")]
     public string SignServerBaseUrl { get; set; } = "http://127.0.0.1:8787";
 
     [ConfigField("网络请求的时间上限。", Label = "请求超时（秒）", Min = 5, Max = 300)]
