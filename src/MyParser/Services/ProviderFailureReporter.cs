@@ -2,11 +2,10 @@ using MyParser.Provider.BiliBili.Models;
 using MyParser.Provider.Douyin.Models;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Abstractions;
-using Shirobot.Plugin.MyParser.CardRendering;
 
 namespace Shirobot.Plugin.MyParser.Services;
 
-internal sealed class ProviderFailureReporter(ProviderMessageSender messageSender, ProviderHostServices hostServices)
+internal sealed class ProviderFailureReporter(ProviderStatusSender statusSender)
 {
     public async Task ReportAsync(
         PluginConfig config,
@@ -29,38 +28,24 @@ internal sealed class ProviderFailureReporter(ProviderMessageSender messageSende
         }
         BotLog.Error(log);
 
-        if (!config.SendProviderFailureMessages) return;
-        if (!config.SendProviderFailureMessagesToGroups && message.Channel.Type is ChannelType.Group or ChannelType.Thread)
-            return;
-        if (config.SendProviderFailureCards
-            && await TrySendFailureCardAsync(config, message, providerName, kind, exception).ConfigureAwait(false))
-            return;
-
+        var status = providerName switch
+        {
+            "抖音" => DescribeDouyinFailure(kind, exception),
+            _ when string.Equals(providerName, "Bilibili", StringComparison.OrdinalIgnoreCase)
+                => DescribeBilibiliFailure(kind, exception),
+            _ => DescribeGenericFailure(config, providerName, kind, exception),
+        };
+        status = status with
+        {
+            Unavailable = exception is BilibiliVideoUnavailableException or DouyinContentUnavailableException,
+            LoginRequired = kind == ProviderFailureKind.AuthenticationRequired,
+        };
         if (kind == ProviderFailureKind.MediaDelivery && exception is MediaDeliveryFailure delivery)
         {
             var (title, description, hint) = delivery.Describe(message.Platform);
-            await messageSender.ReplyTextAsync(config, message, $"{providerName}：{title}。{description} {hint}")
-                .ConfigureAwait(false);
-            return;
+            status = status with { Title = title, Description = description, Hint = hint };
         }
-
-        var messageText = kind switch
-        {
-            ProviderFailureKind.Parse => $"{providerName}解析失败，请稍后重试。",
-            ProviderFailureKind.Timeout => $"{providerName}请求超时，请稍后重试。",
-            ProviderFailureKind.AuthenticationRequired => $"{providerName}需要有效登录态或 Cookie，请检查插件配置。",
-            ProviderFailureKind.UnsupportedContent when string.Equals(providerName, "抖音", StringComparison.OrdinalIgnoreCase)
-                => "暂不支持该抖音作品类型，目前支持公开的视频和图集。",
-            ProviderFailureKind.UnsupportedContent => $"{providerName}暂不支持此内容类型。",
-            ProviderFailureKind.MediaDelivery => $"{providerName}内容已解析，但媒体发送未完成。",
-            _ => (string.IsNullOrWhiteSpace(config.ProviderFailureMessageTemplate)
-                    ? "{provider}处理失败，请稍后重试。"
-                    : config.ProviderFailureMessageTemplate)
-                .Replace("{provider}", providerName, StringComparison.OrdinalIgnoreCase),
-        };
-        if (exception is HttpRequestException { StatusCode: { } status })
-            messageText += $"（HTTP {(int)status}）";
-        await messageSender.ReplyTextAsync(config, message, messageText).ConfigureAwait(false);
+        await statusSender.SendAsync(config, message, status).ConfigureAwait(false);
     }
 
     private static string FormatException(Exception exception) =>
@@ -72,46 +57,8 @@ internal sealed class ProviderFailureReporter(ProviderMessageSender messageSende
         return line.Length > 160 ? line[..160] + "…" : line;
     }
 
-    private async Task<bool> TrySendFailureCardAsync(
-        PluginConfig config, MessageEvent message, string providerName, ProviderFailureKind kind, Exception? exception)
-    {
-        var isDouyin = string.Equals(providerName, "抖音", StringComparison.Ordinal);
-        var isBilibili = string.Equals(providerName, "Bilibili", StringComparison.OrdinalIgnoreCase);
-        var providerId = isDouyin ? "douyin" : isBilibili ? "bilibili" : "provider";
-        try
-        {
-            using var illustration = ProviderFailureCard.LoadIllustration(isDouyin,
-                exception is BilibiliVideoUnavailableException or DouyinContentUnavailableException,
-                loginRequired: kind == ProviderFailureKind.AuthenticationRequired,
-                isGeneric: !isDouyin && !isBilibili);
-            var model = isDouyin ? DescribeDouyinFailure(kind, exception, illustration)
-                : isBilibili ? DescribeBilibiliFailure(kind, exception, illustration)
-                : DescribeGenericFailure(config, providerName, kind, exception, illustration);
-            if (kind == ProviderFailureKind.MediaDelivery && exception is MediaDeliveryFailure delivery)
-            {
-                var (title, description, hint) = delivery.Describe(message.Platform);
-                model = model with { Title = title, Description = description, Hint = hint };
-            }
-            var uri = await hostServices.RenderCardUriAsync<ProviderFailureCard>(model, providerId, "failure")
-                .ConfigureAwait(false);
-            var image = new ImageSegment(uri) { Summary = $"{model.Title}：{model.Description}" };
-            MessageSegment[] segments = config.QuoteReply && !string.IsNullOrEmpty(message.MessageId)
-                ? [new QuoteSegment(message.MessageId), image]
-                : [image];
-            var sent = await messageSender.SendSegmentsAsync(message, segments).ConfigureAwait(false);
-            if (sent.IsSuccess) return true;
-            BotLog.Warning($"MyParser {providerName} failure card delivery was rejected; falling back to text.");
-        }
-        catch (Exception ex)
-        {
-            BotLog.Warning($"MyParser {providerName} failure card unavailable ({ex.GetType().Name}); falling back to text.");
-        }
-
-        return false;
-    }
-
-    private static ProviderFailureCardViewModel DescribeGenericFailure(PluginConfig config, string providerName,
-        ProviderFailureKind kind, Exception? exception, Avalonia.Media.Imaging.Bitmap illustration)
+    private static ProviderStatus DescribeGenericFailure(PluginConfig config, string providerName,
+        ProviderFailureKind kind, Exception? exception)
     {
         var (category, title, description, hint) = kind switch
         {
@@ -134,11 +81,10 @@ internal sealed class ProviderFailureReporter(ProviderMessageSender messageSende
                     ? "持续失败请联系管理员。"
                     : config.ProviderFailureMessageTemplate.Replace("{provider}", providerName, StringComparison.OrdinalIgnoreCase)),
         };
-        return new ProviderFailureCardViewModel(illustration, false, category, title, description, hint, providerName);
+        return new ProviderStatus(providerName, category, title, description, hint);
     }
 
-    private static ProviderFailureCardViewModel DescribeDouyinFailure(
-        ProviderFailureKind kind, Exception? exception, Avalonia.Media.Imaging.Bitmap illustration)
+    private static ProviderStatus DescribeDouyinFailure(ProviderFailureKind kind, Exception? exception)
     {
         var (category, title, description, hint) = kind switch
         {
@@ -161,11 +107,10 @@ internal sealed class ProviderFailureReporter(ProviderMessageSender messageSende
             _ => ("处理异常", "抖音内容处理失败",
                 "暂时无法确定失败原因。", "持续失败请联系管理员。"),
         };
-        return new ProviderFailureCardViewModel(illustration, true, category, title, description, hint);
+        return new ProviderStatus("抖音", category, title, description, hint, ProviderStatusStyle.Douyin);
     }
 
-    private static ProviderFailureCardViewModel DescribeBilibiliFailure(
-        ProviderFailureKind kind, Exception? exception, Avalonia.Media.Imaging.Bitmap illustration)
+    private static ProviderStatus DescribeBilibiliFailure(ProviderFailureKind kind, Exception? exception)
     {
         var (category, title, description, hint) = kind switch
         {
@@ -194,6 +139,6 @@ internal sealed class ProviderFailureReporter(ProviderMessageSender messageSende
             _ => ("处理异常", "B 站内容处理失败",
                 "暂时无法确定失败原因。", "持续失败请联系管理员。"),
         };
-        return new ProviderFailureCardViewModel(illustration, false, category, title, description, hint);
+        return new ProviderStatus("Bilibili", category, title, description, hint, ProviderStatusStyle.Bilibili);
     }
 }

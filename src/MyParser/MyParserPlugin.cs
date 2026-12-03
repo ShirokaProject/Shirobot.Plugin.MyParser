@@ -86,7 +86,7 @@ public sealed class MyParserPlugin : PluginBase, IConfigurableComponent<PluginCo
         _providerCatalog.LogCapabilities();
 
         _parseTaskManager = new ParseTaskManager { MaxPendingTasks = _config.MaxPendingParseTasks };
-        _messageCoordinator = new MessageParseCoordinator(Context, _config, _providerCatalog, _parseTaskManager);
+        _messageCoordinator = new MessageParseCoordinator(Context, _config, _providerCatalog, _parseTaskManager, _hostServices);
         _providerCatalog.CreateMessageHandlers(_messageCoordinator.HandleReplyPreviewAsync);
         foreach (var command in _providerCatalog.CreateCommands())
         {

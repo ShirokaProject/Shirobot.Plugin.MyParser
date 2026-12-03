@@ -175,6 +175,9 @@ public interface IProviderHostServices
     Task ReactAsync(MessageEvent message, string faceId, string platformName);
     Task RemoveReactionAsync(MessageEvent message, string faceId, string platformName);
     Task<SentMessage> ReplyTextAsync(PluginConfig config, MessageEvent message, string text);
+    /// <summary>通过统一状态卡片回复操作提示。</summary>
+    Task ReplyNoticeAsync(PluginConfig config, MessageEvent message, string providerName,
+        string title, string description, string hint = "");
     Task ReportFailureAsync(
         PluginConfig config,
         MessageEvent message,
