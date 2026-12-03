@@ -21,7 +21,30 @@ internal static partial class BilibiliUrlParser
 
     public static string? ExtractStrictBilibiliUrl(string text)
     {
-        return BilibiliUrlMatcher.ExtractStrictBilibiliUrl(text);
+        var url = BilibiliUrlMatcher.ExtractStrictBilibiliUrl(text);
+        if (url is null || !Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            || !IsBilibiliWebHost(uri.Host)
+            || !GetWebRoutePath(uri).StartsWith("/festival/", StringComparison.OrdinalIgnoreCase))
+            return url;
+
+        string? bvid = null;
+        int? page = null;
+        foreach (var part in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = part.Split('=', 2);
+            if (pair.Length != 2) continue;
+            var key = Uri.UnescapeDataString(pair[0]);
+            var value = Uri.UnescapeDataString(pair[1]);
+            if (key.Equals("bvid", StringComparison.OrdinalIgnoreCase)
+                && value.Length == 12 && StandaloneBvidRegex().IsMatch(value))
+                bvid = "BV" + value[2..];
+            else if (key.Equals("p", StringComparison.OrdinalIgnoreCase)
+                     && int.TryParse(value, out var parsedPage) && parsedPage > 0)
+                page = parsedPage;
+        }
+
+        return bvid is null ? url
+            : $"https://www.bilibili.com/video/{bvid}/" + (page is { } p ? $"?p={p}" : "");
     }
 
     public static BilibiliLinkKind ClassifyLink(string text)
