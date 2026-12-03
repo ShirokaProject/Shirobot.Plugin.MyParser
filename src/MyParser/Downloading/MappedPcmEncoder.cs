@@ -7,15 +7,15 @@ namespace Shirobot.Plugin.MyParser.Downloading;
 /// <summary>Provides a temporary PCM file to the codec without retaining a full-track managed array.</summary>
 internal static class MappedPcmEncoder
 {
-    public static unsafe void Encode(SilkEncoder encoder, FileStream pcm, Stream silk, CancellationToken cancellationToken)
+    public static unsafe void Encode(SilkEncoder encoder, FileStream pcm, Stream silk,
+        long offset, int length, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (pcm.Length <= 0 || (pcm.Length & 1) != 0 || pcm.Length > int.MaxValue)
-            throw new InvalidDataException("PCM 长度无效或超过单次编码可处理的长度。");
-        var length = checked((int)pcm.Length);
+        if (offset < 0 || length <= 0 || (offset & 1) != 0 || (length & 1) != 0 || offset > pcm.Length - length)
+            throw new InvalidDataException("PCM 编码范围无效。");
         using var mapping = MemoryMappedFile.CreateFromFile(pcm, null, 0, MemoryMappedFileAccess.Read,
             HandleInheritability.None, leaveOpen: true);
-        using var view = mapping.CreateViewAccessor(0, length, MemoryMappedFileAccess.Read);
+        using var view = mapping.CreateViewAccessor(offset, length, MemoryMappedFileAccess.Read);
         byte* pointer = null;
         view.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
         try

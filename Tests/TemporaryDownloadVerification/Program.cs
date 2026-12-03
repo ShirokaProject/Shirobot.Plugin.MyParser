@@ -78,7 +78,7 @@ try
         && base64Image.LocalPath is not null && File.Exists(base64Image.LocalPath), "Base64 image or persisted fallback changed.");
     var records = await (Task<IReadOnlyList<ProviderRecordVariant>>)service.GetType().GetMethod("BuildSilkRecordVariantsAsync")!.Invoke(service,
         [config,new ProviderRecordBuildRequest("neteasecloudmusic","网易云音乐","test",renewed.LocalPath,"test"),CancellationToken.None])!;
-    Check(records.Count == 1 && records[0].SilkRate == 35000 && records.All(record => File.Exists(record.Path) && record.Path.StartsWith(root + Path.DirectorySeparatorChar)), "Silk escaped host temporary storage.");
+    Check(records.Count == 1 && records[0].SilkRate == 48000 && records.All(record => File.Exists(record.Path) && record.Path.StartsWith(root + Path.DirectorySeparatorChar)), "Silk escaped host temporary storage.");
     var aacRecords = await (Task<IReadOnlyList<ProviderRecordVariant>>)service.GetType().GetMethod("BuildSilkRecordVariantsAsync")!.Invoke(service,
         [config,new ProviderRecordBuildRequest("douyin","抖音","aac-test",aacPath,"aac-test"),CancellationToken.None])!;
     Check(aacRecords.Count == 1 && (await File.ReadAllBytesAsync(aacRecords[0].Path)).AsSpan().StartsWith(new byte[] { 2, (byte)'#', (byte)'!' }), "AAC did not produce Tencent Silk.");
@@ -87,31 +87,24 @@ try
     await File.WriteAllBytesAsync(invalidAudio,new byte[] { 1, 2, 3 });
     try
     {
-        await (Task)service.GetType().GetMethod("EncodeSilkAsync",BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(service,
-            [new ProviderRecordBuildRequest("test","test","invalid",invalidAudio,"invalid"),Path.Combine(fixtures,"invalid.silk"),35000,CancellationToken.None])!;
+        await (Task)service.GetType().GetMethod("BuildSilkRecordVariantsAsync")!.Invoke(service,
+            [config,new ProviderRecordBuildRequest("test","test","invalid",invalidAudio,"invalid"),CancellationToken.None])!;
         throw new InvalidOperationException("Invalid audio unexpectedly encoded.");
     }
     catch (Exception ex) when (ex is not InvalidOperationException || ex.Message != "Invalid audio unexpectedly encoded.") { }
     Check(!File.Exists(Path.Combine(fixtures,"invalid.silk")) && Directory.GetFiles(root,"*.pcm",SearchOption.AllDirectories).Length == 0,
         "Failed encoding retained output or intermediate PCM.");
-    // A request queued behind another encoder must honor cancellation and
-    // must not allocate temporary output before it acquires the slot.
-    var encodingGate = (SemaphoreSlim)service.GetType().GetField("AudioEncodingGate",BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
-    await encodingGate.WaitAsync();
-    try
+    // Canceled encoding must not allocate temporary output.
+    using (var encodingCancellation = new CancellationTokenSource())
     {
-        using var queuedCancellation = new CancellationTokenSource();
-        var beforeQueued = context.Allocated.Count;
-        var queuedOutput = Path.Combine(fixtures,"queued.silk");
-        var queued = (Task)service.GetType().GetMethod("EncodeSilkAsync",BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(service,
-            [new ProviderRecordBuildRequest("test","test","queued",renewed.LocalPath,"queued"),queuedOutput,35000,queuedCancellation.Token])!;
-        Check(!queued.IsCompleted, "Queued encoding ignored the concurrency slot.");
-        queuedCancellation.Cancel();
-        try { await queued; throw new InvalidOperationException("Queued encoding ignored cancellation."); }
-        catch(OperationCanceledException) when(queuedCancellation.IsCancellationRequested) { }
-        Check(context.Allocated.Count == beforeQueued && !File.Exists(queuedOutput), "Canceled queued encoding allocated output.");
+        var beforeEncoding = context.Allocated.Count;
+        encodingCancellation.Cancel();
+        var encoding = (Task)service.GetType().GetMethod("BuildSilkRecordVariantsAsync")!.Invoke(service,
+            [config,new ProviderRecordBuildRequest("test","test","canceled",renewed.LocalPath,"canceled"),encodingCancellation.Token])!;
+        try { await encoding; throw new InvalidOperationException("Encoding ignored cancellation."); }
+        catch(OperationCanceledException) when(encodingCancellation.IsCancellationRequested) { }
+        Check(context.Allocated.Count == beforeEncoding, "Canceled encoding allocated output.");
     }
-    finally { encodingGate.Release(); }
     var combined = await (Task<string>)service.GetType().GetMethod("CreateStillImageVideoWithAudioAsync")!.Invoke(service,
         [config,image.LocalPath,renewed.LocalPath,CancellationToken.None])!;
     Check(File.Exists(combined) && combined.StartsWith(root + Path.DirectorySeparatorChar), "Gallery synthesis escaped host temporary storage.");

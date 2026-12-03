@@ -75,8 +75,11 @@ public sealed class PluginConfig
     [ConfigField("0 = H265，1 = H264，2 = AV1", Label = "【媒体】优先视频编码")]
     public PreferredVideoCodec PreferredVideoCodec { get; set; } = PreferredVideoCodec.H265;
 
-    [ConfigField("关闭后尝试发送 MP3 语音。", Label = "【媒体】Silk 编码")]
+    [ConfigField("关闭后尝试发送 MP3 语音；官方 QQ 始终使用分段 Silk。", Label = "【媒体】Silk 编码")]
     public bool EnableSilkEncoding { get; set; } = true;
+
+    [ConfigField("开启后同时发送 96 kbps 手机最优；默认仅发送 48 kbps 电脑最优。", Label = "【媒体】同时发送手机最优")]
+    public bool SendMobileBestVoice { get; set; } = false;
 
     [ConfigField("留空自动查找。部分处理需要 ffprobe。", Label = "【媒体】FFmpeg 路径", Placeholder = "ffmpeg")]
     public string FfmpegPath { get; set; } = string.Empty;

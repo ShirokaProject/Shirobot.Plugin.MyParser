@@ -50,9 +50,9 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                 && media.Assets.Where(asset => asset.Kind == MediaAssetKind.Image).Select((_, index) => index)
                     .Any(index => !Config.IsVideoDeliveryEnabled()
                         || string.IsNullOrWhiteSpace(media.Attributes.GetValueOrDefault($"gallery_live_photo_{index}")));
-        // 只有要发 Silk 的会话（QQ 且开启 Silk 编码）才提前编码；其他平台直接发原音频。
+        // 按目标会话的语音策略提前编码；其他会话直接发送原音频。
         var recordPreparation = prepareVoice && audioDownload is not null && VoiceSender.NeedsSilk(message)
-            ? Task.Run(async () => await PrepareTrackSegmentsAsync(media,
+            ? Task.Run(async () => await PrepareTrackSegmentsAsync(message, media,
                 await audioDownload.ConfigureAwait(false), preparationCts.Token).ConfigureAwait(false), preparationCts.Token)
             : null;
         try
@@ -941,12 +941,12 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
 
     /// <summary>提前编码 Silk 语音（QQ）。</summary>
     private async Task<IReadOnlyList<RecordOutgoingSegment>> PrepareTrackSegmentsAsync(
-        ParsedMedia media, string? localPath, CancellationToken cancellationToken)
+        MessageEvent message, ParsedMedia media, string? localPath, CancellationToken cancellationToken)
     {
         if (localPath is null) throw new InvalidOperationException("音频下载未生成本地文件。");
         var timer = Stopwatch.StartNew();
         global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser Silk 语音准备开始: media_id={media.MediaId}");
-        var records = await VoiceSender.EncodeSilkAsync(CreateVoicePackage(media, localPath), cancellationToken).ConfigureAwait(false);
+        var records = await VoiceSender.EncodeSilkAsync(message, CreateVoicePackage(media, localPath), cancellationToken).ConfigureAwait(false);
         global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser Silk 语音准备完成: media_id={media.MediaId}, elapsed_ms={timer.ElapsedMilliseconds}");
         return records;
     }

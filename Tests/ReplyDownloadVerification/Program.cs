@@ -30,7 +30,7 @@ var services = DispatchProxy.Create<IProviderHostServices, TestProxy>();
 {
     "SendSegmentsAsync" => Task.FromResult(new SentMessage("voice")),
     "UploadLocalFileAsync" => Upload(args!),
-    "ReplyTextAsync" => Notice(args!),
+    "ReplyNoticeAsync" => Notice(args!),
     _ => throw new Exception(method.Name)
 };
 Task<string> Upload(object?[] args)
@@ -39,10 +39,10 @@ Task<string> Upload(object?[] args)
     uploads.Add((string)args[2]!);
     return Task.FromResult("uploaded");
 }
-Task<SentMessage> Notice(object?[] args)
+Task Notice(object?[] args)
 {
-    notices.Add((string)args[2]!);
-    return Task.FromResult(new SentMessage("notice"));
+    notices.Add(string.Join(" ", args.Skip(3)));
+    return Task.CompletedTask;
 }
 var context = new ProviderMessageHandlerContext(bot, new PluginConfig { EnableSilkEncoding = true }, provider, services);
 var type = typeof(MyParserPlugin).Assembly.GetType("Shirobot.Plugin.MyParser.MessageHandling.UnifiedMediaMessageHandler", true)!;

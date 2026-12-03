@@ -429,7 +429,12 @@ public sealed record ProviderRecordBuildRequest(
     string PlatformDisplayName,
     string MediaId,
     string LocalAudioPath,
-    string FileNamePrefix);
+    string FileNamePrefix)
+{
+    /// <summary>每段语音的最大秒数；null 表示不分段。</summary>
+    public int? MaxSegmentSeconds { get; init; }
+    public bool IncludeMobileBest { get; init; }
+}
 
 public sealed record ProviderRecordVariant(
     string Name,
