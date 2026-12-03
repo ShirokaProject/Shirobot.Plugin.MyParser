@@ -7,6 +7,8 @@ namespace Shirobot.Plugin.MyParser.MessageHandling;
 internal sealed class ReplyDownloadSubscriptions : IDisposable
 {
     private const int Capacity = 1024;
+    /// <summary>所有回复关键词订阅统一的有效期，从卡片发出时开始计时。</summary>
+    public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
     private readonly Lock _gate = new();
     private readonly Queue<(DateTimeOffset ExpiresAt, IReplySubscription Subscription)> _entries = new();
     private bool _disposed;

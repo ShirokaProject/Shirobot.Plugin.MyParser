@@ -191,6 +191,7 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
                     ? $"共 {MediaCardViewModel.FormatCount(total)} 条评论" : string.Empty,
                 HasGif = comments.Any(item => item.IsGif || item.ReplyPreviews.Any(reply => reply.IsGif)),
                 HasMoreComments = string.Equals(media.Attributes.GetValueOrDefault("comment_has_more"), bool.TrueString, StringComparison.OrdinalIgnoreCase),
+                PageNumber = int.TryParse(media.Attributes.GetValueOrDefault("comment_page"), out var commentPage) && commentPage > 0 ? commentPage : 1,
                 Comments = comments,
             };
             return await context.HostServices.RenderCardUriAsync<CommentCard>(model, media.ProviderId, media.MediaId, cancellationToken).ConfigureAwait(false);

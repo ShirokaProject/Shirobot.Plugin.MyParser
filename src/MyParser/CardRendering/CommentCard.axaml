@@ -60,11 +60,11 @@
         <Style Selector="Grid.avatar.author Ellipse.ring">
             <Setter Property="IsVisible" Value="True" />
         </Style>
-        <Style Selector="Grid.avatar Ellipse.face">
+        <Style Selector="Grid.avatar Ellipse.face, Grid.avatar vm|CircleImage.face">
             <Setter Property="Width" Value="30" />
             <Setter Property="Height" Value="30" />
         </Style>
-        <Style Selector="Grid.avatar.author Ellipse.face">
+        <Style Selector="Grid.avatar.author Ellipse.face, Grid.avatar.author vm|CircleImage.face">
             <Setter Property="Width" Value="26" />
             <Setter Property="Height" Value="26" />
         </Style>
@@ -85,14 +85,19 @@
             <Border Background="{Binding AccentTintGradient}" />
 
             <StackPanel Margin="16,6,16,12" Spacing="10">
-                <Border x:Name="ActionHintBadge" IsVisible="{Binding HasActionHint}"
+                <Border x:Name="ActionHintBadge" IsVisible="{Binding HasHeaderBadge}"
                         Margin="-16,-6,-16,0" Padding="16,7"
                         CornerRadius="0,0,10,10" Background="{DynamicResource PanelBg}"
                         BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0,0,0,0.75">
-                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" HorizontalAlignment="Center">
-                        <Path Data="{Binding Source={x:Static vm:MediaCardIcons.Comment}, Converter={x:Static vm:MediaCardGeometryConverter.Instance}}"
+                    <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6" HorizontalAlignment="Center">
+                        <!-- 页码胶囊：只有一页时隐藏 -->
+                        <Border x:Name="PageBadge" IsVisible="{Binding ShowPageNumber}" Padding="6,1.5" CornerRadius="6"
+                                Background="{Binding AccentSoftGradient}" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding PageText}" Foreground="{DynamicResource TextName}" FontSize="9" FontWeight="SemiBold" />
+                        </Border>
+                        <Path x:Name="HintIcon" Grid.Column="1" IsVisible="{Binding ShowHintIcon}" Data="{Binding Source={x:Static vm:MediaCardIcons.Comment}, Converter={x:Static vm:MediaCardGeometryConverter.Instance}}"
                               Fill="{DynamicResource TextName}" Stretch="Uniform" Width="11" Height="11" VerticalAlignment="Center" />
-                        <TextBlock x:Name="ActionHint" Grid.Column="1" Text="{Binding ActionHintText}"
+                        <TextBlock x:Name="ActionHint" Grid.Column="2" IsVisible="{Binding HasActionHint}" Text="{Binding ActionHintText}"
                                    Foreground="{DynamicResource TextName}" FontSize="10" TextAlignment="Center" TextWrapping="Wrap" />
                     </Grid>
                 </Border>
@@ -111,11 +116,7 @@
                                                 <Ellipse.Fill><MultiBinding Converter="{x:Static vm:AuthorAccentConverter.Instance}" ConverterParameter="ring"><Binding Path="$parent[UserControl].ActualThemeVariant" /><Binding Path="$parent[UserControl].((vm:CommentCardViewModel)DataContext).Platform" /></MultiBinding></Ellipse.Fill>
                                             </Ellipse>
                                             <Ellipse Classes="ring" Width="27.5" Height="27.5" Fill="{DynamicResource AvatarGap}" />
-                                            <Ellipse Classes="face" IsVisible="{Binding HasAvatar}">
-                                                <Ellipse.Fill>
-                                                    <ImageBrush Source="{Binding Avatar}" Stretch="UniformToFill" />
-                                                </Ellipse.Fill>
-                                            </Ellipse>
+                                            <vm:CircleImage Classes="face" IsVisible="{Binding HasAvatar}" Source="{Binding Avatar}" />
                                             <Ellipse Classes="face" IsVisible="{Binding !HasAvatar}"
                                                      Fill="{DynamicResource AvatarEmpty}" />
                                         </Grid>

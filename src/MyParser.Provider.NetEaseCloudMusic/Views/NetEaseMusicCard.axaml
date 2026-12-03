@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:MyParser.Provider.NetEaseCloudMusic.Views"
+             xmlns:brand="using:Shirobot.Plugin.MyParser.CardRendering"
              xmlns:card="using:Shirobot.Plugin.MyParser.CardRendering"
              x:Class="MyParser.Provider.NetEaseCloudMusic.Views.NetEaseMusicCard"
              x:DataType="vm:NetEaseMusicCardViewModel"
@@ -94,11 +95,7 @@
                                     </LinearGradientBrush>
                                 </Ellipse.Fill>
                             </Ellipse>
-                            <Ellipse Width="30" Height="30" IsVisible="{Binding HasAvatar}">
-                                <Ellipse.Fill>
-                                    <ImageBrush Source="{Binding Avatar}" Stretch="UniformToFill" />
-                                </Ellipse.Fill>
-                            </Ellipse>
+                            <brand:CircleImage Width="30" Height="30" IsVisible="{Binding HasAvatar}" Source="{Binding Avatar}" />
                             <Ellipse Width="30" Height="30" IsVisible="{Binding !HasAvatar}" Fill="{Binding AccentGradient}" />
                             <Ellipse Width="5" Height="5" Fill="#17181C" />
                         </Grid>

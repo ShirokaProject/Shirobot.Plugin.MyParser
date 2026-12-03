@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:MyParser.Provider.BiliBili.Views"
+             xmlns:brand="using:Shirobot.Plugin.MyParser.CardRendering"
              xmlns:cr="using:Shirobot.Plugin.MyParser.CardRendering"
              x:Class="MyParser.Provider.BiliBili.Views.BiliDynamicCard"
              x:DataType="vm:BiliDynamicCardViewModel"
@@ -66,11 +67,7 @@
                 <!-- ===== 作者 + 平台标识 ===== -->
                 <Grid ColumnDefinitions="*,Auto">
                     <Grid ColumnDefinitions="Auto,*" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="{Binding AvatarColumnMargin}">
-                        <Ellipse Width="{Binding AvatarSize}" Height="{Binding AvatarSize}" IsVisible="{Binding HasAvatar}">
-                            <Ellipse.Fill>
-                                <ImageBrush Source="{Binding Avatar}" Stretch="UniformToFill" />
-                            </Ellipse.Fill>
-                        </Ellipse>
+                        <brand:CircleImage Width="{Binding AvatarSize}" Height="{Binding AvatarSize}" IsVisible="{Binding HasAvatar}" Source="{Binding Avatar}" />
                         <Ellipse Width="{Binding AvatarSize}" Height="{Binding AvatarSize}" IsVisible="{Binding !HasAvatar}"
                                  Fill="{Binding AccentSoftGradient}" />
                         <TextBlock Text="{Binding AvatarInitial}" IsVisible="{Binding !HasAvatar}" Foreground="{Binding PrimaryBrush}"

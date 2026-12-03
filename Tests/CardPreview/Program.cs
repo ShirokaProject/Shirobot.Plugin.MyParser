@@ -46,28 +46,35 @@ var fontFamily = new FontFamily(OperatingSystem.IsMacOS() ? "PingFang SC" : Oper
 
 if (preview == "--comment-footer")
 {
-    foreach (var (name, platform, hasGif, hasMore, expectedHint) in new[]
+    foreach (var (name, platform, hasGif, hasMore, page, expectedHint) in new[]
     {
-        ("bilibili-next", MediaCardPlatform.Bilibili, false, true, "回复「下一页」或「全部」"),
-        ("bilibili-last", MediaCardPlatform.Bilibili, false, false, ""),
-        ("douyin-next", MediaCardPlatform.Douyin, true, true, "回复「下一页」或「全部」 · 图片编号(如 1) 取原图/GIF"),
+        ("bilibili-next", MediaCardPlatform.Bilibili, false, true, 1, "回复「下一页」或「全部」"),
+        ("bilibili-last", MediaCardPlatform.Bilibili, false, false, 5, ""),
+        ("douyin-single", MediaCardPlatform.Douyin, true, false, 1, "回复图片编号(如 #1) 取原图/GIF"),
+        ("douyin-next", MediaCardPlatform.Douyin, true, true, 3, "回复「下一页」或「全部」\n回复图片编号(如 #1) 取原图/GIF"),
     })
     foreach (var width in new[] { 320, 145 })
     {
         var model = new CommentCardViewModel
         {
-            Platform = platform, SourceMeta = "共 41 条评论", HasGif = hasGif, HasMoreComments = hasMore,
+            Platform = platform, SourceMeta = "共 41 条评论", HasGif = hasGif, HasMoreComments = hasMore, PageNumber = page,
             Comments = [new CommentCardItem { UserName = "示例用户", Message = "这是一条评论。", ShowDivider = false }],
         };
         RenderSingleCard($"comment-{name}-{width}", () => new CommentCard { Width = width, DataContext = model },
             useHostScaling: true, verifyLayout: card =>
             {
                 var hint = card.FindControl<TextBlock>("ActionHint")!;
-                if (hint.IsEffectivelyVisible != hasMore)
+                var hasHint = expectedHint.Length > 0;
+                if (hint.IsEffectivelyVisible != hasHint)
                     throw new InvalidOperationException($"Unexpected pagination hint visibility: {name}.");
+                var showPage = hasMore || page > 1;
+                if (card.FindControl<Border>("PageBadge")!.IsEffectivelyVisible != showPage)
+                    throw new InvalidOperationException($"Unexpected page badge visibility: {name}.");
+                if (card.FindControl<Avalonia.Controls.Shapes.Path>("HintIcon")!.IsEffectivelyVisible != (hasHint && !showPage))
+                    throw new InvalidOperationException($"Unexpected hint icon visibility: {name}.");
                 var summary = card.FindControl<TextBlock>("CommentSummary")!;
                 ValidateLabel(summary, model.FooterText);
-                if (hasMore)
+                if (hasHint)
                 {
                     var list = card.FindControl<ItemsControl>("CommentList")!;
                     var badge = card.FindControl<Border>("ActionHintBadge")!;
@@ -286,7 +293,7 @@ IReadOnlyList<CommentCardItem> ItemsWithReplyImages(IEnumerable<(MediaContentBlo
 var biliComments = new CommentCardViewModel
 {
     Platform = MediaCardPlatform.Bilibili, Cover = landscape,
-    HasMoreComments = true,
+    HasMoreComments = true, PageNumber = 2,
     SourceTitle = "最新证据表明dream使用了新型空气动力学鞘翅", CountText = "热评 4", SourceMeta = "共 3,412 条评论",
     Comments = Items([
         (Comment("强走药大葱", "置顶一下：mod 和地图链接都在简介里，1.16.4 fabric 版本，别下错了[doge]", 2306, 87, TimeSpan.FromHours(5), "IP属地：安徽", author: true), true, null),
@@ -505,28 +512,33 @@ var xCardBare = new XCardViewModel
 
 // ===== 通用兜底卡片（没有专属渲染器的平台，internal，用反射构造） =====
 var pluginAssembly = typeof(CommentCard).Assembly;
-var genericCardType = pluginAssembly.GetType("Shirobot.Plugin.MyParser.Views.MediaCard", throwOnError: true)!;
-var genericModelType = pluginAssembly.GetType("Shirobot.Plugin.MyParser.Views.MediaCardViewModel", throwOnError: true)!;
-object GenericModel(Bitmap? cover, string provider, string kind, string title, string author, string description, string metadata)
-{
-    var model = Activator.CreateInstance(genericModelType)!;
-    foreach (var (name, value) in new (string, object?)[]
-             {
-                 ("Cover", cover), ("ProviderName", provider), ("KindName", kind), ("Title", title),
-                 ("Author", author), ("Description", description), ("Metadata", metadata),
-             })
-        genericModelType.GetProperty(name)!.SetValue(model, value);
-    return model;
-}
+var genericCardType = pluginAssembly.GetType("Shirobot.Plugin.MyParser.Views.GenericMediaCard", throwOnError: true)!;
+var genericModelType = pluginAssembly.GetType("Shirobot.Plugin.MyParser.Views.GenericMediaCardViewModel", throwOnError: true)!;
+object GenericModel(ParsedMedia media, Bitmap? cover) =>
+    genericModelType.GetMethod("Create", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, [media, cover])!;
 Control GenericCard(object model)
 {
     var card = (Control)Activator.CreateInstance(genericCardType)!;
     card.DataContext = model;
     return card;
 }
-var generic = GenericModel(landscape, "示例平台", "Video", "没有专属卡片的平台会用这张兜底卡", "某某作者",
-    "展示标题、作者、简介与部分属性。", "duration: 754  ·  views: 120000");
-var genericBare = GenericModel(null, "示例平台", "Other", "没有封面的内容", "", "", "");
+var generic = GenericModel(new ParsedMedia
+{
+    ProviderId = "example", ProviderName = "示例平台", MediaId = "demo", Kind = ParsedMediaKind.Video,
+    Title = "没有专属卡片的平台会用这张兜底卡", AuthorName = "某某作者",
+    Description = "专属卡片渲染失败时也会回退到这里：展示标题、作者、简介与常见计数，内部字段不会上卡。",
+    Tags = ["示例", "兜底卡片"],
+    Attributes = new Dictionary<string, string>
+    {
+        ["duration_seconds"] = "754", ["views"] = "120000", ["likes"] = "8640", ["comments"] = "312",
+        ["publish_time"] = "2026-11-25T20:14:00+08:00", ["aid"] = "114514", ["webid"] = "should-not-show",
+    },
+}, landscape);
+var genericBare = GenericModel(new ParsedMedia
+{
+    ProviderId = "example", ProviderName = "示例平台", MediaId = "bare", Kind = ParsedMediaKind.Article,
+    Title = "没有封面的内容",
+}, null);
 
 // ===== YouTube（Material Design 3，走线上渲染器的 CreateViewModel） =====
 var youTubeRenderer = typeof(YouTubeCard).Assembly.GetType("MyParser.Provider.YouTube.YouTubeMediaCardRenderer", throwOnError: true)!;

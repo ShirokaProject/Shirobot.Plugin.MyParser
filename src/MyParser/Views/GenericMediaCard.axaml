@@ -1,0 +1,144 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Shirobot.Plugin.MyParser.Views"
+             xmlns:brand="using:Shirobot.Plugin.MyParser.CardRendering"
+             x:Class="Shirobot.Plugin.MyParser.Views.GenericMediaCard"
+             x:DataType="vm:GenericMediaCardViewModel"
+             Width="320">
+
+    <Design.DataContext>
+        <vm:GenericMediaCardViewModel />
+    </Design.DataContext>
+
+    <!-- Material Design 3：不属于任何平台，用中性靛蓝 #5B63C8 做种子色，明暗两套色调 -->
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="Md3SurfaceContainerLow">#F6F2FA</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3SurfaceContainerHigh">#EAE7EF</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3SurfaceContainerHighest">#E4E1E9</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3OnSurface">#1B1B21</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3OnSurfaceVariant">#46464F</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3Primary">#4C56AF</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3OnPrimary">#FFFFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3PrimaryContainer">#E0E0FF</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3OnPrimaryContainer">#00006E</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3SecondaryContainer">#E2E0F9</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3OnSecondaryContainer">#191A2C</SolidColorBrush>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="Md3SurfaceContainerLow">#1B1B21</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3SurfaceContainerHigh">#2A292F</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3SurfaceContainerHighest">#35343A</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3OnSurface">#E4E1E9</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3OnSurfaceVariant">#C7C5D0</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3Primary">#BDC2FF</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3OnPrimary">#1A247E</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3PrimaryContainer">#343D96</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3OnPrimaryContainer">#E0E0FF</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3SecondaryContainer">#45464F</SolidColorBrush>
+                    <SolidColorBrush x:Key="Md3OnSecondaryContainer">#E2E0F9</SolidColorBrush>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <!--
+        与 YouTube 卡同一结构：顶部封面（无封面时是一条带类型图标的色带），
+        内容面板四角圆角、上沿压住封面、下沿压住底栏；外层用底栏色打底，圆角处自然衔接。
+    -->
+    <StackPanel Background="{DynamicResource Md3SurfaceContainerHigh}">
+        <Border Height="{Binding CoverHeight}" ClipToBounds="True" Background="{DynamicResource Md3SurfaceContainerHighest}">
+            <Grid>
+                <Image Source="{Binding Cover}" Stretch="UniformToFill" IsVisible="{Binding HasCover}" />
+                <Border IsVisible="{Binding !HasCover}" Width="52" Height="52" CornerRadius="16" Margin="0,0,0,20"
+                        Background="{DynamicResource Md3PrimaryContainer}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Viewbox Width="24" Height="24">
+                        <Canvas Width="24" Height="24">
+                            <Path Data="{Binding KindIcon}" Fill="{DynamicResource Md3OnPrimaryContainer}" />
+                        </Canvas>
+                    </Viewbox>
+                </Border>
+                <!-- 左上角类型标签 -->
+                <Border Margin="12" Padding="8,4,10,4" CornerRadius="8" HorizontalAlignment="Left" VerticalAlignment="Top"
+                        Background="{DynamicResource Md3SurfaceContainerLow}" Opacity="0.94">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <Viewbox Width="13" Height="13" VerticalAlignment="Center">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="{Binding KindIcon}" Fill="{DynamicResource Md3Primary}" />
+                            </Canvas>
+                        </Viewbox>
+                        <TextBlock Text="{Binding KindName}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Md3OnSurface}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
+
+        <Border Margin="0,-20,0,0" CornerRadius="20" Background="{DynamicResource Md3SurfaceContainerLow}">
+            <StackPanel Spacing="12" Margin="12,16,12,16">
+                <TextBlock Text="{Binding Title}" Margin="4,0" FontSize="15" LineHeight="21" FontWeight="SemiBold"
+                           Foreground="{DynamicResource Md3OnSurface}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
+
+                <TextBlock IsVisible="{Binding HasDescription}" Text="{Binding Description}" Margin="4,-4,4,0" FontSize="12" LineHeight="18"
+                           Foreground="{DynamicResource Md3OnSurfaceVariant}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
+
+                <TextBlock IsVisible="{Binding HasTags}" Text="{Binding TagsText}" Margin="4,-4,4,0" FontSize="11" FontWeight="SemiBold"
+                           Foreground="{DynamicResource Md3Primary}" TextTrimming="CharacterEllipsis" />
+
+                <!-- 作者：首字母头像 -->
+                <Grid IsVisible="{Binding HasAuthor}" ColumnDefinitions="Auto,*" Margin="4,0">
+                    <Border Width="34" Height="34" CornerRadius="17" Background="{DynamicResource Md3PrimaryContainer}">
+                        <TextBlock Text="{Binding AuthorInitial}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource Md3OnPrimaryContainer}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="1">
+                        <TextBlock Text="{Binding Author}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Md3OnSurface}"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding AuthorMeta}" FontSize="11" Foreground="{DynamicResource Md3OnSurfaceVariant}"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- 时长 / 播放 / 点赞 / 评论 / 收藏 / 分享：tonal 色块 -->
+                <ItemsControl IsVisible="{Binding HasChips}" ItemsSource="{Binding Chips}" Margin="4,0">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel ItemSpacing="6" LineSpacing="6" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:GenericMediaCardChip">
+                            <Border CornerRadius="8" Padding="9,5,11,5" Background="{DynamicResource Md3SecondaryContainer}">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <Viewbox Width="14" Height="14" VerticalAlignment="Center">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{Binding Icon}" Fill="{DynamicResource Md3Primary}" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="{Binding Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Md3OnSecondaryContainer}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Border>
+
+        <!-- 底栏：左平台名（首字母徽标），右署名 -->
+        <Grid ColumnDefinitions="*,Auto" Background="{DynamicResource Md3SurfaceContainerHigh}">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="16,10,0,10">
+                <Border Width="18" Height="18" CornerRadius="5" Background="{DynamicResource Md3Primary}" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding ProviderInitial}" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource Md3OnPrimary}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Text="{Binding ProviderName}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Md3OnSurface}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="160" />
+            </StackPanel>
+            <brand:CardBrandMark Grid.Column="1" TextSize="8" Opacity="0.8" Margin="8,8,16,8" VerticalAlignment="Center"
+                                 TextElement.Foreground="{DynamicResource Md3OnSurfaceVariant}" />
+        </Grid>
+    </StackPanel>
+</UserControl>

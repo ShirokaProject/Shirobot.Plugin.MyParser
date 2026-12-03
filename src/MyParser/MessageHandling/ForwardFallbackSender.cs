@@ -71,7 +71,7 @@ internal sealed class ForwardFallbackSender(
     ReplyDownloadSubscriptions replies)
 {
     public const string ReplyKeyword = "原图";
-    private static readonly TimeSpan ReplyLifetime = TimeSpan.FromMinutes(60);
+    private static readonly TimeSpan ReplyLifetime = ReplyDownloadSubscriptions.Lifetime;
     private const int MaxLongImageItems = 30;
     private const int MaxReplyNodes = 30;
 

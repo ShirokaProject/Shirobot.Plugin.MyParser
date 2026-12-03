@@ -26,25 +26,8 @@ internal sealed class ProviderMediaCardRenderer(IBotContext context, IProviderHo
                     : hostServices.DecodeBase64ImageForRender(image.Uri);
             }
 
-            var metadata = media.Attributes
-                .Where(pair => !string.IsNullOrWhiteSpace(pair.Value)
-                    && pair.Key is not ("lyrics" or "translated_lyrics")
-                    && !pair.Key.Contains("url", StringComparison.OrdinalIgnoreCase)
-                    && !pair.Key.Contains("cookie", StringComparison.OrdinalIgnoreCase)
-                    && !pair.Key.Contains("token", StringComparison.OrdinalIgnoreCase))
-                .Take(5)
-                .Select(pair => $"{pair.Key}: {pair.Value}");
-            var viewModel = new MediaCardViewModel
-            {
-                Cover = cover,
-                ProviderName = media.ProviderName,
-                KindName = media.Kind.ToString(),
-                Title = media.Title ?? media.MediaId,
-                Author = media.AuthorName ?? string.Empty,
-                Description = media.Description ?? string.Empty,
-                Metadata = string.Join("  ·  ", metadata),
-            };
-            return await hostServices.RenderCardUriAsync<MediaCard>(viewModel, media.ProviderId, media.MediaId, cancellationToken).ConfigureAwait(false);
+            var viewModel = GenericMediaCardViewModel.Create(media, cover);
+            return await hostServices.RenderCardUriAsync<GenericMediaCard>(viewModel, media.ProviderId, media.MediaId, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

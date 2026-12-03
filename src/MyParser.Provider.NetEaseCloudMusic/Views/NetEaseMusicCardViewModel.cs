@@ -17,7 +17,7 @@ public sealed partial class NetEaseMusicCardViewModel
 {
     public MediaCardPlatform Platform => MediaCardPlatform.NetEase;
     public IBrush AccentGradient => Platform.CreateGradient(1, 1);
-    /// <summary>左下角提示：回复卡片 mp3 获取音频文件（1 小时内有效）。</summary>
+    /// <summary>左下角提示：回复卡片 mp3 获取音频文件（10 分钟内有效）。</summary>
     public string ReplyHint { get; init; } = "回复 mp3 获取原音频";
     public bool HasReplyHint => !string.IsNullOrWhiteSpace(ReplyHint);
     public IBrush AccentSoftGradient => Platform.CreateGradient(0.13, 0.13);

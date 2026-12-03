@@ -31,6 +31,14 @@ public sealed class CommentCardViewModel
     /// <summary>底部说明，例如 "共 1.2万 条评论"。</summary>
     public string SourceMeta { get; init; } = string.Empty;
     public bool HasSourceMeta => !string.IsNullOrWhiteSpace(SourceMeta);
+    /// <summary>当前评论页码（从 1 开始）。只有一页时不显示；还有下一页或已经翻过页时显示「第 N 页」。</summary>
+    public int PageNumber { get; init; } = 1;
+    public bool ShowPageNumber => PageNumber > 1 || HasMoreComments;
+    public string PageText => $"第 {PageNumber} 页";
+    /// <summary>顶部提示条：有操作提示或需要显示页码时出现。</summary>
+    public bool HasHeaderBadge => HasActionHint || ShowPageNumber;
+    /// <summary>提示条左侧的评论图标：显示页码时由页码胶囊打头，不再叠一个图标。</summary>
+    public bool ShowHintIcon => HasActionHint && !ShowPageNumber;
     public string FooterText => HasSourceMeta ? $"{PlatformName} · {SourceMeta}" : PlatformName;
     /// <summary>右上角胶囊，例如 "热评 10"。</summary>
     public string CountText { get; init; } = string.Empty;
@@ -45,9 +53,10 @@ public sealed class CommentCardViewModel
         get
         {
             var actions = new List<string>(2);
-            if (HasMoreComments) actions.Add("「下一页」或「全部」");
-            if (HasImageHint || HasGif) actions.Add("图片编号(如 1) 取原图/GIF");
-            return actions.Count == 0 ? string.Empty : "回复" + string.Join(" · ", actions);
+            if (HasMoreComments) actions.Add("回复「下一页」或「全部」");
+            if (HasImageHint || HasGif) actions.Add("回复图片编号(如 #1) 取原图/GIF");
+            // 每条操作独占一行，避免挤在一行时从「取原图」中间断开。
+            return string.Join("\n", actions);
         }
     }
 

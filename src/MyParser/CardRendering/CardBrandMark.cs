@@ -1,7 +1,6 @@
 using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Shapes;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -20,7 +19,7 @@ public sealed class CardBrandMark : StackPanel
     private readonly TextBlock _version;
     private readonly TextBlock _powered;
     private readonly TextBlock _name;
-    private readonly Ellipse _icon;
+    private readonly CircleImage _icon;
 
     public CardBrandMark()
     {
@@ -30,9 +29,8 @@ public sealed class CardBrandMark : StackPanel
         _version = new TextBlock { Text = VersionText, HorizontalAlignment = HorizontalAlignment.Right };
         _powered = new TextBlock { Text = "Powered By", VerticalAlignment = VerticalAlignment.Center };
         _name = new TextBlock { Text = "ShiroBot", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        _icon = new Ellipse { VerticalAlignment = VerticalAlignment.Center };
-        if (Icon is { } icon) _icon.Fill = new ImageBrush(icon) { Stretch = Stretch.UniformToFill };
-        else _icon.IsVisible = false;
+        _icon = new CircleImage { VerticalAlignment = VerticalAlignment.Center, Source = Icon };
+        if (_icon.Source is null) _icon.IsVisible = false;
 
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, HorizontalAlignment = HorizontalAlignment.Right };
         row.Children.Add(_powered);

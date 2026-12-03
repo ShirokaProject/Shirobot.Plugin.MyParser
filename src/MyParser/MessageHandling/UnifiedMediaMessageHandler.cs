@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Diagnostics;
 using System.Text.Json;
@@ -273,7 +274,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         var slots = CommentImageNumbering.Number(allComments);
         if (slots.Count == 0) return;
 
-        _contentReplies.Register(BotContext.Message, message, cardMessageId, TimeSpan.FromMinutes(60), async reply =>
+        _contentReplies.Register(BotContext.Message, message, cardMessageId, ReplyDownloadSubscriptions.Lifetime, async reply =>
         {
             var numbers = ParseRequestedImageNumbers(reply.GetPlainText());
             BotLog.Info($"MyParser 开始处理评论图片编号取图请求: media_id={media.MediaId}, numbers={string.Join(',', numbers)}, total={slots.Count}, target={cardMessageId}");
@@ -315,7 +316,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         var comments = media.Content.Where(block => block.Attributes.GetValueOrDefault("category") == "comment"
             && SelectCommentImageUrls(block).Count > 0).Take(30).ToArray();
         if (comments.Length == 0) return;
-        _contentReplies.Register(BotContext.Message, message, cardMessageId, TimeSpan.FromMinutes(60), async reply =>
+        _contentReplies.Register(BotContext.Message, message, cardMessageId, ReplyDownloadSubscriptions.Lifetime, async reply =>
         {
             BotLog.Info($"MyParser 开始处理评论原图请求: media_id={media.MediaId}, count={comments.Length}, target={cardMessageId}");
             await SendCommentMediaDirectlyAsync(reply, media, comments, SelectCommentImageUrls,
@@ -331,7 +332,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                 && SelectCommentImageUrls(block).Count > 0)
             .Take(30)
             .ToArray();
-        _contentReplies.Register(BotContext.Message, message, cardMessageId, TimeSpan.FromMinutes(30), async reply =>
+        _contentReplies.Register(BotContext.Message, message, cardMessageId, ReplyDownloadSubscriptions.Lifetime, async reply =>
         {
             BotLog.Info($"MyParser 开始处理评论 GIF 请求: media_id={media.MediaId}, candidates={imageComments.Length}, target={cardMessageId}");
             await SendCommentMediaDirectlyAsync(reply, media, imageComments, SelectCommentImageUrls,
@@ -342,7 +343,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
     private void RegisterCommentPaginationReply(MessageEvent message, string cardMessageId, ParsedMedia media)
     {
         if (BotContext?.Message is null || PrimaryProvider is not IProviderCommentPaginator paginator) return;
-        _contentReplies.Register(BotContext.Message, message, cardMessageId, TimeSpan.FromMinutes(30), async reply =>
+        _contentReplies.Register(BotContext.Message, message, cardMessageId, ReplyDownloadSubscriptions.Lifetime, async reply =>
         {
             var fetchAll = IsAllCommentsKeyword(reply.GetPlainText());
             BotLog.Info($"MyParser 开始处理评论翻页请求: media_id={media.MediaId}, fetch_all={fetchAll}, target={cardMessageId}");
@@ -401,6 +402,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             .ToArray();
         var hasApiMore = string.Equals(media.Attributes.GetValueOrDefault("comment_has_more"), bool.TrueString, StringComparison.OrdinalIgnoreCase);
         var cursor = media.Attributes.GetValueOrDefault("comment_cursor");
+        var nextPage = (int.TryParse(media.Attributes.GetValueOrDefault("comment_page"), out var currentPage) && currentPage > 0 ? currentPage : 1) + 1;
 
         if (overflow.Length > 0)
         {
@@ -409,6 +411,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             var updatedAttributes = new Dictionary<string, string>(media.Attributes, StringComparer.Ordinal)
             {
                 ["comment_has_more"] = (remaining.Length > 0 || (hasApiMore && !string.IsNullOrWhiteSpace(cursor))).ToString(),
+                ["comment_page"] = nextPage.ToString(CultureInfo.InvariantCulture),
             };
             return media with
             {
@@ -425,6 +428,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         {
             ["comment_cursor"] = page.NextCursor ?? string.Empty,
             ["comment_has_more"] = page.HasMore.ToString(),
+            ["comment_page"] = nextPage.ToString(CultureInfo.InvariantCulture),
         };
         return media with
         {
@@ -668,7 +672,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         && !string.IsNullOrWhiteSpace(media.CoverUrl);
 
     private void RegisterDouyinSoundReply(MessageEvent message, string messageId, ParsedMedia media, Task<string?>? audioDownload) =>
-        _contentReplies.Register(BotContext.Message, message, messageId, TimeSpan.FromMinutes(60),
+        _contentReplies.Register(BotContext.Message, message, messageId, ReplyDownloadSubscriptions.Lifetime,
             reply => IsDouyinMusicVideoReply(reply.GetPlainText())
                 ? SendDouyinMusicVideoAsync(reply, media, audioDownload)
                 : UploadOriginalAudioAsync(reply, media, () => GetDouyinSoundPathAsync(media, audioDownload, MyParserRuntime.BackgroundCancellationToken)),
@@ -728,9 +732,9 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         }
     }
 
-    /// <summary>60 分钟内回复这条消息「mp3」（或 dl）上传下载好的原音频文件。</summary>
+    /// <summary>10 分钟内回复这条消息「mp3」（或 dl）上传下载好的原音频文件。</summary>
     private void RegisterAudioFileReply(MessageEvent message, string messageId, ParsedMedia media, Func<Task<string?>> pathProvider)
-        => _audioDownloads.Register(BotContext.Message, message, messageId, TimeSpan.FromMinutes(60),
+        => _audioDownloads.Register(BotContext.Message, message, messageId, ReplyDownloadSubscriptions.Lifetime,
             reply => UploadOriginalAudioAsync(reply, media, pathProvider));
 
     private async Task UploadOriginalAudioAsync(MessageEvent reply, ParsedMedia media, Func<Task<string?>> pathProvider)
