@@ -11,7 +11,8 @@ internal sealed partial class MessageParseCoordinator(
     IBotContext botContext,
     PluginConfig config,
     ProviderCatalog catalog,
-    ParseTaskManager taskManager)
+    ParseTaskManager taskManager,
+    IProviderHostServices hostServices)
 {
     internal const string ParseCommand = "#解析";
     internal const string CommentsCommand = "#评论解析";
@@ -121,7 +122,7 @@ internal sealed partial class MessageParseCoordinator(
         if (string.IsNullOrWhiteSpace(text))
         {
             if (!taskManager.IsResponseSuppressed(message))
-                await botContext.Message.ReplyAsync(message, HasQuote(message)
+                await ReplyNoticeAsync(message, "未找到解析链接", HasQuote(message)
                     ? "引用的消息里没有找到可解析的链接。"
                     : $"请在 {commandName} 后附上链接，或引用带链接的消息再发送 {commandName}。").ConfigureAwait(false);
             return;
@@ -232,14 +233,16 @@ internal sealed partial class MessageParseCoordinator(
         if (provider is null)
         {
             if (!silentProviderMismatch)
-                await botContext.Message.ReplyAsync(message, "未找到可处理该链接的解析提供商。").ConfigureAwait(false);
+                await ReplyNoticeAsync(message, "暂不支持该链接", "未找到可处理该链接的解析提供商。",
+                    "请检查链接是否完整，或直接打开原链接。").ConfigureAwait(false);
             return;
         }
 
         if (!catalog.IsProviderEnabled(provider))
         {
             if (!silentProviderMismatch)
-                await botContext.Message.ReplyAsync(message, $"{provider.Name} 解析已关闭。").ConfigureAwait(false);
+                await ReplyNoticeAsync(message, "解析已关闭", $"{provider.Name} 解析已关闭。",
+                    "请联系管理员检查插件配置。").ConfigureAwait(false);
             return;
         }
 
@@ -249,7 +252,8 @@ internal sealed partial class MessageParseCoordinator(
         var handler = catalog.GetHandler(provider.Id);
         if (handler is null)
         {
-            await botContext.Message.ReplyAsync(message, $"{provider.Name} 已识别，但该 provider 未接入消息发送流程。").ConfigureAwait(false);
+            await ReplyNoticeAsync(message, "解析服务不可用", $"{provider.Name} 已识别，但该 provider 未接入消息发送流程。",
+                "请联系管理员检查插件配置。").ConfigureAwait(false);
             return;
         }
 
@@ -271,6 +275,9 @@ internal sealed partial class MessageParseCoordinator(
             global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 解析任务已取消: channel={message.Channel.Id}, message_id={message.MessageId}");
         }
     }
+
+    private Task ReplyNoticeAsync(MessageEvent message, string title, string description, string hint = "") =>
+        hostServices.ReplyNoticeAsync(config, message, "MyParser", title, description, hint);
 
     private static bool ContainsHttpUrl(string? text) =>
         !string.IsNullOrWhiteSpace(text)

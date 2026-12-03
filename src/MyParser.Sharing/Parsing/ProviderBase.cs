@@ -88,7 +88,7 @@ public abstract class ProviderMessageHandlerBase(ProviderMessageHandlerContext c
         CancellationToken cancellationToken)
     {
         await RemoveReactionAsync(message, "351", ReactionPlatformName).ConfigureAwait(false);
-        await ReplyAsync(message, $"{ReactionPlatformName} 暂不支持评论解析。").ConfigureAwait(false);
+        await ReplyNoticeAsync(message, "暂不支持评论解析", $"{ReactionPlatformName} 暂不支持评论解析。").ConfigureAwait(false);
     }
 
     protected Task ReactAsync(MessageEvent message, string faceId, string platformName)
@@ -105,6 +105,9 @@ public abstract class ProviderMessageHandlerBase(ProviderMessageHandlerContext c
     {
         return HostServices.ReplyTextAsync(Config, message, text);
     }
+
+    protected Task ReplyNoticeAsync(MessageEvent message, string title, string description, string hint = "") =>
+        HostServices.ReplyNoticeAsync(Config, message, ReactionPlatformName, title, description, hint);
 
     protected Task ReportFailureAsync(MessageEvent message, ProviderFailureKind kind,
         Exception? exception = null, string? diagnosticContext = null)

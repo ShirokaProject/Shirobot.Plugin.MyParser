@@ -1,12 +1,19 @@
 using System.Reflection;
 using System.Net;
 using System.Net.Sockets;
+using Avalonia;
+using Avalonia.Headless;
 using ShiroBot.AvaloniaSdk;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser;
 using Shirobot.Plugin.MyParser.Parsing;
+using Shirobot.Plugin.MyParser.CardRendering;
 
+AppBuilder.Configure<Application>().UseSkia()
+    .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
+// This console verifier has no dispatcher loop; only bitmap decoding needs Avalonia.
+SynchronizationContext.SetSynchronizationContext(null);
 var directory = Path.Combine(Path.GetTempPath(), "myparser-card-protocol-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(directory);
 var runtime = typeof(PluginConfig).Assembly.GetType("Shirobot.Plugin.MyParser.MyParserRuntime", true)!;
@@ -89,6 +96,34 @@ try
             await services.SendImageAsync(new MessageEvent { Platform = "qq", InstanceId = "test", MessageId = "source", Sender = new User("tester"), Channel = new Channel("test", ChannelType.Group), Segments = [] }, new ImageSegment(uri));
             if (((CardMessages)messages).LastUri != uri) throw new Exception("Sender changed the selected protocol.");
         }
+        var noticeSource = new MessageEvent { Platform = "qq", InstanceId = "test", MessageId = "notice-source",
+            Sender = new User("tester"), Channel = new Channel("test", ChannelType.Group), Segments = [] };
+        config.QuoteReply = true;
+        await services.ReplyNoticeAsync(config, noticeSource, "MyParser", "暂不支持该链接",
+            "未找到可处理该链接的解析提供商。", "请检查链接是否完整。");
+        var noticeSegments = ((CardMessages)messages).LastSegments;
+        if (noticeSegments.OfType<QuoteSegment>().Single().MessageId != noticeSource.MessageId
+            || noticeSegments.OfType<ImageSegment>().Single().Summary != "暂不支持该链接：未找到可处理该链接的解析提供商。")
+            throw new Exception("Notice card lost quote or summary.");
+        if (((CardRender)renderer).LastModel is not ProviderFailureCardViewModel { IsGeneric: true, Title: "暂不支持该链接" })
+            throw new Exception("Notice did not use the generic status card.");
+        var noticeUri = noticeSegments.OfType<ImageSegment>().Single().Uri;
+        if (services.GetUriMode(noticeUri) != (protocol == 0 ? "base64" : protocol == 1 ? "file" : "http"))
+            throw new Exception("Notice card ignored selected protocol.");
+        config.QuoteReply = false;
+        foreach (var providerName in new[] { "Bilibili", "抖音", "网易云音乐" })
+        {
+            await services.ReportFailureAsync(config, noticeSource, providerName, ProviderFailureKind.AuthenticationRequired);
+            if (((CardRender)renderer).LastModel is not ProviderFailureCardViewModel failureModel
+                || !((CardMessages)messages).LastSegments.OfType<ImageSegment>().Any())
+                throw new Exception($"Failure did not use a status card: {providerName}");
+            config.SendProviderFailureCards = false;
+            await services.ReportFailureAsync(config, noticeSource, providerName, ProviderFailureKind.AuthenticationRequired);
+            var fallbackText = string.Concat(((CardMessages)messages).LastSegments.OfType<TextSegment>().Select(segment => segment.Text));
+            if (fallbackText != $"{failureModel.Title}：{failureModel.Description} {failureModel.Hint}".TrimEnd())
+                throw new Exception($"Card and text descriptions diverged: {providerName}");
+            config.SendProviderFailureCards = true;
+        }
         if (protocol != 0)
         {
             using var lateCancellation = new CancellationTokenSource();
@@ -114,6 +149,38 @@ try
         try { await services.BuildRenderedCardUriAsync(CardRender.Png, "test", "cancel", cancelled.Token); throw new Exception("Cancelled card unexpectedly succeeded."); }
         catch (OperationCanceledException) { }
         Console.WriteLine($"12 card branches and outgoing images verified: protocol={protocol}");
+    }
+    using (var lifetime = (IDisposable)Activator.CreateInstance(assembly.GetType("Shirobot.Plugin.MyParser.ProviderHostServices", true)!,
+        [bot, new PluginConfig { FileProtocol = 0 }])!)
+    {
+        var services = (IProviderHostServices)lifetime;
+        var config = new PluginConfig();
+        var source = new MessageEvent { Platform = "qq", InstanceId = "test", MessageId = "notice-fallback",
+            Sender = new User("tester"), Channel = new Channel("test", ChannelType.Group), Segments = [] };
+        var probe = (CardMessages)messages;
+        foreach (var failure in new[] { "disabled", "render", "rejected" })
+        {
+            config.SendProviderFailureCards = failure != "disabled";
+            CardRender.FailRender = failure == "render";
+            probe.RejectImages = failure == "rejected";
+            try
+            {
+                await services.ReplyNoticeAsync(config, source, "网易云音乐", "音频文件上传失败", "上传未完成。", "请稍后重试。");
+                if (probe.LastSegments.OfType<ImageSegment>().Any()
+                    || string.Concat(probe.LastSegments.OfType<TextSegment>().Select(segment => segment.Text))
+                        != "音频文件上传失败：上传未完成。 请稍后重试。")
+                    throw new Exception($"Notice text fallback failed: {failure}");
+            }
+            finally { CardRender.FailRender = false; probe.RejectImages = false; }
+        }
+        var before = probe.SendCount;
+        config.SendProviderFailureMessages = false;
+        await services.ReplyNoticeAsync(config, source, "MyParser", "test", "disabled");
+        config.SendProviderFailureMessages = true;
+        config.SendProviderFailureMessagesToGroups = false;
+        await services.ReplyNoticeAsync(config, source, "MyParser", "test", "group disabled");
+        if (probe.SendCount != before) throw new Exception("Notice ignored failure-message switches.");
+        Console.WriteLine("Generic notice cards, text fallback and message switches verified.");
     }
     foreach (var protocol in new[] { 1, 0, 1, 2, 0 })
     {
@@ -163,15 +230,18 @@ public class CardRender : DispatchProxy
     public int ArrayRenders { get; private set; }
     public int FileRenders { get; private set; }
     public List<string> RenderedFiles { get; } = [];
+    public object? LastModel { get; private set; }
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
         if (method!.Name == "RenderControlPngAsync")
         {
+            LastModel = args?[0];
             ArrayRenders++;
             return FailRender ? Task.FromException<byte[]>(new IOException("render-failed")) : Task.FromResult(Png);
         }
         if (method.Name == "RenderControlPngToFileUriAsync")
         {
+            LastModel = args?[0];
             FileRenders++;
             if (FailRender) return Task.FromException<string>(new IOException("render-failed"));
             var path = Path.Combine(Path.GetTempPath(), "myparser-card-probe-" + Guid.NewGuid().ToString("N") + ".png");
@@ -196,10 +266,24 @@ public class CardBot : DispatchProxy
 public class CardMessages : DispatchProxy
 {
     public string? LastUri { get; private set; }
+    public MessageSegment[] LastSegments { get; private set; } = [];
+    public int SendCount { get; private set; }
+    public bool RejectImages { get; set; }
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
+        LastSegments = [];
         foreach (var value in args ?? [])
-            if (value is IEnumerable<MessageSegment> segments) LastUri = segments.OfType<ImageSegment>().Single().Uri;
+        {
+            if (value is string text) LastSegments = [new TextSegment(text)];
+            if (value is IEnumerable<MessageSegment> segments)
+            {
+                LastSegments = [.. LastSegments, .. segments];
+            }
+        }
+        LastUri = LastSegments.OfType<ImageSegment>().SingleOrDefault()?.Uri;
+        SendCount++;
+        if (RejectImages && LastSegments.OfType<ImageSegment>().Any())
+            return Task.FromException<SentMessage>(new IOException("image-rejected"));
         if (method!.ReturnType == typeof(Task<SentMessage>)) return Task.FromResult(new SentMessage("sent"));
         throw new NotSupportedException(method.Name);
     }

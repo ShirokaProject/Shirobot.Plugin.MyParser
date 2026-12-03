@@ -55,6 +55,26 @@ Check(!Try("qq", groupA, localizedShare).Blocked, "The first localized link must
 Check(Try("qq", groupA, "https://www.bilibili.com/video/BV1YSsG69Exn/?p=2").Blocked,
     "Localized and canonical links must share a cooldown.");
 
+const string festivalShare = "https://www.bilibili.com/festival/ProjectNordExpress?bvid=BV1aSei65EFe&p=1&share_source=QQ";
+Check((string?)ParseUrl("ExtractStrictBilibiliUrl", festivalShare) == "https://www.bilibili.com/video/BV1aSei65EFe/?p=1",
+    "Festival video links must normalize to their canonical video URL.");
+Check(ParseUrl("ClassifyLink", festivalShare)?.ToString() == "Video", "Festival videos must match the video provider.");
+Check((string?)ParseUrl("ExtractBvid", festivalShare) == "BV1aSei65EFe", "Festival links must preserve their BV ID.");
+Check((int?)ParseUrl("ExtractVideoPage", festivalShare) == 1, "Festival links must preserve the selected part.");
+Check((string?)ParseUrl("ExtractStrictBilibiliUrl",
+    "https://www.bilibili.com/zh-Hans/festival/example?p=2&bvid=%42%56%31aSei65EFe")
+    == "https://www.bilibili.com/video/BV1aSei65EFe/?p=2", "Encoded festival parameters must normalize.");
+Check(ParseUrl("ClassifyLink", "https://www.bilibili.com/festival/example?bvid=invalid")?.ToString() == "Unknown",
+    "Festival pages without a valid BV ID must not be treated as videos.");
+Check(ParseUrl("ClassifyLink", "https://www.bilibili.com/unknown?bvid=BV1aSei65EFe")?.ToString() == "Unknown",
+    "A BV query on arbitrary routes must not be treated as a video.");
+Check(ParseUrl("ExtractStrictBilibiliUrl", "https://example.com/festival/example?bvid=BV1aSei65EFe") is null,
+    "Festival normalization must not accept unrelated hosts.");
+var normalizedFestival = (string)ParseUrl("ExtractStrictBilibiliUrl", festivalShare)!;
+Check(!Try("qq", groupA, normalizedFestival).Blocked, "The first normalized festival link must pass.");
+Check(Try("qq", groupA, "https://www.bilibili.com/video/BV1aSei65EFe/?p=1").Blocked,
+    "Festival and canonical video links must share a cooldown.");
+
 var lightAppExtractor = typeof(BiliArticleDocument).Assembly
     .GetType("MyParser.Provider.BiliBili.Parsing.BilibiliLightAppUrlExtractor", true)!
     .GetMethod("ExtractParseText")!;

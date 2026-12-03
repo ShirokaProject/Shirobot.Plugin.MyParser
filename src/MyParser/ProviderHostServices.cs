@@ -21,6 +21,7 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
     private readonly ProviderMessageSender _messageSender;
     private readonly ProviderReactionService _reactionService;
     private readonly ProviderFailureReporter _failureReporter;
+    private readonly ProviderStatusSender _statusSender;
     private readonly ProviderLocalFileService _localFiles;
     private LocalVideoHttpServer? _localVideoHttpServer;
     private readonly Lock _localMediaHttpLock = new();
@@ -31,7 +32,8 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
         this.pluginConfig = pluginConfig;
         _messageSender = new ProviderMessageSender(context);
         _reactionService = new ProviderReactionService(context);
-        _failureReporter = new ProviderFailureReporter(_messageSender, this);
+        _statusSender = new ProviderStatusSender(_messageSender, this);
+        _failureReporter = new ProviderFailureReporter(_statusSender);
         _localFiles = new ProviderLocalFileService(context, _messageSender);
     }
 
@@ -55,6 +57,10 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
     {
         return _failureReporter.ReportAsync(config, message, providerName, kind, exception, diagnosticContext);
     }
+
+    public Task ReplyNoticeAsync(PluginConfig config, IncomingMessage message, string providerName,
+        string title, string description, string hint = "") =>
+        _statusSender.SendAsync(config, message, new ProviderStatus(providerName, "操作提示", title, description, hint));
 
     public Task<SendMessageResult> SendImageAsync(IncomingMessage message, ImageOutgoingSegment segment)
     {

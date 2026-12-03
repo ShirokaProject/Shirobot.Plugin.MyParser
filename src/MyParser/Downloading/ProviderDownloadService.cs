@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
-using SilkCodec.NET;
 using Shirobot.Plugin.MyParser.Parsing;
 using ShiroBot.SDK.Abstractions;
 
@@ -364,27 +363,21 @@ internal sealed class ProviderDownloadService
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (request.MaxSegmentSeconds is <= 0)
+            throw new ArgumentOutOfRangeException(nameof(request), "语音分段秒数必须大于零。");
         var directory = MyParserRuntime.CreateTempDirectory();
         Directory.CreateDirectory(directory);
         var safeBaseName = SanitizeFileName($"{request.FileNamePrefix}_{request.MediaId}", 120);
-
-        var pc = new ProviderRecordVariant(
-            "pc-best",
-            "电脑最优",
-            "pcm_rate=24000 silk_rate=35000 max=24000 tencent=true profile=Flat encoder=SilkCodec.NET/1.2.2",
-            Path.Combine(directory, safeBaseName + "_pc_24k_35000_silkcodecnet_122.silk"),
-            35000);
-
-        var variants = new[] { pc };
-
         try
         {
-            foreach (var variant in variants)
-            {
-                if (File.Exists(variant.Path) && new FileInfo(variant.Path).Length > 0)
-                    continue;
-                await EncodeSilkAsync(config, request, variant.Path, variant.SilkRate, cancellationToken).ConfigureAwait(false);
-            }
+            await using var pcm = new FileStream(Path.Combine(directory, "audio.pcm"), FileMode.CreateNew,
+                FileAccess.ReadWrite, FileShare.Read, 4096, FileOptions.DeleteOnClose);
+            await DecodeSilkPcmAsync(config, request.LocalAudioPath, pcm, cancellationToken).ConfigureAwait(false);
+            await pcm.FlushAsync(cancellationToken).ConfigureAwait(false);
+            var variants = await SilkRecordEncoder.EncodeAsync(
+                pcm, directory, safeBaseName, request.MaxSegmentSeconds, request.IncludeMobileBest, cancellationToken).ConfigureAwait(false);
+            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info(
+                $"MyParser {request.PlatformDisplayName} SILK 编码完成: segments={variants.Count}, max_seconds={request.MaxSegmentSeconds}");
             return variants;
         }
         catch
@@ -733,44 +726,6 @@ internal sealed class ProviderDownloadService
             path = actualPath;
         }
         return (new Uri(path).AbsoluteUri, path);
-    }
-
-    private async Task EncodeSilkAsync(PluginConfig config, ProviderRecordBuildRequest request, string outputSilkPath, int silkRate, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var workDirectory = MyParserRuntime.CreateTempDirectory();
-        try
-        {
-            Directory.CreateDirectory(workDirectory);
-            var tempSilkPath = Path.Combine(workDirectory, request.PlatformId + "_" + Guid.NewGuid().ToString("N") + ".silk");
-            var encoder = new SilkEncoder(new SilkEncoderOptions
-            {
-                SampleRate = 24000,
-                BitRate = silkRate,
-                MaxInternalSampleRate = 24000,
-                Tencent = true,
-                Complexity = 2,
-            });
-            var pcmPath = Path.Combine(workDirectory, "audio.pcm");
-            await using (var pcm = new FileStream(pcmPath, FileMode.CreateNew, FileAccess.ReadWrite,
-                FileShare.Read, 4096, FileOptions.DeleteOnClose))
-            await using (var silk = File.Create(tempSilkPath))
-            {
-                await DecodeSilkPcmAsync(config, request.LocalAudioPath, pcm, cancellationToken).ConfigureAwait(false);
-                await pcm.FlushAsync(cancellationToken).ConfigureAwait(false);
-                await Task.Run(() => MappedPcmEncoder.Encode(encoder, pcm, silk, cancellationToken), cancellationToken).ConfigureAwait(false);
-                await silk.FlushAsync(cancellationToken).ConfigureAwait(false);
-            }
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!File.Exists(tempSilkPath) || new FileInfo(tempSilkPath).Length == 0)
-                throw new InvalidDataException("SILK 编码输出为空。");
-            File.Move(tempSilkPath, outputSilkPath, overwrite: true);
-            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser {request.PlatformDisplayName} SILK 编码完成: input={request.LocalAudioPath}, output={outputSilkPath}, silk_rate={silkRate}, size_kb={new FileInfo(outputSilkPath).Length / 1024d:F1}, encoder=SilkCodec.NET");
-        }
-        finally
-        {
-            CleanupEncodingDirectory(workDirectory);
-        }
     }
 
     private static async Task DecodeSilkPcmAsync(PluginConfig config, string path, Stream pcm, CancellationToken cancellationToken)

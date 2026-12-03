@@ -50,9 +50,9 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                 && media.Assets.Where(asset => asset.Kind == MediaAssetKind.Image).Select((_, index) => index)
                     .Any(index => !Config.IsVideoDeliveryEnabled()
                         || string.IsNullOrWhiteSpace(media.Attributes.GetValueOrDefault($"gallery_live_photo_{index}")));
-        // 只有要发 Silk 的会话（QQ 且开启 Silk 编码）才提前编码；其他平台直接发原音频。
+        // 按目标会话的语音策略提前编码；其他会话直接发送原音频。
         var recordPreparation = prepareVoice && audioDownload is not null && VoiceSender.NeedsSilk(message)
-            ? Task.Run(async () => await PrepareTrackSegmentsAsync(media,
+            ? Task.Run(async () => await PrepareTrackSegmentsAsync(message, media,
                 await audioDownload.ConfigureAwait(false), preparationCts.Token).ConfigureAwait(false), preparationCts.Token)
             : null;
         try
@@ -230,7 +230,8 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         if (!HasComments(commentMedia))
         {
             await RemoveReactionAsync(message, "351", ReactionPlatformName).ConfigureAwait(false);
-            await ReplyAsync(message, "没有获取到评论（作品没有评论、评论抓取已关闭或需要登录 Cookie）。").ConfigureAwait(false);
+            await ReplyNoticeAsync(message, "未获取到评论", "作品没有评论、评论抓取已关闭或需要登录 Cookie。",
+                "请确认评论区是否可访问，或联系管理员检查配置。").ConfigureAwait(false);
             return;
         }
 
@@ -281,7 +282,8 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             var selected = numbers.Where(n => n >= 1 && n <= slots.Count).Select(n => slots[n - 1]).ToArray();
             if (selected.Length == 0)
             {
-                await ReplyAsync(reply, $"当前页共 {slots.Count} 张评论图片，请回复 1~{slots.Count} 的图片编号。").ConfigureAwait(false);
+                await ReplyNoticeAsync(reply, "图片编号无效", $"当前页共 {slots.Count} 张评论图片。",
+                    $"请回复 1~{slots.Count} 的图片编号。").ConfigureAwait(false);
                 return;
             }
 
@@ -359,7 +361,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                     var nextMedia = await TryLoadNextCommentPageAsync(paginator, currentMedia, pageSize, CancellationToken.None).ConfigureAwait(false);
                     if (nextMedia is null)
                     {
-                        if (!sentAny) await ReplyAsync(reply, "没有更多评论了。").ConfigureAwait(false);
+                        if (!sentAny) await ReplyNoticeAsync(reply, "评论已到底", "没有更多评论了。").ConfigureAwait(false);
                         break;
                     }
 
@@ -386,7 +388,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 BotLog.Warning($"MyParser 评论翻页失败: media_id={media.MediaId}, error={ex.Message}");
-                await ReplyAsync(reply, "评论翻页失败，请稍后再试。").ConfigureAwait(false);
+                await ReplyNoticeAsync(reply, "评论翻页失败", "未能获取下一页评论。", "请稍后再试。").ConfigureAwait(false);
             }
         }, text => IsNextPageKeyword(text) || IsAllCommentsKeyword(text));
     }
@@ -459,7 +461,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
     {
         if (comments.Count == 0)
         {
-            await ReplyAsync(reply, emptyMessage).ConfigureAwait(false);
+            await ReplyNoticeAsync(reply, "未获取到评论媒体", emptyMessage).ConfigureAwait(false);
             return;
         }
 
@@ -499,7 +501,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         var flat = items.SelectMany(batch => batch).Take(30).ToArray();
         if (flat.Length == 0)
         {
-            await ReplyAsync(reply, emptyMessage).ConfigureAwait(false);
+            await ReplyNoticeAsync(reply, "未获取到评论媒体", emptyMessage).ConfigureAwait(false);
             return;
         }
 
@@ -695,7 +697,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         if (cancellationToken.IsCancellationRequested) return;
         if (!DouyinMusicVideoGate.Wait(0))
         {
-            await ReplyAsync(reply, "正在生成其他原声 MP4，请稍后再试。").ConfigureAwait(false);
+            await ReplyNoticeAsync(reply, "原声视频生成中", "正在生成其他原声 MP4。", "请稍后再试。").ConfigureAwait(false);
             return;
         }
 
@@ -747,13 +749,16 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             await HostServices.UploadLocalFileAsync(Config, reply, path,
                 media.ProviderName, media.MediaId, preferBase64: Config.FileProtocol == 0).ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (MyParserRuntime.BackgroundCancellationToken.IsCancellationRequested) { }
         catch (Exception error)
         {
             BotLog.Warning($"MyParser {media.ProviderName} 原音频上传失败: media_id={media.MediaId}, error={error.Message}");
-            var text = File.Exists(path) ? "音频文件上传失败，请稍后重试。"
-                : media.ProviderId == "neteasecloudmusic" ? "音频缓存已过期，请重新解析歌曲后再回复 mp3。"
-                : "未取得音频文件，请重新解析后再回复 mp3。";
-            await HostServices.ReplyTextAsync(Config, reply, text).ConfigureAwait(false);
+            var (title, description, hint) = File.Exists(path)
+                ? ("音频文件上传失败", "已取得音频文件，但文件上传未完成。", "请稍后重试。")
+                : media.ProviderId == "neteasecloudmusic"
+                    ? ("音频缓存已过期", "未找到可用的歌曲音频缓存。", "请重新解析歌曲后再回复 mp3。")
+                    : ("未取得音频文件", "音频文件尚未准备好或缓存已失效。", "请重新解析后再回复 mp3。");
+            await ReplyNoticeAsync(reply, title, description, hint).ConfigureAwait(false);
         }
     }
 
@@ -936,12 +941,12 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
 
     /// <summary>提前编码 Silk 语音（QQ）。</summary>
     private async Task<IReadOnlyList<RecordOutgoingSegment>> PrepareTrackSegmentsAsync(
-        ParsedMedia media, string? localPath, CancellationToken cancellationToken)
+        MessageEvent message, ParsedMedia media, string? localPath, CancellationToken cancellationToken)
     {
         if (localPath is null) throw new InvalidOperationException("音频下载未生成本地文件。");
         var timer = Stopwatch.StartNew();
         global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser Silk 语音准备开始: media_id={media.MediaId}");
-        var records = await VoiceSender.EncodeSilkAsync(CreateVoicePackage(media, localPath), cancellationToken).ConfigureAwait(false);
+        var records = await VoiceSender.EncodeSilkAsync(message, CreateVoicePackage(media, localPath), cancellationToken).ConfigureAwait(false);
         global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser Silk 语音准备完成: media_id={media.MediaId}, elapsed_ms={timer.ElapsedMilliseconds}");
         return records;
     }
