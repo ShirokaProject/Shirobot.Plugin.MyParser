@@ -17,6 +17,8 @@ var previousCookie = cookieProperty.GetValue(null);
 cookieProperty.SetValue(null, "SESSDATA=verification; bili_jct=verification");
 try
 {
+    await CommentsOnlyVerification.RunAsync();
+    if (args.Contains("--comment-command")) return;
     await BilibiliCommentVerification.RunAsync();
     if (args.Contains("--comments-only")) return;
     await BilibiliCdnVerification.RunAsync();
@@ -380,10 +382,12 @@ sealed class MetadataHandler : HttpMessageHandler
 public class RecordingHostServices : DispatchProxy
 {
     public List<string> Messages { get; } = [];
+    public List<string> Notices { get; } = [];
     public Func<CancellationToken, Task<(string, string)>>? Download { get; set; }
     public bool FailImage { get; set; }
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
+        if (method!.Name == "ReplyNoticeAsync") { Notices.Add((string)args![3]!); return Task.CompletedTask; }
         if (method!.Name == "SendImageAsync") { if (FailImage) throw new IOException("image-send-failed"); Messages.Add("image"); return Task.FromResult(new SentMessage("card-1")); }
         if (method.Name is "DownloadMuxedProviderVideoAsync" or "DownloadProviderAudioAsync") { Messages.Add("download"); return Download?.Invoke((CancellationToken)args![2]!) ?? Task.FromResult(("file:///verification.mp4", "/verification.mp4")); }
         if (method.Name == "BuildRecordUriAsync") return Task.FromResult("file:///verification.audio");

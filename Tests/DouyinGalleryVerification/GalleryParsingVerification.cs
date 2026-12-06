@@ -92,6 +92,7 @@ internal static class GalleryParsingVerification
             }
             if (path.Contains("/share/"))
                 content = "<script>window._ROUTER_DATA=" + Aweme(false) + ";</script>";
+            else if (path == "/aweme/v1/aweme/detail/") content = "{}";
             else if (path == "/aweme/v1/web/aweme/detail/")
             {
                 DetailRequests++;

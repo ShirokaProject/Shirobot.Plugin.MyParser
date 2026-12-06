@@ -7,6 +7,9 @@ internal static partial class DouyinUrlParser
 {
     public static bool ContainsDouyinUrl(string text) => ExtractDouyinUrl(text) is not null;
 
+    public static string? ExtractBareAwemeId(string text) =>
+        BareAwemeIdRegex().IsMatch(text.Trim()) ? text.Trim() : null;
+
     public static string? ExtractDouyinUrl(string text)
     {
         return DouyinUrlMatcher.ExtractDouyinUrl(text);
@@ -70,4 +73,7 @@ internal static partial class DouyinUrlParser
         "itemId[\\\"':]+(\\d{15,25})",
         "note_id[=\\\"':]+(\\d{15,25})",
     ];
+
+    [GeneratedRegex(@"^[1-9][0-9]{14,24}$")]
+    private static partial Regex BareAwemeIdRegex();
 }

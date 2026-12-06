@@ -42,16 +42,12 @@
         </ResourceDictionary>
     </UserControl.Resources>
 
-    <!--
-        填充式卡片：封面铺满顶部；内容区是一块四角圆角的 surfaceContainerLow 面板，上沿压住封面、下沿压住底栏。
-        外层用底栏的 surfaceContainerHigh 打底，面板下方两个圆角露出的就是底栏色，与底栏圆弧衔接，不用线条。
-    -->
+    <!-- 封面按视频比例完整展示，正文紧接封面，不遮挡画面。 -->
     <StackPanel Background="{DynamicResource Md3SurfaceContainerHigh}">
-        <!-- 16:9 缩略图铺满宽度，下沿 20px 被内容面板盖住 -->
-        <Border Height="180" ClipToBounds="True" Background="{DynamicResource Md3SurfaceContainerHighest}">
+        <Border x:Name="CoverFrame" Height="{Binding CoverHeight}" ClipToBounds="True" Background="{DynamicResource Md3SurfaceContainerHighest}">
                 <Grid>
-                    <Image Source="{Binding Cover}" Stretch="UniformToFill" IsVisible="{Binding HasCover}" />
-                    <Border IsVisible="{Binding !HasCover}" Width="56" Height="56" CornerRadius="16" Margin="0,0,0,20"
+                    <Image x:Name="CoverImage" Source="{Binding Cover}" Stretch="Uniform" IsVisible="{Binding HasCover}" />
+                    <Border IsVisible="{Binding !HasCover}" Width="56" Height="56" CornerRadius="16"
                             Background="{DynamicResource Md3PrimaryContainer}" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <Path Data="M8 5v14l11-7z" Fill="{DynamicResource Md3OnPrimaryContainer}" Width="22" Height="22" Stretch="Uniform"
                               HorizontalAlignment="Center" VerticalAlignment="Center" Margin="3,0,0,0" />
@@ -59,7 +55,7 @@
                 </Grid>
         </Border>
 
-        <Border Margin="0,-20,0,0" CornerRadius="20" Background="{DynamicResource Md3SurfaceContainerLow}">
+        <Border x:Name="ContentPanel" CornerRadius="0,0,20,20" Background="{DynamicResource Md3SurfaceContainerLow}">
         <StackPanel Spacing="12" Margin="12,16,12,16">
             <!-- 标题（titleMedium） -->
             <TextBlock Text="{Binding Title}" Margin="4,0" FontSize="15" LineHeight="21" FontWeight="SemiBold"

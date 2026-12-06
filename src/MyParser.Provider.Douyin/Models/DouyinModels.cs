@@ -4,6 +4,8 @@ public sealed record DouyinParseResult
 {
     public required string AwemeId { get; init; }
     public bool IsIgnored { get; init; }
+    public bool IsStory { get; init; }
+    public bool Is25Story { get; init; }
     public string? SourceUrl { get; init; }
     public string? Title { get; init; }
     public string? Description { get; init; }

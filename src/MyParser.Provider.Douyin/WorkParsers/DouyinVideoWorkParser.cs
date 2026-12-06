@@ -27,9 +27,11 @@ public sealed class DouyinVideoWorkParser(PluginConfig config) : IDouyinWorkPars
             }
         }
 
-        if (TryGetProperty(video, "play_addr", out var fallbackPlayAddr))
+        foreach (var property in new[] { "play_addr", "play_addr_h264" })
         {
-            return EnumerateUrlList(fallbackPlayAddr).Any() || !string.IsNullOrWhiteSpace(GetString(fallbackPlayAddr, "uri"));
+            if (TryGetProperty(video, property, out var fallbackPlayAddr)
+                && (EnumerateUrlList(fallbackPlayAddr).Any() || !string.IsNullOrWhiteSpace(GetString(fallbackPlayAddr, "uri"))))
+                return true;
         }
 
         return false;
@@ -41,7 +43,8 @@ public sealed class DouyinVideoWorkParser(PluginConfig config) : IDouyinWorkPars
         var title = GetString(aweme, "desc");
         var author = TryGetProperty(aweme, "author", out var authorEl) ? authorEl : default;
         var video = TryGetProperty(aweme, "video", out var videoEl) ? videoEl : default;
-        var qualities = ExtractQualities(video);
+        var isStory = GetBool(aweme, "is_story") || GetBool(aweme, "is_24_story") || GetBool(aweme, "is_25_story");
+        var qualities = ExtractQualities(video, isStory);
         var coverUrl = ExtractSimpleCoverUrl(video);
         var musicEl = TryGetProperty(aweme, "music", out var music) ? music : default;
         var musicUrl = musicEl.ValueKind == JsonValueKind.Object ? ExtractFirstUrl(musicEl, "play_url") : null;
@@ -74,10 +77,11 @@ public sealed class DouyinVideoWorkParser(PluginConfig config) : IDouyinWorkPars
         };
     }
 
-    private List<DouyinVideoQuality> ExtractQualities(JsonElement video)
+    private List<DouyinVideoQuality> ExtractQualities(JsonElement video, bool isStory)
     {
         var result = new List<DouyinVideoQuality>();
         var fallback = new List<DouyinVideoQuality>();
+        var preferred = new List<DouyinVideoQuality>();
         if (video.ValueKind != JsonValueKind.Object)
         {
             return result;
@@ -107,8 +111,9 @@ public sealed class DouyinVideoWorkParser(PluginConfig config) : IDouyinWorkPars
             }
         }
 
-        if (TryGetProperty(video, "play_addr", out var playAddrFallback))
+        foreach (var property in new[] { "play_addr", "play_addr_h264" })
         {
+            if (!TryGetProperty(video, property, out var playAddrFallback)) continue;
             foreach (var url in EnumerateUrlList(playAddrFallback))
             {
                 var width = GetInt(video, "width");
@@ -119,6 +124,11 @@ public sealed class DouyinVideoWorkParser(PluginConfig config) : IDouyinWorkPars
             var uri = GetString(playAddrFallback, "uri");
             if (!string.IsNullOrWhiteSpace(uri))
             {
+                if (isStory && preferred.Count == 0)
+                {
+                    AddQuality(preferred, $"https://aweme.snssdk.com/aweme/v1/play/?video_id={Uri.EscapeDataString(uri)}&ratio=1080p&line=0",
+                        uri, "1080p", 0, string.Empty, 0, 0, 0, string.Empty, false);
+                }
                 foreach (var ratio in new[] { "1080p", "720p", "540p", "480p", "360p" })
                 {
                     AddQuality(fallback, $"https://aweme.snssdk.com/aweme/v1/play/?video_id={Uri.EscapeDataString(uri)}&ratio={ratio}&line=0", uri, ratio, 0, string.Empty, 0, 0, 0, string.Empty, false);
@@ -126,11 +136,10 @@ public sealed class DouyinVideoWorkParser(PluginConfig config) : IDouyinWorkPars
             }
         }
 
-        // Keep supplied URLs ahead of generated routes. Generated routes are a last
-        // resort when the CDN addresses returned in the metadata stop working.
-        return result
+        // Stories prefer the URI play route. Ordinary videos retain their supplied CDN URLs first.
+        return preferred.Concat(result
             .OrderByDescending(QualityScore)
-            .ThenByDescending(i => i.BitRate)
+            .ThenByDescending(i => i.BitRate))
             .Concat(fallback)
             .GroupBy(i => i.Url)
             .Select(g => g.First())

@@ -4,6 +4,12 @@ using MyParser.Provider.Douyin.Parsing;
 using Shirobot.Plugin.MyParser;
 using Shirobot.Plugin.MyParser.Parsing;
 
+if (args is ["--gallery-parsing"])
+{
+    await GalleryParsingVerification.RunAsync();
+    return;
+}
+
 if (args is ["--download-cookie-file" or "--download-fallback-cookie-file", var downloadCookiePath, var downloadLink])
 {
     var assembly = typeof(PluginConfig).Assembly;

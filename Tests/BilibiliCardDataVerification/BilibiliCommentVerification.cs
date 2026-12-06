@@ -93,8 +93,8 @@ internal static class BilibiliCommentVerification
         {
             MessageId = "next-3", Segments = [new QuoteSegment("card-1"), new TextSegment("下一页")],
         });
-        Check(requests == 2 && renderer.Pages.Count == 2 && ((RecordingHostServices)host).Messages.Last() == "text",
-            "The final card did not stop pagination with a text reply.");
+        Check(requests == 2 && renderer.Pages.Count == 2 && ((RecordingHostServices)host).Notices.Last() == "评论已到底",
+            "The final card did not stop pagination with an end-of-comments notice.");
     }
 
     private static void AssertPage(ParsedMedia media, bool hasMore, params string[] expected)

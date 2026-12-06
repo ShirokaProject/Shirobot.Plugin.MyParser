@@ -558,9 +558,42 @@ var youTubeBare = YouTube(new ParsedMedia
 
 if (preview == "--youtube")
 {
-    RenderSingleCard("youtube", () => new YouTubeCard { DataContext = youTube });
-    RenderSingleCard("youtube-bare", () => new YouTubeCard { DataContext = youTubeBare });
+    using var wideCover = paths.ElementAtOrDefault(1) is { } widePath ? new Bitmap(widePath) : Resize(landscape, 640, 360);
+    using var shortsCover = paths.ElementAtOrDefault(2) is { } shortsPath ? new Bitmap(shortsPath) : Resize(landscape, 405, 720);
+    using var squareCover = Resize(landscape, 400, 400);
+    foreach (var (name, cover, width, height) in new[]
+             {
+                 ("landscape", wideCover, 1280, 720), ("shorts", shortsCover, 720, 1280),
+                 ("square", squareCover, 1080, 1080), ("shorts-fallback", wideCover, 720, 1280),
+             })
+    {
+        var model = YouTube(new ParsedMedia
+        {
+            ProviderId = "youtube", ProviderName = "YouTube", MediaId = "ehVvnIU79pI", Kind = ParsedMediaKind.Video,
+            Title = name.StartsWith("shorts") ? "錫蘭被小學生狂噴" : "完整封面展示：保留画面四周的全部内容",
+            AuthorName = "示例频道", Attributes = new Dictionary<string, string> { ["duration_seconds"] = "27", ["views"] = "123456" },
+            Assets = [new MediaAsset { Kind = MediaAssetKind.Video, Url = "https://example.invalid/video.mp4", Width = width, Height = height }],
+        }, cover);
+        RenderSingleCard("youtube-" + name, () => new YouTubeCard { DataContext = model }, useHostScaling: true,
+            verifyLayout: card => VerifyYouTubeCoverLayout(card, (double)width / height));
+    }
+    RenderSingleCard("youtube-bare", () => new YouTubeCard { DataContext = youTubeBare }, useHostScaling: true,
+        verifyLayout: card => VerifyYouTubeCoverLayout(card, 16d / 9));
+    Console.WriteLine("YouTube Cover_FullyVisible and Shorts_UsesNineBySixteen layout verification passed (light/dark).");
     return;
+}
+
+void VerifyYouTubeCoverLayout(UserControl card, double expectedRatio)
+{
+    var cover = card.FindControl<Border>("CoverFrame")!;
+    var content = card.FindControl<Border>("ContentPanel")!;
+    if (Math.Abs(cover.Bounds.Width / cover.Bounds.Height - expectedRatio) > 0.001)
+        throw new InvalidOperationException("YouTube cover frame does not match the video aspect ratio.");
+    if (card.FindControl<Image>("CoverImage")!.Stretch != Stretch.Uniform)
+        throw new InvalidOperationException("YouTube cover must fit without cropping.");
+    if (cover.TranslatePoint(default, card) is not { } coverTop || content.TranslatePoint(default, card) is not { } contentTop
+        || contentTop.Y < coverTop.Y + cover.Bounds.Height - 0.5)
+        throw new InvalidOperationException("YouTube content panel obscures the cover.");
 }
 
 // ===== 解析失败 / 发送失败卡片：每种一张 =====

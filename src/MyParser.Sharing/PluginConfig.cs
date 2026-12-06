@@ -128,7 +128,7 @@ public sealed class PluginConfig
     [ConfigField("每个作品获取的热门评论上限。", Label = "【抖音】评论数量", Min = 0, Max = 50)]
     public int DouyinCommentCount { get; set; } = 10;
 
-    [ConfigField("需要签名服务。", Label = "【抖音】解析口令图文")]
+    [ConfigField("识别分享口令并解析作品或文章。", Label = "【抖音】解析口令图文")]
     public bool DouyinParseShareCommandArticle { get; set; } = true;
 
     // 小黑盒

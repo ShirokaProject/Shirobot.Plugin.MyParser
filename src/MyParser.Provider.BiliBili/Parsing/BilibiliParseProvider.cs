@@ -135,10 +135,12 @@ public sealed class BilibiliParseProvider(BilibiliParser parser) : IIncomingMess
     public async Task<CommentPageResult?> FetchCommentsPageAsync(
         ParsedMedia media, string cursor, int count, CancellationToken cancellationToken = default)
     {
-        if (media.Kind != ParsedMediaKind.Video || string.IsNullOrWhiteSpace(cursor)
+        if (media.Kind != ParsedMediaKind.Video
             || !long.TryParse(media.Attributes.GetValueOrDefault("aid"), out var aid) || aid <= 0) return null;
 
-        var page = await Parser.FetchCommentsPageAsync(media.MediaId, aid, media.AuthorId, count, cursor, cancellationToken).ConfigureAwait(false);
+        // The first page has no offset; null also enables pinned comments in the service.
+        var offset = string.IsNullOrWhiteSpace(cursor) ? null : cursor;
+        var page = await Parser.FetchCommentsPageAsync(media.MediaId, aid, media.AuthorId, count, offset, cancellationToken).ConfigureAwait(false);
         return new(ToCommentBlocks(page.Comments, page.OverflowComments), page.NextOffset,
             page.NextOffset is not null || page.OverflowComments.Count > 0);
     }

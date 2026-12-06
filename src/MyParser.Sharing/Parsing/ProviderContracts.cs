@@ -163,6 +163,7 @@ public sealed record CommentPageResult(
 
 public interface IProviderCommentPaginator
 {
+    /// <summary>Fetch comments; an empty cursor requests the first page.</summary>
     Task<CommentPageResult?> FetchCommentsPageAsync(
         ParsedMedia media,
         string cursor,
@@ -335,7 +336,11 @@ public sealed record ProviderLocalVideoSegmentRequest(
     string LocalPath,
     string? FileUri,
     string? ThumbUri = null,
-    string IdentifierName = "media_id");
+    string IdentifierName = "media_id")
+{
+    public int VideoWidth { get; init; }
+    public int VideoHeight { get; init; }
+}
 
 public sealed record ProviderLocalVideoSegmentResult(
     VideoSegment Segment,

@@ -7,6 +7,7 @@ namespace Shirobot.Plugin.MyParser.Parsing;
 public static class SafeHttpTransport
 {
     private static readonly HttpRequestOptionsKey<string> ConnectionDescription = new("MyParser.ConnectionDescription");
+    public static readonly HttpRequestOptionsKey<bool> FollowRedirects = new("MyParser.FollowRedirects");
 
     public const int MaximumBufferedRedirectBodyBytes = 8 * 1024 * 1024;
 
@@ -297,7 +298,8 @@ public static class SafeHttpTransport
                         currentRequest.Options.Set(ConnectionDescription,
                             $"route=system-proxy, proxy_host={selectedProxy.DnsSafeHost}, proxy_port={selectedProxy.Port}");
                     response = await base.SendAsync(currentRequest, cancellationToken).ConfigureAwait(false);
-                    if (!RedirectStatusCodes.Contains(response.StatusCode) || response.Headers.Location is null)
+                    if ((request.Options.TryGetValue(FollowRedirects, out var followRedirects) && !followRedirects)
+                        || !RedirectStatusCodes.Contains(response.StatusCode) || response.Headers.Location is null)
                     {
                         return response;
                     }

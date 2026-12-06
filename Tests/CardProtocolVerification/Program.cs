@@ -10,6 +10,12 @@ using Shirobot.Plugin.MyParser;
 using Shirobot.Plugin.MyParser.Parsing;
 using Shirobot.Plugin.MyParser.CardRendering;
 
+if (args is ["--youtube-video-thumbnail"])
+{
+    await YouTubeVideoThumbnailVerification.VerifyAsync();
+    return;
+}
+
 AppBuilder.Configure<Application>().UseSkia()
     .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
 // This console verifier has no dispatcher loop; only bitmap decoding needs Avalonia.
@@ -225,7 +231,7 @@ finally
 public class CardRender : DispatchProxy
 {
     public static bool FailRender;
-    public static readonly byte[] Png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j4iUAAAAASUVORK5CYII=");
+    public static readonly byte[] Png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=");
     public static CancellationTokenSource? CancelAfterFileRender { get; set; }
     public int ArrayRenders { get; private set; }
     public int FileRenders { get; private set; }
@@ -314,6 +320,12 @@ sealed class CardImageFixture : IDisposable
                 HttpListenerContext request;
                 try { request = await listener.GetContextAsync(); } catch { break; }
                 Interlocked.Increment(ref requests);
+                if (request.Request.Url!.AbsolutePath == "/thumbnail-unavailable")
+                {
+                    request.Response.StatusCode = 404;
+                    request.Response.Close();
+                    continue;
+                }
                 if (request.Request.Url!.AbsolutePath == "/retry" && Interlocked.Increment(ref retryRequests) <= 2)
                 {
                     request.Response.StatusCode = 503;

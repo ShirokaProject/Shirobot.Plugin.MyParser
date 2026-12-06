@@ -205,7 +205,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         {
             try
             {
-                var pageSize = Math.Clamp(Config.DouyinCommentCount, 1, 30);
+                var pageSize = Math.Clamp(media.ProviderId == "bilibili" ? Config.BilibiliCommentCount : Config.DouyinCommentCount, 1, 30);
                 var page = await paginator.FetchCommentsPageAsync(media, string.Empty, pageSize, cancellationToken).ConfigureAwait(false);
                 if (page is { Comments.Count: > 0 })
                 {
@@ -223,6 +223,10 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 BotLog.Warning($"MyParser 评论解析拉取评论失败: media_id={media.MediaId}, error={ex.Message}");
+                await RemoveReactionAsync(message, "351", ReactionPlatformName).ConfigureAwait(false);
+                await ReplyNoticeAsync(message, "评论获取失败", "评论接口请求失败，请稍后重试。",
+                    "如持续失败，请联系管理员查看日志。").ConfigureAwait(false);
+                return;
             }
         }
 
@@ -230,8 +234,8 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         if (!HasComments(commentMedia))
         {
             await RemoveReactionAsync(message, "351", ReactionPlatformName).ConfigureAwait(false);
-            await ReplyNoticeAsync(message, "未获取到评论", "作品没有评论、评论抓取已关闭或需要登录 Cookie。",
-                "请确认评论区是否可访问，或联系管理员检查配置。").ConfigureAwait(false);
+            await ReplyNoticeAsync(message, "未获取到评论", "作品暂无可展示的评论，或评论区暂不可访问。",
+                "请确认原作品的评论区是否可访问。").ConfigureAwait(false);
             return;
         }
 
@@ -868,8 +872,13 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
 
             cancellationToken.ThrowIfCancellationRequested();
             stage = MediaDeliveryStage.Prepare;
+            var video = media.Assets.FirstOrDefault(asset => asset.Kind == MediaAssetKind.Video);
             var segment = await HostServices.BuildLocalVideoSegmentAsync(Config,
-                new ProviderLocalVideoSegmentRequest(media.ProviderName, media.MediaId, localPath, fileUri, media.CoverUrl),
+                new ProviderLocalVideoSegmentRequest(media.ProviderName, media.MediaId, localPath, fileUri, media.CoverUrl)
+                {
+                    VideoWidth = video?.Width ?? 0,
+                    VideoHeight = video?.Height ?? 0,
+                },
                 cancellationToken).ConfigureAwait(false);
 
             stage = MediaDeliveryStage.Send;

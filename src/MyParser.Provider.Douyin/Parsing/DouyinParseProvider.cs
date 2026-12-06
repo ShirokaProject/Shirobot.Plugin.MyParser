@@ -16,7 +16,9 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IIncomingMessageP
     public string Name => "抖音";
     public int Priority => 10;
 
-    public bool CanHandle(string text) => DouyinParser.ContainsDouyinUrl(text) || DouyinShareCommandExtractor.ContainsShareCommand(text);
+    public bool CanHandle(string text) => DouyinParser.ContainsDouyinUrl(text)
+                                          || DouyinUrlParser.ExtractBareAwemeId(text) is not null
+                                          || DouyinShareCommandExtractor.ContainsShareCommand(text);
 
     public string? ExtractParseText(MessageEvent message)
     {
@@ -31,6 +33,7 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IIncomingMessageP
             return text;
         }
 
+        if (!context.IsAutoParse && DouyinUrlParser.ExtractBareAwemeId(text) is { } awemeId) return awemeId;
         return DouyinShareCommandExtractor.ExtractShareCommand(text);
     }
 
@@ -64,6 +67,8 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IIncomingMessageP
             ["comment_has_more"] = result.CommentHasMore.ToString(),
             ["is_gallery"] = result.IsGallery.ToString(),
             ["is_article"] = result.IsArticle.ToString(),
+            ["is_story"] = result.IsStory.ToString(),
+            ["is_25_story"] = result.Is25Story.ToString(),
             ["author_id"] = result.AuthorId ?? string.Empty,
         };
         for (var index = 0; index < result.Images.Count; index++)
@@ -196,9 +201,12 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IIncomingMessageP
         int count,
         CancellationToken cancellationToken = default)
     {
-        if (media.Kind == ParsedMediaKind.Track || string.IsNullOrWhiteSpace(media.MediaId)
-            || !long.TryParse(cursor, NumberStyles.None, CultureInfo.InvariantCulture, out var numericCursor)
-            || numericCursor <= 0) return null;
+        if (media.Kind == ParsedMediaKind.Track || string.IsNullOrWhiteSpace(media.MediaId)) return null;
+        // An empty cursor requests the first page; later pages use the API's numeric cursor.
+        long numericCursor = 0;
+        if (!string.IsNullOrWhiteSpace(cursor)
+            && (!long.TryParse(cursor, NumberStyles.None, CultureInfo.InvariantCulture, out numericCursor)
+                || numericCursor < 0)) return null;
         var isGallery = string.Equals(media.Attributes.GetValueOrDefault("is_gallery"), bool.TrueString, StringComparison.OrdinalIgnoreCase);
         var authorId = media.Attributes.GetValueOrDefault("author_id");
         var fetched = await Parser.FetchCommentsPageAsync(

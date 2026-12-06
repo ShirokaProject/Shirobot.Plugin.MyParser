@@ -217,14 +217,48 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
             var thumbPath = await VideoThumbnailExtractor.TryExtractEmbeddedCoverAsync(request.LocalPath, cancellationToken).ConfigureAwait(false);
             if (thumbPath is not null)
             {
+                if (request.PlatformDisplayName.Equals("YouTube", StringComparison.OrdinalIgnoreCase))
+                    thumbPath = await VideoThumbnailExtractor.FitCoverToVideoAsync(thumbPath, request.VideoWidth, request.VideoHeight, cancellationToken).ConfigureAwait(false);
                 thumbnailUri = await BuildLocalFileUriAsync(config, thumbPath, cancellationToken).ConfigureAwait(false);
             }
+            else if (request.PlatformDisplayName.Equals("YouTube", StringComparison.OrdinalIgnoreCase))
+            {
+                // The adapter may not share the plugin's proxy or TLS setup.
+                // Fetch YouTube thumbnails here and use the selected local transport.
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(config.RequestTimeoutSeconds, 5, 30)));
+                try
+                {
+                    foreach (var url in global::MyParser.Provider.YouTube.YouTubeThumbnails.GetCandidates(
+                                 request.MediaId, request.ThumbUri, request.VideoWidth, request.VideoHeight))
+                    {
+                        var image = await BuildProviderImageAsync(new ProviderImageBuildRequest(
+                            request.PlatformDisplayName, url, null,
+                            $"youtube_{request.MediaId}_video_thumbnail", PersistLocalFile: true), timeout.Token).ConfigureAwait(false);
+                        if (string.IsNullOrWhiteSpace(image.Uri)) continue;
+                        if (image.LocalPath is { } path)
+                        {
+                            var fitted = await VideoThumbnailExtractor.FitCoverToVideoAsync(path,
+                                request.VideoWidth, request.VideoHeight, timeout.Token).ConfigureAwait(false);
+                            thumbnailUri = fitted == path ? image.Uri
+                                : await BuildLocalFileUriAsync(config, fitted, timeout.Token).ConfigureAwait(false);
+                        }
+                        else thumbnailUri = image.Uri;
+                        break;
+                    }
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    DiagnosticLog.Warning($"MyParser YouTube 缩略图下载失败，继续发送视频: media_id={request.MediaId}, error={ex.GetType().Name}");
+                }
+            }
             else if (!string.IsNullOrWhiteSpace(request.ThumbUri)
-                     && IsThumbnailReachableByAdapter(request.PlatformDisplayName, request.ThumbUri))
+                      && IsThumbnailReachableByAdapter(request.PlatformDisplayName, request.ThumbUri))
             {
                 thumbnailUri = request.ThumbUri;
             }
-            else if (await VideoThumbnailExtractor.TryExtractFirstFrameAsync(config, request.LocalPath, cancellationToken).ConfigureAwait(false) is { } frame)
+            if (thumbnailUri is null
+                && await VideoThumbnailExtractor.TryExtractFirstFrameAsync(config, request.LocalPath, cancellationToken).ConfigureAwait(false) is { } frame)
             {
                 thumbnailUri = await BuildLocalFileUriAsync(config, frame, cancellationToken).ConfigureAwait(false);
             }

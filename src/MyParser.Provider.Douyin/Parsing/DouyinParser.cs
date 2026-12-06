@@ -24,6 +24,7 @@ public sealed class DouyinParser : IParserHttpClientAccessor, IDisposable
         IDouyinWorkParser[] workParsers =
         [
             new DouyinLiveWorkParser(),
+            new DouyinArticleWorkParser(),
             new DouyinGalleryWorkParser(),
             new DouyinVideoWorkParser(config),
         ];

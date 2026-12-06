@@ -1,10 +1,12 @@
 using System.Net;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Shirobot.Plugin.MyParser;
 using Shirobot.Plugin.MyParser.Parsing;
 using Shirobot.Plugin.MyParser.Utility;
-using ShiroBot.SDK.Models;
-using VideoLibrary;
+using YoutubeExplode;
+using YoutubeExplode.Videos;
+using YoutubeExplode.Videos.Streams;
 
 namespace MyParser.Provider.YouTube;
 
@@ -19,12 +21,7 @@ public sealed class YouTubeProviderModule : MyParserProviderModuleBase, IProvide
     public bool IsPluginResultMessage(string text) => text.StartsWith("YouTube 解析", StringComparison.OrdinalIgnoreCase);
 }
 
-internal sealed record YouTubeResult(string Id, string Title, string Url, IReadOnlyList<ProviderMuxedMediaStream> Videos, IReadOnlyList<ProviderMuxedMediaStream> Audios)
-{
-    public string CoverUrl => $"https://i.ytimg.com/vi/{Id}/hqdefault.jpg";
-}
-
-internal sealed partial class YouTubeParseProvider(PluginConfig config) : IParseProvider
+internal sealed partial class YouTubeParseProvider(PluginConfig config, HttpClient? http = null) : IParseProvider
 {
     public string Id => "youtube";
     public string Name => "YouTube";
@@ -34,91 +31,106 @@ internal sealed partial class YouTubeParseProvider(PluginConfig config) : IParse
     public async Task<ParsedMedia> ParseAsync(string text, CancellationToken cancellationToken = default)
     {
         var id = TryExtractVideoId(text) ?? throw new InvalidOperationException("未找到 YouTube 视频链接。");
-        var url = $"https://www.youtube.com/watch?v={id}";
-        var youtube = string.IsNullOrWhiteSpace(config.HttpProxy)
-            ? VideoLibrary.YouTube.Default
-            : new ProxiedYouTube(config.HttpProxy);
-        var statsTask = FetchWatchPageStatsAsync(id, cancellationToken);
-        var streams = (await youtube.GetAllVideosAsync(url)
-            .WaitAsync(TimeSpan.FromSeconds(Math.Clamp(config.RequestTimeoutSeconds, 5, 300)), cancellationToken)).ToList();
-        var videos = streams.Where(v => v is { Format: VideoFormat.Mp4, AdaptiveKind: AdaptiveKind.Video, Resolution: > 0, FormatCode: >= 394 and <= 402 })
-            .OrderByDescending(v => v.Resolution).ToArray();
-        var audios = streams.Where(v => v is { AudioFormat: AudioFormat.Aac, FormatCode: 139 or 140 or 141 or 599 })
-            .OrderByDescending(v => v.AudioBitrate).ToArray();
-        if (videos.Length == 0) throw new InvalidOperationException("未找到可用的 AV1 MP4 视频流。");
-        if (audios.Length == 0) throw new InvalidOperationException("未找到可用的 AAC 音频流。");
-        var result = new YouTubeResult(id, videos[0].Title, url,
-            videos.Select(v => ToStream(v, false)).ToArray(), audios.Select(v => ToStream(v, true)).ToArray());
-        var info = videos[0].Info;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(config.RequestTimeoutSeconds, 5, 300)));
+        using var ownedHttp = http is null ? CreateHttpClient(config) : null;
+        using var youtube = new YoutubeClient(http ?? ownedHttp!);
+        var video = await youtube.Videos.GetAsync(id, timeout.Token).ConfigureAwait(false);
+        var manifest = await youtube.Videos.Streams.GetManifestAsync(id, timeout.Token).ConfigureAwait(false);
+        return CreateMedia(video, manifest);
+    }
+
+    internal static ParsedMedia CreateMedia(Video video, StreamManifest manifest)
+    {
+        var id = video.Id.Value;
+        // SharpMP4 can copy these MP4 tracks without transcoding. WebM/VP9/Opus
+        // are deliberately excluded from the managed MP4 merge path.
+        var videos = manifest.GetVideoOnlyStreams()
+            .Where(s => s.Container == Container.Mp4 && IsSupportedVideoCodec(s.VideoCodec))
+            .OrderByDescending(s => s.VideoQuality.MaxHeight)
+            .ThenBy(s => s.VideoCodec.StartsWith("avc1", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenByDescending(s => s.VideoQuality.Framerate)
+            .ThenByDescending(s => s.Bitrate.BitsPerSecond).ToArray();
+        var audios = manifest.GetAudioOnlyStreams()
+            .Where(s => s.Container == Container.Mp4 && IsAac(s.AudioCodec))
+            .OrderByDescending(s => s.IsAudioLanguageDefault == true)
+            .ThenByDescending(s => s.Bitrate.BitsPerSecond).ToArray();
+        MediaAsset[] assets;
+        if (videos.Length > 0 && audios.Length > 0)
+        {
+            // Avoid selecting a different dubbed language when falling back by size.
+            var language = audios[0].AudioLanguage;
+            assets = videos.Select(ToVideoAsset)
+                .Concat(audios.Where(s => s.AudioLanguage == language).Select(ToAudioAsset)).ToArray();
+        }
+        else
+        {
+            // Some YouTube clients expose only a combined MP4 stream. It already
+            // contains audio, so sending a single video asset skips track merging.
+            assets = manifest.GetMuxedStreams()
+                .Where(s => s.Container == Container.Mp4 && IsSupportedVideoCodec(s.VideoCodec) && IsAac(s.AudioCodec))
+                .OrderByDescending(s => s.VideoQuality.MaxHeight)
+                .ThenByDescending(s => s.VideoQuality.Framerate)
+                .Select(ToVideoAsset).ToArray();
+        }
+        if (assets.Length == 0)
+            throw new InvalidOperationException("未找到可用的 YouTube MP4 音视频流（需要 H.264/AV1 视频及 AAC 音频）。");
         var attributes = new Dictionary<string, string>
         {
-            ["video_quality"] = result.Videos[0].QualityName,
-            ["audio_quality"] = result.Audios[0].QualityName,
+            ["video_quality"] = assets[0].Label!,
+            ["views"] = video.Engagement.ViewCount.ToString(CultureInfo.InvariantCulture),
+            ["likes"] = video.Engagement.LikeCount.ToString(CultureInfo.InvariantCulture),
         };
-        if (info is { LengthSeconds: > 0 }) attributes["duration_seconds"] = info.LengthSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var (likes, views) = await statsTask.ConfigureAwait(false);
-        if (likes is { } likeCount) attributes["likes"] = likeCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        if (views is { } viewCount) attributes["views"] = viewCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (video.Duration is { TotalSeconds: > 0 } duration)
+            attributes["duration_seconds"] = duration.TotalSeconds.ToString(CultureInfo.InvariantCulture);
+        if (assets.FirstOrDefault(a => a.Kind == MediaAssetKind.Audio) is { } audio)
+            attributes["audio_quality"] = audio.Label!;
         return new ParsedMedia
         {
-            ProviderId = Id, ProviderName = Name, MediaId = id, SourceUrl = url,
-            Title = result.Title, CoverUrl = result.CoverUrl, Kind = ParsedMediaKind.Video,
-            AuthorName = string.IsNullOrWhiteSpace(info?.Author) ? null : info.Author.Trim(),
-            Attributes = attributes,
-            Assets = result.Videos.Select(stream => new MediaAsset
-                { Kind = MediaAssetKind.Video, Url = stream.Url, Label = stream.QualityName, CacheKey = $"youtube:{id}", FileNamePrefix = "youtube", QualityId = stream.QualityId, Height = stream.Height, Codec = stream.CodecName, RequestHeaders = new Dictionary<string, string> { ["User-Agent"] = "Mozilla/5.0" } })
-                .Concat(result.Audios.Select(stream => new MediaAsset
-                { Kind = MediaAssetKind.Audio, Url = stream.Url, Label = stream.QualityName, CacheKey = $"youtube:{id}", FileNamePrefix = "youtube", QualityId = stream.QualityId, Codec = stream.CodecName, RequestHeaders = new Dictionary<string, string> { ["User-Agent"] = "Mozilla/5.0" } })).ToArray(),
+            ProviderId = "youtube", ProviderName = "YouTube", MediaId = id, SourceUrl = video.Url,
+            Title = video.Title, Description = video.Description, Kind = ParsedMediaKind.Video,
+            CoverUrl = video.Thumbnails.OrderByDescending(t => t.Resolution.Area).FirstOrDefault()?.Url
+                       ?? $"https://i.ytimg.com/vi/{id}/hqdefault.jpg",
+            AuthorName = video.Author.ChannelTitle, AuthorId = video.Author.ChannelId.Value,
+            Attributes = attributes, Assets = assets,
+        };
+
+        MediaAsset ToVideoAsset(IVideoStreamInfo stream) => new()
+        {
+            Kind = MediaAssetKind.Video, Url = stream.Url, Label = $"{stream.VideoQuality.Label} {VideoCodecName(stream.VideoCodec)}",
+            CacheKey = $"youtube:{id}", FileNamePrefix = "youtube", QualityId = stream.VideoQuality.MaxHeight,
+            Width = stream.VideoResolution.Width, Height = stream.VideoResolution.Height,
+            FrameRate = stream.VideoQuality.Framerate, Codec = VideoCodecName(stream.VideoCodec),
+            RequestHeaders = DownloadHeaders(),
+        };
+
+        MediaAsset ToAudioAsset(AudioOnlyStreamInfo stream) => new()
+        {
+            Kind = MediaAssetKind.Audio, Url = stream.Url,
+            Label = $"{stream.Bitrate.KiloBitsPerSecond:0}kbps AAC",
+            CacheKey = $"youtube:{id}", FileNamePrefix = "youtube",
+            QualityId = (int)stream.Bitrate.KiloBitsPerSecond, Codec = "AAC", RequestHeaders = DownloadHeaders(),
         };
     }
 
-    /// <summary>
-    /// VideoLibrary 不提供点赞 / 播放数，从观看页内嵌的 JSON 里取 "likeCount" / "viewCount"。
-    /// 只用于卡片展示：失败或超时都返回空，不影响解析。
-    /// </summary>
-    private async Task<(long? Likes, long? Views)> FetchWatchPageStatsAsync(string id, CancellationToken cancellationToken)
+    private static bool IsSupportedVideoCodec(string codec) =>
+        codec.StartsWith("avc1", StringComparison.OrdinalIgnoreCase) || codec.StartsWith("av01", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsAac(string codec) => codec.StartsWith("mp4a", StringComparison.OrdinalIgnoreCase);
+    private static string VideoCodecName(string codec) => codec.StartsWith("avc1", StringComparison.OrdinalIgnoreCase) ? "H.264" : "AV1";
+    private static Dictionary<string, string> DownloadHeaders() => new() { ["User-Agent"] = "Mozilla/5.0" };
+
+    private static HttpClient CreateHttpClient(PluginConfig config)
     {
-        try
+        var proxy = HttpProxySettings.Create(config.HttpProxy);
+        return new HttpClient(new HttpClientHandler
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(config.RequestTimeoutSeconds, 5, 30)));
-            var proxy = HttpProxySettings.Create(config.HttpProxy);
-            using var handler = new HttpClientHandler
-            {
-                Proxy = proxy,
-                UseProxy = proxy is not null,
-                AutomaticDecompression = DecompressionMethods.All,
-            };
-            using var client = new HttpClient(handler);
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"https://www.youtube.com/watch?v={id}&hl=en");
-            request.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36");
-            request.Headers.TryAddWithoutValidation("Accept-Language", "en-US,en;q=0.9");
-            request.Headers.TryAddWithoutValidation("Cookie", "CONSENT=YES+cb");
-            using var response = await client.SendAsync(request, timeout.Token).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode) return (null, null);
-            var html = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
-            return (ParseCount(LikeCountRegex().Match(html)), ParseCount(ViewCountRegex().Match(html)));
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-        {
-            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser YouTube 点赞/播放数获取失败: id={id}, error={ex.GetType().Name}");
-            return (null, null);
-        }
-
-        static long? ParseCount(Match match) =>
-            match.Success && long.TryParse(match.Groups[1].Value, out var value) && value >= 0 ? value : null;
+            Proxy = proxy, UseProxy = true, AutomaticDecompression = DecompressionMethods.All,
+            // An unset plugin proxy must still honor the host's system proxy.
+            // YoutubeExplode manages its own consent cookies.
+            UseCookies = false,
+        }) { Timeout = Timeout.InfiniteTimeSpan };
     }
-
-    [GeneratedRegex(@"""likeCount"":""?(\d+)")]
-    private static partial Regex LikeCountRegex();
-
-    [GeneratedRegex(@"""viewCount"":""(\d+)""")]
-    private static partial Regex ViewCountRegex();
-
-    private static ProviderMuxedMediaStream ToStream(YouTubeVideo video, bool audio) =>
-        new(video.FormatCode.ToString(), video.Uri, [], audio ? video.AudioBitrate : video.Resolution,
-            audio ? $"{video.AudioBitrate}kbps AAC" : $"{video.Resolution}p AV1",
-            0, audio ? 0 : video.Resolution, 0, audio ? "AAC" : "AV1", audio);
 
     private static string? TryExtractVideoId(string text)
     {
@@ -162,19 +174,16 @@ internal sealed partial class YouTubeParseProvider(PluginConfig config) : IParse
     private static partial Regex VideoIdRegex();
 }
 
-internal sealed class ProxiedYouTube(string proxyAddress) : VideoLibrary.YouTube
+internal static class YouTubeThumbnails
 {
-    protected override HttpMessageHandler MakeHandler()
+    public static IEnumerable<string> GetCandidates(string mediaId, string? coverUrl, int width, int height)
     {
-        var cookies = new CookieContainer();
-        cookies.Add(new Uri(VideoLibrary.YouTube.YoutubeUrl), new Cookie("CONSENT", "YES+cb", "/", ".youtube.com"));
-        var proxy = HttpProxySettings.Create(proxyAddress);
-        return new HttpClientHandler
-        {
-            Proxy = proxy,
-            UseProxy = proxy is not null,
-            CookieContainer = cookies,
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
-        };
+        // YouTube's regular thumbnails letterbox Shorts inside a landscape image.
+        // oar2 is the original portrait artwork; older uploads may not have one.
+        var portraitUrl = width > 0 && height > width
+            ? $"https://i.ytimg.com/vi/{Uri.EscapeDataString(mediaId)}/oar2.jpg"
+            : null;
+        if (portraitUrl is not null) yield return portraitUrl;
+        if (!string.IsNullOrWhiteSpace(coverUrl) && coverUrl != portraitUrl) yield return coverUrl;
     }
 }

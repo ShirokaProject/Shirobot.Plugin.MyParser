@@ -51,6 +51,21 @@ using (var request = new HttpRequestMessage(HttpMethod.Get, "https://media.examp
 }
 Console.WriteLine("HTTPS CDN redirect on port 58001 and subsequent HTTP redirect on port 8080 are followed; cross-origin credentials are stripped and Range is preserved.");
 
+var headersOnlyFixture = new CdnRedirectFixture();
+using (var redirects = (HttpMessageHandler)Activator.CreateInstance(redirectType,
+    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, [headersOnlyFixture], null)!)
+using (var client = new HttpClient(redirects))
+using (var request = new HttpRequestMessage(HttpMethod.Get, "https://media.example/play"))
+{
+    request.Options.Set(SafeHttpTransport.FollowRedirects, false);
+    request.Headers.TryAddWithoutValidation("Range", "bytes=0-0");
+    using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+    Check(headersOnlyFixture.Calls == 1 && response.StatusCode == HttpStatusCode.Redirect
+          && response.Headers.Location?.AbsoluteUri == "https://other-cdn.example:58001/video",
+        "A caller reading Location must receive the first redirect without requesting the target page.");
+}
+Console.WriteLine("A headers-only redirect request stops after the first Location response.");
+
 // A trusted local proxy is allowed as a transport endpoint, while private media targets remain blocked.
 var previousProxy = HttpClient.DefaultProxy;
 var listener = new TcpListener(IPAddress.Loopback, 0);

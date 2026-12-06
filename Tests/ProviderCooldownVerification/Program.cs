@@ -5,12 +5,50 @@ using ShiroBot.SDK.Models;
 using Shirobot.Plugin.MyParser;
 using Shirobot.Plugin.MyParser.Parsing;
 
+if (args is ["--youtube"])
+{
+    await YouTubeVerification.VerifyAsync();
+    return;
+}
+
+if (args is ["--youtube-live", var youtubeUrl])
+{
+    await YouTubeVerification.VerifyLiveAsync(youtubeUrl);
+    return;
+}
+
+if (args is ["--youtube-download-live", var youtubeDownloadUrl, var youtubeOutput])
+{
+    await YouTubeVerification.VerifyLiveDownloadAsync(youtubeDownloadUrl, youtubeOutput);
+    return;
+}
+
+if (args is ["--douyin-story"])
+{
+    await DouyinStoryVerification.VerifyAsync();
+    return;
+}
+
+if (args is ["--douyin-share-command-live", var command])
+{
+    await DouyinShareCommandVerification.VerifyLiveAsync(command);
+    return;
+}
+
+if (args is ["--douyin-share-command"])
+{
+    await DouyinShareCommandVerification.VerifyAsync();
+    return;
+}
+
 if (args is ["--douyin-music-live", var share])
 {
     await DouyinMusicVerification.VerifyLiveAsync(share);
     return;
 }
 await DouyinMusicVerification.VerifyAsync();
+await DouyinShareCommandVerification.VerifyAsync();
+await DouyinStoryVerification.VerifyAsync();
 
 var defaults = new PluginConfig();
 Check(!defaults.AutoParseYouTubeLinks && !defaults.AutoParseXLinks, "YouTube and X auto-parsing must default to off.");

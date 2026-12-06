@@ -123,6 +123,13 @@ public static class DouyinAwemeExtractor
     private static int ScoreAwemeCandidate(JsonElement candidate)
     {
         var score = 0;
+        if (TryGetProperty(candidate, "article_info", out var article) && article.ValueKind == JsonValueKind.Object
+            && article.EnumerateObject().Any())
+        {
+            score += 200;
+            if (TryGetProperty(article, "article_content", out var content)
+                && content.ValueKind is JsonValueKind.Object or JsonValueKind.String) score += 2000;
+        }
         if (TryGetProperty(candidate, "images", out var images) && images.ValueKind == JsonValueKind.Array)
         {
             score += 200 + images.GetArrayLength();

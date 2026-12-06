@@ -13,6 +13,47 @@ internal static class VideoThumbnailExtractor
     private const int MaxEdge = 720;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
 
+    public static Task<string> FitCoverToVideoAsync(string imagePath, int videoWidth, int videoHeight, CancellationToken cancellationToken)
+    {
+        if (videoWidth <= 0 || videoHeight <= 0) return Task.FromResult(imagePath);
+        return Task.Run(() =>
+        {
+            using var input = File.OpenRead(imagePath);
+            using var codec = SKCodec.Create(input);
+            if (codec is null || (long)codec.Info.Width * codec.Info.Height > 32_000_000) return imagePath;
+            var ratio = (double)videoWidth / videoHeight;
+            if (Math.Abs((double)codec.Info.Width / codec.Info.Height / ratio - 1) < 0.01) return imagePath;
+
+            // Keep all of the artwork when the only available cover has a different
+            // shape. QQ uses these output dimensions to size the video bubble.
+            var scale = (double)MaxEdge / Math.Max(videoWidth, videoHeight);
+            var width = Math.Max(1, (int)Math.Round(videoWidth * scale));
+            var height = Math.Max(1, (int)Math.Round(videoHeight * scale));
+            var path = imagePath + $".video-{width}x{height}.jpg";
+            if (File.Exists(path) && new FileInfo(path).Length > 0) return path;
+            using var bitmap = SKBitmap.Decode(codec);
+            if (bitmap is null) return imagePath;
+            using var source = SKImage.FromBitmap(bitmap);
+            using var surface = SKSurface.Create(new SKImageInfo(width, height));
+            surface.Canvas.Clear(SKColors.Black);
+            var fit = Math.Min((double)width / bitmap.Width, (double)height / bitmap.Height);
+            var target = SKRect.Create((float)((width - bitmap.Width * fit) / 2),
+                (float)((height - bitmap.Height * fit) / 2), (float)(bitmap.Width * fit), (float)(bitmap.Height * fit));
+            surface.Canvas.DrawImage(source, target, new SKSamplingOptions(SKCubicResampler.CatmullRom));
+            using var output = surface.Snapshot();
+            using var data = output.Encode(SKEncodedImageFormat.Jpeg, 90);
+            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var file = File.Create(temporary)) data.SaveTo(file);
+                cancellationToken.ThrowIfCancellationRequested();
+                File.Move(temporary, path, overwrite: true);
+                return path;
+            }
+            finally { TryDelete(temporary); }
+        }, cancellationToken);
+    }
+
     public static async Task<string?> TryExtractEmbeddedCoverAsync(string videoPath, CancellationToken cancellationToken)
     {
         var path = videoPath + ".embedded-cover.jpg";

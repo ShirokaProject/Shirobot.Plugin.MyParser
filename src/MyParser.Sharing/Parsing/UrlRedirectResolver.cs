@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Shirobot.Plugin.MyParser.Parsing;
 
@@ -76,6 +77,12 @@ public static class UrlRedirectResolver
                 || (previous.Scheme == Uri.UriSchemeHttps && current.Scheme != Uri.UriSchemeHttps))
             {
                 return uri.ToString();
+            }
+            if (platform == SharePlatform.Douyin && ShareLinkDomains.IsSiteHost(platform, current.IdnHost)
+                && Regex.IsMatch(current.AbsolutePath, @"^/(?:share/)?(?:video|note|music|article|slides)/[1-9][0-9]{14,24}/?$",
+                    RegexOptions.IgnoreCase))
+            {
+                return current.ToString();
             }
         }
 

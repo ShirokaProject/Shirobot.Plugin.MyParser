@@ -23,6 +23,8 @@ public sealed class YouTubeCardViewModel
 
     public Bitmap? Cover { get; init; }
     public bool HasCover => Cover is not null;
+    public double CoverAspectRatio { get; init; } = 16d / 9;
+    public double CoverHeight => 320 / CoverAspectRatio;
     public string Title { get; init; } = string.Empty;
     public string ChannelName { get; init; } = string.Empty;
     public bool HasChannel => !string.IsNullOrWhiteSpace(ChannelName);
