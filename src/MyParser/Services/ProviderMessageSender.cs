@@ -6,7 +6,7 @@ using Shirobot.Plugin.MyParser.Parsing;
 
 namespace Shirobot.Plugin.MyParser.Services;
 
-internal sealed class ProviderMessageSender(IBotContext context)
+internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPreparation imageUpload)
 {
 #if SHIROBOT_SOURCE
     private static readonly HttpClient OfficialRemoteMediaHttp = new(SafeHttpTransport.CreateHandler());
@@ -19,18 +19,72 @@ internal sealed class ProviderMessageSender(IBotContext context)
 
     public async Task<SentMessage> SendSegmentsAsync(MessageEvent message, IReadOnlyList<MessageSegment> segments)
     {
+        var outgoing = segments.ToArray();
+        try
+        {
+            for (var i = 0; i < outgoing.Length; i++)
+            {
+                if (outgoing[i] is ImageSegment image)
+                {
+                    var prepared = await imageUpload.PrepareAsync(image.Uri).ConfigureAwait(false);
+                    outgoing[i] = prepared.Extension is not null
+                        ? image with
+                        {
+                            Uri = prepared.Uri,
+                            FileName = Path.ChangeExtension(image.FileName ?? "image", prepared.Extension),
+                            Width = prepared.Width,
+                            Height = prepared.Height,
+                        }
+                        : image with { Uri = prepared.Uri };
+                }
+                else if (outgoing[i] is RawSegment { Payload: QOutgoingForward forward } raw)
+                {
+                    outgoing[i] = raw with { Payload = await PrepareForwardAsync(forward).ConfigureAwait(false) };
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException
+                                   or FormatException or UnauthorizedAccessException)
+        {
+            return new SentMessage(string.Empty) { IsSuccess = false, ErrorMessage = ex.Message };
+        }
+
+        return await SendPreparedSegmentsAsync(message, outgoing).ConfigureAwait(false);
+    }
+
+    private async Task<QOutgoingForward> PrepareForwardAsync(QOutgoingForward forward)
+    {
+        var nodes = forward.Messages.ToArray();
+        for (var i = 0; i < nodes.Length; i++)
+        {
+            var segments = nodes[i].Segments.ToArray();
+            for (var j = 0; j < segments.Length; j++)
+            {
+                if (segments[j] is QOutgoingImage image)
+                {
+                    var prepared = await imageUpload.PrepareAsync(image.Uri).ConfigureAwait(false);
+                    segments[j] = image with { Uri = prepared.Uri };
+                }
+            }
+            nodes[i] = nodes[i] with { Segments = segments };
+        }
+        return forward with { Messages = nodes };
+    }
+
+    private async Task<SentMessage> SendPreparedSegmentsAsync(MessageEvent message, MessageSegment[] segments)
+    {
 #if SHIROBOT_SOURCE
         if (!segments.Any(segment => segment is ResourceSegment)
             || context.GetAdapterExtension<IQOfficialMessageApi>() is not { } officialApi
             || message.Channel.Type is not (ChannelType.Direct or ChannelType.Group))
         {
-            return await context.Message.ReplyAsync(message, segments.ToArray()).ConfigureAwait(false);
+            return await context.Message.ReplyAsync(message, segments).ConfigureAwait(false);
         }
 
         if (segments.Any(segment => segment is not (ResourceSegment or TextSegment or QuoteSegment
                 or MentionSegment or MentionAllSegment or EmojiSegment)))
         {
-            return await context.Message.ReplyAsync(message, segments.ToArray()).ConfigureAwait(false);
+            return await context.Message.ReplyAsync(message, segments).ConfigureAwait(false);
         }
 
         var target = new QOfficialMessageTarget(
@@ -76,7 +130,7 @@ internal sealed class ProviderMessageSender(IBotContext context)
 
         return new SentMessage(lastMessageId ?? string.Empty);
 #else
-        return await context.Message.ReplyAsync(message, segments.ToArray()).ConfigureAwait(false);
+        return await context.Message.ReplyAsync(message, segments).ConfigureAwait(false);
 #endif
     }
 

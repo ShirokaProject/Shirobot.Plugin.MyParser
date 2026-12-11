@@ -30,7 +30,10 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
     {
         this.context = context;
         this.pluginConfig = pluginConfig;
-        _messageSender = new ProviderMessageSender(context);
+        _messageSender = new ProviderMessageSender(context, new ImageUploadPreparation(
+            uri => _localVideoHttpServer?.ResolveRegisteredPath(uri),
+            (bytes, extension) => BuildImageUriAsync(bytes, "upload_image", extension, CancellationToken.None),
+            pluginConfig.HttpProxy));
         _reactionService = new ProviderReactionService(context);
         _statusSender = new ProviderStatusSender(_messageSender, this);
         _failureReporter = new ProviderFailureReporter(_statusSender);
@@ -132,16 +135,20 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
         finally { File.Delete(source); }
     }
 
-    public async Task<string> BuildRenderedCardUriAsync(
-        byte[] png, string providerId, string mediaId, CancellationToken cancellationToken = default)
+    public Task<string> BuildRenderedCardUriAsync(
+        byte[] png, string providerId, string mediaId, CancellationToken cancellationToken = default) =>
+        BuildImageUriAsync(png, $"{providerId}_{mediaId}_card", ".png", cancellationToken);
+
+    private async Task<string> BuildImageUriAsync(
+        byte[] bytes, string filePrefix, string extension, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (pluginConfig.FileProtocol == 0) return "base64://" + Convert.ToBase64String(png);
+        if (pluginConfig.FileProtocol == 0) return "base64://" + Convert.ToBase64String(bytes);
         if (pluginConfig.FileProtocol is not (1 or 2))
             throw new InvalidOperationException("FileProtocol 必须为 0（Base64）、1（File）或 2（Http）。");
-        var prefix = RemoteImageFetchService.SanitizeLocalFileName($"{providerId}_{mediaId}_card");
-        var path = Path.Combine(MyParserRuntime.CreateTempDirectory(), $"{prefix}_{Guid.NewGuid():N}.png");
-        await File.WriteAllBytesAsync(path, png, cancellationToken).ConfigureAwait(false);
+        var prefix = RemoteImageFetchService.SanitizeLocalFileName(filePrefix);
+        var path = Path.Combine(MyParserRuntime.CreateTempDirectory(), $"{prefix}_{Guid.NewGuid():N}{extension}");
+        await File.WriteAllBytesAsync(path, bytes, cancellationToken).ConfigureAwait(false);
         return pluginConfig.FileProtocol == 1
             ? new Uri(Path.GetFullPath(path)).AbsoluteUri
             : GetLocalVideoHttpServer().RegisterFile(path);

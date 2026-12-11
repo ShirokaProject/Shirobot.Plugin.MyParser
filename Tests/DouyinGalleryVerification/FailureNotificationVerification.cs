@@ -20,9 +20,9 @@ internal static class FailureNotificationVerification
         var capture = (FailureNotificationContext)context;
         var assembly = typeof(MyParserPlugin).Assembly;
         Type Service(string name) => assembly.GetType($"Shirobot.Plugin.MyParser.Services.{name}", true)!;
-        var sender = Activator.CreateInstance(Service("ProviderMessageSender"), [context])!;
-        var reporterType = Service("ProviderFailureReporter");
-        var reporter = Activator.CreateInstance(reporterType, [sender, null])!;
+        using var host = (IDisposable)Activator.CreateInstance(
+            assembly.GetType("Shirobot.Plugin.MyParser.ProviderHostServices", true)!, [context, config])!;
+        var services = (IProviderHostServices)host;
         var stage = Enum.Parse(Service("MediaDeliveryStage"), "Prepare");
         var error = Activator.CreateInstance(Service("MediaDeliveryFailure"), [stage, new InvalidDataException(), false])!;
 
@@ -100,12 +100,11 @@ internal static class FailureNotificationVerification
         Task Report(ChannelType type) => ReportProvider(type, "抖音", ProviderFailureKind.MediaDelivery, (Exception)error);
 
         Task ReportProvider(ChannelType type, string provider, ProviderFailureKind kind, Exception? exception = null, string? reason = null)
-            => (Task)reporterType.GetMethod("ReportAsync")!.Invoke(reporter,
-            [config, new MessageEvent
+            => services.ReportFailureAsync(config, new MessageEvent
             {
                 Platform = "qq", InstanceId = "one", SelfId = "bot", MessageId = "source",
                 Channel = new Channel("test", type), Sender = new User("user"), Segments = [],
-            }, provider, kind, exception, reason])!;
+            }, provider, kind, exception, reason);
     }
 
     private static async Task VerifyLiveCardLinkAsync(Assembly assembly, PluginConfig config, ParsedMedia media)
