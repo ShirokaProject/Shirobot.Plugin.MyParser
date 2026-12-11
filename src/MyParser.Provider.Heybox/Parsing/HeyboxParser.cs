@@ -129,7 +129,7 @@ public sealed partial class HeyboxParser(PluginConfig config) : IDisposable
                 && string.Equals(status.GetString(), "show_captcha", StringComparison.OrdinalIgnoreCase))
             {
                 global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser 小黑盒帖子 API 返回验证码/风控: link_id={aggregate.LinkId}");
-                throw new HeyboxParseException("小黑盒返回验证码/风控，暂时无法自动解析该帖子。");
+                throw new HeyboxParseException("小黑盒返回验证码/风控，请在 Cookie 管理页更新能正常打开网页的浏览器 Cookie（需包含 x_xhh_tokenid）后重试。");
             }
 
             aggregate.SourceKind = "api";
@@ -158,7 +158,8 @@ public sealed partial class HeyboxParser(PluginConfig config) : IDisposable
             ["app"] = "heybox",
             ["client_type"] = "web",
             ["version"] = "999.0.4",
-            ["web_version"] = "2.5",
+            ["web_version"] = "3.0",
+            ["x_client_version"] = string.Empty,
             ["x_client_type"] = "web",
             ["x_app"] = "heybox_website",
             ["heybox_id"] = string.Empty,
@@ -185,15 +186,36 @@ public sealed partial class HeyboxParser(PluginConfig config) : IDisposable
         // Real web requests include h_src even when it is empty for plain /app/bbs/link/{id}?htk=... URLs.
         parameters.TryAdd("h_src", string.Empty);
 
-        foreach (var item in HeyboxWebSignature("/bbs/app/link/tree"))
+        const string path = "/bbs/app/link/tree/";
+        var signature = HeyboxWebSignature(path);
+        foreach (var item in signature)
         {
             parameters[item.Key] = item.Value;
         }
+        parameters["_rnd"] = BuildWebRnd16(signature["_time"], signature["nonce"], path);
 
         var query = string.Join("&", parameters
             .Where(i => i.Value is not null)
             .Select(i => Uri.EscapeDataString(i.Key) + "=" + Uri.EscapeDataString(i.Value ?? string.Empty)));
         return new Uri(ApiLinkTree + "?" + query);
+    }
+
+    // Matches the website's RND16 request signer. The timestamp, nonce and
+    // normalized path must be identical to those used by the hkey signature.
+    private static string BuildWebRnd16(string timestamp, string nonce, string path)
+    {
+        var key = Convert.FromBase64String("HFFSTsqmvG3uGxPNXDQW+1VARfqgG4nT6LS1PX7F8NQ=");
+        var iv = RandomNumberGenerator.GetBytes(12);
+        var plaintext = JsonSerializer.SerializeToUtf8Bytes(new[] { timestamp, nonce, path });
+        var ciphertext = new byte[plaintext.Length];
+        var tag = new byte[16];
+        using var aes = new AesGcm(key, tag.Length);
+        aes.Encrypt(iv, plaintext, ciphertext, tag, Encoding.UTF8.GetBytes("heybox-rnd:v16"));
+        var payload = new byte[iv.Length + ciphertext.Length + tag.Length];
+        iv.CopyTo(payload, 0);
+        ciphertext.CopyTo(payload, iv.Length);
+        tag.CopyTo(payload, iv.Length + ciphertext.Length);
+        return "16:" + Convert.ToBase64String(payload).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
 
     internal static string BuildAccountInfoUrl(string cookie)
