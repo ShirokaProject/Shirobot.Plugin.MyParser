@@ -240,7 +240,7 @@ internal sealed class ForwardFallbackSender(
         var pages = await render(canForward, cancellationToken).ConfigureAwait(false);
         if (canForward && (pages.Count > 1 || forwardSinglePage && pages.Count == 1))
         {
-            var nodes = pages.Take(2).Select((page, index) => new OutgoingForwardedMessage(
+            var nodes = pages.Select((page, index) => new OutgoingForwardedMessage(
                 message.SelfId!, "MyParser", [new ImageSegment(page) { Summary = $"第 {index + 1} 页" }])).ToArray();
             var package = new ForwardPackage(nodes, string.IsNullOrWhiteSpace(title) ? "文章预览" : TextPreviewFormatter.TrimLine(title, 48))
             {

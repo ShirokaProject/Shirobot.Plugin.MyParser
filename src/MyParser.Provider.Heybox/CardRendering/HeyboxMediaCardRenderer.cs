@@ -127,7 +127,9 @@ internal sealed class HeyboxMediaCardRenderer(ProviderCardRenderContext context)
         {
             var coverTask = LoadAsync(media.CoverUrl, "article_cover");
             var avatarTask = LoadAsync(Value(media, "author_avatar_url"), "article_avatar", 72);
-            var blocksTask = Task.WhenAll(ArticlePreview<HeyboxArticleDocument>.SelectBlocks(media, paginate).Select(async (block, index) =>
+            var blocksTask = Task.WhenAll(media.Content
+                .Where(block => block.Attributes.GetValueOrDefault("category") is not ("comment" or "comment_overflow"))
+                .Select(async (block, index) =>
             {
                 switch (block.Kind)
                 {
@@ -162,7 +164,7 @@ internal sealed class HeyboxMediaCardRenderer(ProviderCardRenderContext context)
                 Blocks = (await blocksTask.ConfigureAwait(false)).OfType<HeyboxArticleBlockViewModel>().ToArray(),
             };
             return await ArticlePreview<HeyboxArticleDocument>.RenderAsync(
-                context.HostServices, model, media, paginate, cancellationToken).ConfigureAwait(false);
+                context.HostServices, model, media, paginate, cancellationToken, complete: true).ConfigureAwait(false);
         }
         finally { foreach (var bitmap in bitmaps) bitmap.Dispose(); }
     }
