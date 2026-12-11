@@ -115,29 +115,21 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
         if (pluginConfig.FileProtocol is not (1 or 2)) throw new InvalidOperationException("无效的 FileProtocol。");
         var rendered = await context.RenderControlPngToFileUriAsync<TControl>(model, options, cancellationToken).ConfigureAwait(false);
         var source = new Uri(rendered).LocalPath;
-        string? destination = null;
         try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var prefix = RemoteImageFetchService.SanitizeLocalFileName($"{providerId}_{mediaId}_card");
-            destination = Path.Combine(MyParserRuntime.CreateTempDirectory(), $"{prefix}_{Guid.NewGuid():N}.png");
-            File.Move(source, destination);
-            var uri = pluginConfig.FileProtocol == 1
-                ? new Uri(Path.GetFullPath(destination)).AbsoluteUri
-                : GetLocalVideoHttpServer().RegisterFile(destination);
-            return uri;
-        }
-        catch
-        {
-            if (destination is not null) File.Delete(destination);
-            throw;
+            var png = await File.ReadAllBytesAsync(source, cancellationToken).ConfigureAwait(false);
+            return await BuildRenderedCardUriAsync(png, providerId, mediaId, cancellationToken).ConfigureAwait(false);
         }
         finally { File.Delete(source); }
     }
 
-    public Task<string> BuildRenderedCardUriAsync(
-        byte[] png, string providerId, string mediaId, CancellationToken cancellationToken = default) =>
-        BuildImageUriAsync(png, $"{providerId}_{mediaId}_card", ".png", cancellationToken);
+    public async Task<string> BuildRenderedCardUriAsync(
+        byte[] png, string providerId, string mediaId, CancellationToken cancellationToken = default)
+    {
+        var encoded = await RenderedCardCompression.CompressAsync(png, cancellationToken).ConfigureAwait(false);
+        return await BuildImageUriAsync(encoded.Bytes, $"{providerId}_{mediaId}_card", encoded.Extension, cancellationToken)
+            .ConfigureAwait(false);
+    }
 
     private async Task<string> BuildImageUriAsync(
         byte[] bytes, string filePrefix, string extension, CancellationToken cancellationToken)

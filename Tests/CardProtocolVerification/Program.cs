@@ -62,6 +62,7 @@ try
         var config = new PluginConfig { FileProtocol = protocol };
         using var lifetime = (IDisposable)Activator.CreateInstance(assembly.GetType("Shirobot.Plugin.MyParser.ProviderHostServices", true)!, [bot, config])!;
         var services = (IProviderHostServices)lifetime;
+        await CardCompressionVerification.VerifyAsync(services, (CardMessages)messages, protocol, http);
         foreach (var (name, id, kind, purpose) in new[]
         {
             ("MyParser.Provider.BiliBili.BilibiliMediaCardRenderer", "bilibili", ParsedMediaKind.Video, ProviderCardPurpose.Main),
@@ -254,6 +255,7 @@ public class CardRender : DispatchProxy
 {
     public static bool FailRender;
     public static readonly byte[] Png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=");
+    public static byte[]? OutputOverride { get; set; }
     public static CancellationTokenSource? CancelAfterFileRender { get; set; }
     public int ArrayRenders { get; private set; }
     public int FileRenders { get; private set; }
@@ -265,7 +267,7 @@ public class CardRender : DispatchProxy
         {
             LastModel = args?[0];
             ArrayRenders++;
-            return FailRender ? Task.FromException<byte[]>(new IOException("render-failed")) : Task.FromResult(Png);
+            return FailRender ? Task.FromException<byte[]>(new IOException("render-failed")) : Task.FromResult(OutputOverride ?? Png);
         }
         if (method.Name == "RenderControlPngToFileUriAsync")
         {
@@ -273,7 +275,7 @@ public class CardRender : DispatchProxy
             FileRenders++;
             if (FailRender) return Task.FromException<string>(new IOException("render-failed"));
             var path = Path.Combine(Path.GetTempPath(), "myparser-card-probe-" + Guid.NewGuid().ToString("N") + ".png");
-            File.WriteAllBytes(path, Png);
+            File.WriteAllBytes(path, OutputOverride ?? Png);
             RenderedFiles.Add(path);
             CancelAfterFileRender?.Cancel();
             return Task.FromResult(new Uri(path).AbsoluteUri);
