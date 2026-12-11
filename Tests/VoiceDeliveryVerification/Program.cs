@@ -21,7 +21,7 @@ foreach (var platform in new[] { "qq-official", "QQ-OFFICIAL", "qq", "telegram" 
     var message = new MessageEvent { Platform = platform, MessageId = "source", Sender = new User("user"),
         Channel = Channel.Group("group"), Segments = [] };
     var official = platform.Equals("qq-official", StringComparison.OrdinalIgnoreCase);
-    Check((bool)senderType.GetMethod("NeedsSilk")!.Invoke(sender, [message])! == official, "Incorrect encoding policy.");
+    Check((bool)senderType.GetMethod("NeedsSilk")!.Invoke(sender, [message, false])! == official, "Incorrect encoding policy.");
     var result = await Send(message, CancellationToken.None);
     Check(result == (official ? "Silk" : "Original"), "Unexpected delivery level.");
     Check(probe.Request?.MaxSegmentSeconds == (official ? 300 : null), "Missing official QQ segment bound.");
@@ -84,7 +84,7 @@ finally
 
 async Task<string> Send(MessageEvent message, CancellationToken token)
 {
-    var task = (Task)senderType.GetMethod("SendAsync")!.Invoke(sender, [message, package, token])!;
+    var task = (Task)senderType.GetMethod("SendAsync")!.Invoke(sender, [message, package, token, false])!;
     await task;
     return task.GetType().GetProperty("Result")!.GetValue(task)!.ToString()!;
 }
