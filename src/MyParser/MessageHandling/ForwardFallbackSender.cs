@@ -47,9 +47,6 @@ internal sealed record ForwardPackage(IReadOnlyList<OutgoingForwardedMessage> No
     /// <summary>通用长图的配色；null 用中性灰。</summary>
     public MediaCardPlatform? Platform { get; init; }
 
-    /// <summary>第 3 级自定义长图；null 时用通用长图拼接全部节点。</summary>
-    public Func<bool, CancellationToken, Task<IReadOnlyList<string>>>? RenderLongImagesAsync { get; init; }
-
     /// <summary>第 4 级回复哪条消息触发（例如刚发出的卡片）；null 时先发一条提示文字作为锚点。</summary>
     public string? ReplyAnchorMessageId { get; init; }
 
@@ -87,12 +84,6 @@ internal sealed class ForwardFallbackSender(
             return Log(package, ForwardDeliveryLevel.Forward);
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (package.RenderLongImagesAsync is not null)
-        {
-            var article = await TrySendLongImageAsync(message, package, cancellationToken).ConfigureAwait(false);
-            return Log(package, article is null ? ForwardDeliveryLevel.Nothing : ForwardDeliveryLevel.LongImage);
-        }
-
         if (await TrySendMediaGroupAsync(message, package, capabilities).ConfigureAwait(false))
             return Log(package, ForwardDeliveryLevel.MediaGroups);
         if (!allowPreview) return Log(package, ForwardDeliveryLevel.Nothing);
@@ -126,9 +117,11 @@ internal sealed class ForwardFallbackSender(
         return Log(package, ForwardDeliveryLevel.OnReply);
     }
 
-    public bool UseArticlePreview(MessageEvent message, IReadOnlyList<MediaContentBlock> content) =>
-        !CanSendForward(message, GetCapabilities(message), content.Count)
-        || content.Sum(block => (long)(block.Text?.Length ?? 0) + (block.Caption?.Length ?? 0)) > MediaDeliveryLimits.MaxPreviewTextLength;
+    public bool CanForwardArticleContent(MessageEvent message, IReadOnlyList<MediaContentBlock> content) =>
+        content.Count <= MediaDeliveryLimits.MaxArticleForwardNodes
+        && content.Count(block => block.Kind is MediaContentKind.Image or MediaContentKind.Video) <= MediaDeliveryLimits.MaxArticleForwardMedia
+        && content.Sum(block => (long)(block.Text?.Length ?? 0) + (block.Caption?.Length ?? 0)) <= MediaDeliveryLimits.MaxArticleForwardTextLength
+        && (CanSendForward(message, GetCapabilities(message), content.Count) || CanForwardArticlePages(message));
 
     private MessageCapabilities? GetCapabilities(MessageEvent message) => MessageCapabilityProbe.Get(messages, message);
 
@@ -138,18 +131,18 @@ internal sealed class ForwardFallbackSender(
         && string.Equals(message.Platform, "qq", StringComparison.OrdinalIgnoreCase)
         && (capabilities is null || capabilities.NativeFeatures.HasFlag(MessageFeatures.Raw));
 
-    private bool CanForwardArticlePages(MessageEvent message)
+    public bool CanForwardArticlePages(MessageEvent message)
     {
         if (message.Channel.Type != ChannelType.Group || string.IsNullOrWhiteSpace(message.SelfId)
             || !string.Equals(message.Platform, "qq", StringComparison.OrdinalIgnoreCase))
             return false;
 
-        // The Lagrange adapter exposes native QQ messages without advertising SDK message features.
+        // Older Lagrange adapters expose native QQ messages without advertising SDK message features.
         var features = GetCapabilities(message)?.NativeFeatures ?? MessageFeatures.None;
         return features.HasFlag(MessageFeatures.Raw) || features == MessageFeatures.None && hasNativeQqMessages();
     }
 
-    private async Task<string?> TrySendForwardAsync(MessageEvent message, ForwardPackage package)
+    public async Task<string?> TrySendForwardAsync(MessageEvent message, ForwardPackage package)
     {
         try
         {
@@ -225,10 +218,6 @@ internal sealed class ForwardFallbackSender(
     {
         try
         {
-            if (package.RenderLongImagesAsync is not null)
-                return await SendArticleImagesAsync(message, package.RenderLongImagesAsync, package.Title,
-                    package.MediaId, cancellationToken).ConfigureAwait(false);
-
             var uri = await RenderGenericLongImageAsync(package, cancellationToken).ConfigureAwait(false);
             return string.IsNullOrWhiteSpace(uri)
                 ? null
@@ -244,12 +233,12 @@ internal sealed class ForwardFallbackSender(
 
     public async Task<string?> SendArticleImagesAsync(
         MessageEvent message, Func<bool, CancellationToken, Task<IReadOnlyList<string>>> render,
-        string? title, string mediaId, CancellationToken cancellationToken)
+        string? title, string mediaId, CancellationToken cancellationToken, bool forwardSinglePage = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var canForward = CanForwardArticlePages(message);
         var pages = await render(canForward, cancellationToken).ConfigureAwait(false);
-        if (canForward && pages.Count > 1)
+        if (canForward && (pages.Count > 1 || forwardSinglePage && pages.Count == 1))
         {
             var nodes = pages.Take(2).Select((page, index) => new OutgoingForwardedMessage(
                 message.SelfId!, "MyParser", [new ImageSegment(page) { Summary = $"第 {index + 1} 页" }])).ToArray();
@@ -262,8 +251,11 @@ internal sealed class ForwardFallbackSender(
             var forwarded = await TrySendForwardAsync(message, package).ConfigureAwait(false);
             if (forwarded is not null) return forwarded;
 
-            cancellationToken.ThrowIfCancellationRequested();
-            pages = await render(false, cancellationToken).ConfigureAwait(false);
+            if (pages.Count > 1)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                pages = await render(false, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         return pages.Count == 0

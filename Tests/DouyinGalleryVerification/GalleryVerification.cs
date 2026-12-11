@@ -83,6 +83,8 @@ public class GalleryHost : DispatchProxy
     public int ImagesSent { get; private set; }
     public int ImageBuilds { get; private set; }
     public int ForwardAttempts { get; private set; }
+    public int StandaloneSegmentSends { get; private set; }
+    public List<string> Sends { get; } = [];
     public bool RejectForward { get; set; }
     public QOutgoingForward? Forward { get; private set; }
     public string? BuiltVideoPath { get; private set; }
@@ -103,15 +105,20 @@ public class GalleryHost : DispatchProxy
                 VideoBuilds++; BuiltVideoPath = ((ProviderLocalVideoSegmentRequest)args![1]!).LocalPath;
                 return Task.FromResult(new ProviderLocalVideoSegmentResult(new VideoSegment("file:///tmp/live.mp4"), "file", "file:///tmp/live.mp4", 1, false));
             case "BuildRecordUriAsync": return Task.FromResult("file:///tmp/music.mp3");
-            case "SendImageAsync": ImagesSent++; return Task.FromResult(new SentMessage("sent"));
+            case "SendImageAsync":
+                ImagesSent++;
+                Sends.Add(((ImageSegment)args![1]!).Uri);
+                return Task.FromResult(new SentMessage("sent"));
             case "SendSegmentsAsync":
                 var segments = (IReadOnlyList<MessageSegment>)args![1]!;
                 if (segments is [RawSegment { Payload: QOutgoingForward forward }])
                 {
                     ForwardAttempts++;
+                    Sends.Add("forward");
                     if (RejectForward) return Task.FromResult(new SentMessage("") { IsSuccess = false });
                     Forward = forward;
                 }
+                else StandaloneSegmentSends++;
                 Voices += segments.OfType<AudioSegment>().Count(); ImagesSent += segments.OfType<ImageSegment>().Count();
                 return Task.FromResult(new SentMessage("sent"));
         }

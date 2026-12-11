@@ -1,4 +1,5 @@
 using System.Reflection;
+using ShiroBot.Model.QQ;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser;
@@ -8,10 +9,12 @@ internal static class ArticleForwardVerification
 {
     public static async Task RunAsync()
     {
-        foreach (var scenario in new[] { "mixed-links", "text-only", "mixed-video", "non-qq", "no-raw", "forward-rejected", "oversized" })
+        foreach (var scenario in new[] { "mixed-links", "text-only", "mixed-video", "non-qq", "no-raw",
+                     "forward-rejected", "long-text", "many-blocks", "many-images" })
         {
             var single = scenario == "text-only";
-            var videoEnabled = scenario is "mixed-video" or "oversized";
+            var exceedsForwardLimits = scenario is "long-text" or "many-blocks" or "many-images";
+            var videoEnabled = scenario == "mixed-video" || exceedsForwardLimits;
             var services = DispatchProxy.Create<IProviderHostServices, GalleryHost>();
             var captured = (GalleryHost)services;
             captured.RejectForward = scenario == "forward-rejected";
@@ -31,29 +34,51 @@ internal static class ArticleForwardVerification
                        new() { Kind = MediaContentKind.Video, Url = "https://example.com/video.mp4" },
                        new() { Kind = MediaContentKind.Text, Text = "最后一段" }],
             };
-            if (scenario == "oversized")
-                media = media with { Content = [.. media.Content, new MediaContentBlock { Kind = MediaContentKind.Text, Text = new string('文', 4000) }] };
+            IEnumerable<MediaContentBlock> extra = scenario switch
+            {
+                "long-text" => [new MediaContentBlock { Kind = MediaContentKind.Text, Text = new string('文', 4000) }],
+                "many-blocks" => Enumerable.Range(1, 16).Select(i => new MediaContentBlock { Kind = MediaContentKind.Text, Text = $"段落 {i}" }),
+                "many-images" => Enumerable.Range(1, 6).Select(i => new MediaContentBlock { Kind = MediaContentKind.Image, Url = $"https://example.com/{i}.jpg" }),
+                _ => Enumerable.Empty<MediaContentBlock>(),
+            };
+            media = media with { Content = [.. media.Content, .. extra] };
             var type = typeof(MyParser.Provider.Douyin.Parsing.DouyinParser).Assembly
                 .GetType("Shirobot.Plugin.MyParser.MessageHandling.UnifiedMediaMessageHandler", true)!;
             var card = new ArticleCard();
             var handler = Activator.CreateInstance(type, [new ProviderMessageHandlerContext(bot,
                  new PluginConfig { SendCoverImages = true, SendVideoSegment = videoEnabled }, new GalleryProvider(), services, card)
                  { Module = new MyParser.Provider.Heybox.HeyboxProviderModule() }])!;
-            var source = new MessageEvent { Platform = scenario == "non-qq" ? "telegram" : "qq", InstanceId = "test", Channel = new Channel("group", ChannelType.Group),
-                MessageId = "source", Sender = new User("tester"), Segments = [] };
+            var source = new MessageEvent
+            {
+                Platform = scenario == "non-qq" ? "telegram" : "qq", InstanceId = "test", Channel = new Channel("group", ChannelType.Group),
+                SelfId = scenario == "many-images" ? "bot" : null,
+                MessageId = "source", Sender = new User("tester"), Segments = [],
+            };
             try
             {
                 await ((Task)type.GetMethod("PresentAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
                     .Invoke(handler, [source, media, false, CancellationToken.None])!).WaitAsync(TimeSpan.FromSeconds(5));
             }
             catch (Exception ex) { throw new Exception($"Article scenario {scenario} failed: {ex.Message}", ex); }
-            if (scenario is "non-qq" or "no-raw" or "forward-rejected" or "oversized")
+            if (exceedsForwardLimits || scenario is "non-qq" or "no-raw" or "forward-rejected")
             {
-                if (card.ArticleRenders != 1 || captured.ImagesSent != 1 || captured.Forward is not null)
-                    throw new Exception("Unsupported forward did not fall back to the full article document.");
-                if (captured.ForwardAttempts != (scenario == "forward-rejected" ? 1 : 0)) throw new Exception("Unsupported platform received a flattened article.");
-                if (scenario == "oversized" && (captured.VideoBuilds != 0 || captured.ImageBuilds != 0))
-                    throw new Exception("An oversized article prepared raw forward media before rendering the preview.");
+                string[] expectedSends = scenario switch
+                {
+                    "forward-rejected" => ["base64://cover", "forward", "base64://article"],
+                    "many-images" => ["base64://cover", "forward"],
+                    _ => ["base64://article"],
+                };
+                if (card.ArticleRenders != 1 || !captured.Sends.SequenceEqual(expectedSends))
+                    throw new Exception($"{scenario}: article previews were missing, duplicated, or out of order.");
+                if (captured.ForwardAttempts != (scenario is "forward-rejected" or "many-images" ? 1 : 0))
+                    throw new Exception($"{scenario}: unexpected article forward attempt.");
+                if (scenario == "many-images" && captured.Forward is not
+                    { Messages: [{ Segments: [QOutgoingImage { Uri: "base64://article" }] }] })
+                    throw new Exception("The long article forward must contain only rendered preview pages.");
+                if (captured.StandaloneSegmentSends != 0)
+                    throw new Exception($"{scenario}: sent article content outside the forward or preview.");
+                if (exceedsForwardLimits && (captured.VideoBuilds != 0 || captured.ImageBuilds != 0))
+                    throw new Exception($"{scenario}: prepared media for a full article forward before rendering the preview.");
                 continue;
             }
             if (captured.ForwardAttempts != 1 || captured.Forward is null) throw new Exception("Article escaped the merged forward.");
@@ -70,10 +95,11 @@ internal static class ArticleForwardVerification
                 if (position <= previous) throw new Exception("Article content lost or reordered: " + value);
                 previous = position;
             }
-            if (captured.ImagesSent != 0) throw new Exception("Article image was sent outside the forward.");
+            if (!captured.Sends.SequenceEqual(["base64://cover", "forward"]) || captured.StandaloneSegmentSends != 0)
+                throw new Exception("Expected a summary card followed by one merged forward.");
             if (captured.VideoBuilds != (videoEnabled ? 1 : 0)) throw new Exception("Article video delivery setting was ignored.");
         }
-        Console.WriteLine("Heybox articles: ordered small forwards and one preview for oversized or unsupported forwards.");
+        Console.WriteLine("Heybox articles: summary before a QQ forward, and previews for long text, many blocks, or many images.");
     }
 }
 
@@ -83,7 +109,12 @@ public class ArticleMessages : DispatchProxy
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
         if (method!.Name == "GetMessageCapabilities")
-            return new MessageCapabilities { NativeFeatures = MessageFeatures.Image | (SupportsRaw ? MessageFeatures.Raw : MessageFeatures.None) };
+            return new MessageCapabilities
+            {
+                NativeFeatures = MessageFeatures.Text | MessageFeatures.Image | MessageFeatures.Video
+                    | (SupportsRaw ? MessageFeatures.Raw : MessageFeatures.None),
+                MaxMediaSegments = 10,
+            };
         throw new Exception("Article sent ordinary replies: " + method.Name);
     }
 }
@@ -94,6 +125,6 @@ internal sealed class ArticleCard : IProviderMediaCardRenderer
     public Task<string?> RenderAsync(ParsedMedia media, ProviderCardPurpose purpose, CancellationToken cancellationToken = default)
     {
         if (purpose == ProviderCardPurpose.Article) { ArticleRenders++; return Task.FromResult<string?>("base64://article"); }
-        return Task.FromResult<string?>(null);
+        return Task.FromResult<string?>(purpose == ProviderCardPurpose.Main ? "base64://cover" : null);
     }
 }
