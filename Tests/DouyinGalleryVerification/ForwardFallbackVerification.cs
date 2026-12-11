@@ -1,4 +1,5 @@
 using System.Reflection;
+using ShiroBot.Model.QQ;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser.Parsing;
@@ -12,7 +13,7 @@ internal static class ForwardFallbackVerification
     {
         // 1. QQ + Raw：一条合并转发。
         var (level, host, messages) = await SendAsync("qq", new MessageCapabilities { NativeFeatures = MessageFeatures.Raw | MessageFeatures.Image }, images: 3);
-        Check(level == "Forward" && messages.Sends == 1 && host.Segments.Count == 0, "QQ did not use the merged forward.");
+        Check(level == "Forward" && host.Segments is [[RawSegment { Payload: QOutgoingForward }]], "QQ did not use the merged forward.");
 
         // 2. Telegram：一组最多 10 张，12 张图 + 正文分两条，正文只在第一条。
         (level, host, messages) = await SendAsync("telegram", new MessageCapabilities { NativeFeatures = MessageFeatures.Image | MessageFeatures.Text, MaxMediaSegments = 10 }, images: 12);
@@ -44,7 +45,7 @@ internal static class ForwardFallbackVerification
         ((FallbackMessages)(object)replyMessages).Capabilities = new MessageCapabilities { NativeFeatures = MessageFeatures.Raw | MessageFeatures.Image };
         var subscriptions = Activator.CreateInstance(Plugin.GetType("Shirobot.Plugin.MyParser.MessageHandling.ReplyDownloadSubscriptions", true)!, true)!;
         var senderType = Plugin.GetType("Shirobot.Plugin.MyParser.MessageHandling.ForwardFallbackSender", true)!;
-        var sender = Activator.CreateInstance(senderType, [replyMessages, replyHost, subscriptions])!;
+        var sender = Activator.CreateInstance(senderType, [replyMessages, replyHost, subscriptions, (Func<bool>)(() => false)])!;
         var prepared = 0;
         var packageType = Plugin.GetType("Shirobot.Plugin.MyParser.MessageHandling.ForwardPackage", true)!;
         var prepareType = typeof(Func<,,>).MakeGenericType(typeof(MessageEvent), typeof(CancellationToken), typeof(Task<>).MakeGenericType(packageType));
@@ -54,9 +55,49 @@ internal static class ForwardFallbackVerification
         var replyMessagesImpl = (FallbackMessages)(object)replyMessages;
         Check(prepared == 0 && replyMessagesImpl.Subscriptions.Count == 1, "Comment images were prepared before anyone asked.");
         await replyMessagesImpl.Subscriptions[0](Reply("原图") with { Platform = "qq" });
-        Check(prepared == 1 && replyMessagesImpl.Sends == 1, "Replying 原图 did not forward the comment images.");
+        Check(prepared == 1 && ((FallbackHost)replyHost).Segments is [[RawSegment { Payload: QOutgoingForward }]],
+            "Replying 原图 did not forward the comment images.");
+
+        await VerifyArticlePagesAsync(hasNativeQqMessages: true, rejectForward: false, [true]);
+        await VerifyArticlePagesAsync(hasNativeQqMessages: false, rejectForward: false, [false]);
+        await VerifyArticlePagesAsync(hasNativeQqMessages: true, rejectForward: true, [true, false]);
 
         Console.WriteLine("Forward fallback: QQ forward, platform-limited media groups, long image, reply-on-demand, gallery without reply level and comment images on reply verified.");
+        Console.WriteLine("Article pages: QQ group forward and single bounded card on unsupported or rejected forwarding verified.");
+    }
+
+    private static async Task VerifyArticlePagesAsync(bool hasNativeQqMessages, bool rejectForward, bool[] expectedRenderModes)
+    {
+        var host = DispatchProxy.Create<IProviderHostServices, FallbackHost>();
+        var recorder = (FallbackHost)host;
+        recorder.RejectForward = rejectForward;
+        var messages = DispatchProxy.Create<IMessageContext, FallbackMessages>();
+        var subscriptions = Activator.CreateInstance(Plugin.GetType("Shirobot.Plugin.MyParser.MessageHandling.ReplyDownloadSubscriptions", true)!, true)!;
+        var senderType = Plugin.GetType("Shirobot.Plugin.MyParser.MessageHandling.ForwardFallbackSender", true)!;
+        var sender = Activator.CreateInstance(senderType, [messages, host, subscriptions, (Func<bool>)(() => hasNativeQqMessages)])!;
+        var renderModes = new List<bool>();
+        Task<IReadOnlyList<string>> RenderAsync(bool paginate, CancellationToken _)
+        {
+            renderModes.Add(paginate);
+            return Task.FromResult<IReadOnlyList<string>>(paginate ? ["page1", "page2"] : ["bounded"]);
+        }
+
+        await (Task)senderType.GetMethod("SendArticleImagesAsync")!.Invoke(sender,
+            [Message("qq"), (Func<bool, CancellationToken, Task<IReadOnlyList<string>>>)RenderAsync, "文章", "id", CancellationToken.None])!;
+        Check(renderModes.SequenceEqual(expectedRenderModes), "Rendering did not match the group forwarding capability.");
+        if (hasNativeQqMessages)
+        {
+            Check(recorder.Segments is [[RawSegment { Payload: QOutgoingForward { Messages: [
+                { UserId: "bot", Segments: [QOutgoingImage { Uri: "page1" }] },
+                { UserId: "bot", Segments: [QOutgoingImage { Uri: "page2" }] },
+            ] } }]], "Article pages were not sent in order in one forward.");
+        }
+        else
+        {
+            Check(recorder.Segments.Count == 0, "A group without forwarding support attempted to send a forward.");
+        }
+        Check(recorder.ImageUris.SequenceEqual(!hasNativeQqMessages || rejectForward ? ["bounded"] : Array.Empty<string>()),
+            "The article was split into multiple ordinary image messages.");
     }
 
     private static async Task<(string Level, FallbackHost Host, FallbackMessages Messages)> SendAsync(
@@ -67,7 +108,7 @@ internal static class ForwardFallbackVerification
         ((FallbackMessages)messages).Capabilities = capabilities;
         var subscriptions = Activator.CreateInstance(Plugin.GetType("Shirobot.Plugin.MyParser.MessageHandling.ReplyDownloadSubscriptions", true)!, true)!;
         var senderType = Plugin.GetType("Shirobot.Plugin.MyParser.MessageHandling.ForwardFallbackSender", true)!;
-        var sender = Activator.CreateInstance(senderType, [messages, host, subscriptions])!;
+        var sender = Activator.CreateInstance(senderType, [messages, host, subscriptions, (Func<bool>)(() => false)])!;
 
         var nodeType = Plugin.GetType("Shirobot.Plugin.MyParser.Sdk.OutgoingForwardedMessage", true)!;
         var nodes = Array.CreateInstance(nodeType, images + 1);
@@ -77,9 +118,9 @@ internal static class ForwardFallbackVerification
         var packageType = Plugin.GetType("Shirobot.Plugin.MyParser.MessageHandling.ForwardPackage", true)!;
         var package = Activator.CreateInstance(packageType, [nodes, "测试"])!;
         // 第 3 级用自定义长图；不给时测试宿主解码不了图片，通用长图为空，会继续走第 4 级。
-        packageType.GetProperty("RenderLongImageAsync")!.SetValue(package, longImage
-            ? new Func<CancellationToken, Task<string?>>(_ => Task.FromResult<string?>("base64://long"))
-            : new Func<CancellationToken, Task<string?>>(_ => Task.FromResult<string?>(null)));
+        packageType.GetProperty("RenderLongImagesAsync")!.SetValue(package,
+            new Func<bool, CancellationToken, Task<IReadOnlyList<string>>>((_, _) =>
+                Task.FromResult<IReadOnlyList<string>>(longImage ? ["base64://long"] : [])));
         packageType.GetProperty("ReplyOnDemand")!.SetValue(package, replyOnDemand);
         var task = (Task)senderType.GetMethod("SendAsync")!.Invoke(sender, [Message(platform), package, CancellationToken.None])!;
         await task;
@@ -122,13 +163,22 @@ internal static class ForwardFallbackVerification
 public class FallbackHost : DispatchProxy
 {
     public List<IReadOnlyList<MessageSegment>> Segments { get; } = [];
-    public int ImagesSent { get; private set; }
+    public List<string> ImageUris { get; } = [];
+    public int ImagesSent => ImageUris.Count;
+    public bool RejectForward { get; set; }
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
         switch (method!.Name)
         {
-            case "SendSegmentsAsync": Segments.Add((IReadOnlyList<MessageSegment>)args![1]!); return Task.FromResult(new SentMessage("m" + Segments.Count));
-            case "SendImageAsync": ImagesSent++; return Task.FromResult(new SentMessage("long"));
+            case "SendSegmentsAsync":
+                var segments = (IReadOnlyList<MessageSegment>)args![1]!;
+                Segments.Add(segments);
+                return Task.FromResult(RejectForward && segments is [RawSegment { Payload: QOutgoingForward }]
+                    ? new SentMessage("") { IsSuccess = false }
+                    : new SentMessage("m" + Segments.Count));
+            case "SendImageAsync":
+                ImageUris.Add(((ImageSegment)args![1]!).Uri);
+                return Task.FromResult(new SentMessage("long"));
             case "DecodeBase64ImageForRender" or "DecodeImageFileForRender": return null;
             default: throw new InvalidOperationException("Unexpected host call: " + method.Name);
         }
@@ -138,14 +188,12 @@ public class FallbackHost : DispatchProxy
 public class FallbackMessages : DispatchProxy
 {
     public MessageCapabilities Capabilities { get; set; } = new();
-    public int Sends { get; private set; }
     public List<ReplyMessageHandler> Subscriptions { get; } = [];
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
         switch (method!.Name)
         {
             case "GetMessageCapabilities": return Capabilities;
-            case "SendMessageAsync": Sends++; return Task.FromResult(new SentMessage("forward"));
             case "SubscribeReply":
                 Subscriptions.Add((ReplyMessageHandler)args![2]!);
                 return DispatchProxy.Create<IReplySubscription, NoopSubscription>();

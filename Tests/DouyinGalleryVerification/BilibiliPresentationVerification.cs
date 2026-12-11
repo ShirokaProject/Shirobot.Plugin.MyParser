@@ -38,19 +38,18 @@ internal static class BilibiliPresentationVerification
                 MessageId = "source", Sender = new User("tester"), Segments = [] };
             await ((Task)type.GetMethod("PresentAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
                 .Invoke(handler, [source, media, false, CancellationToken.None])!).WaitAsync(TimeSpan.FromSeconds(5));
-            var expectedImages = scenario == "dynamic-no-card" ? 2 : 1;
+            var expectedImages = scenario == "dynamic-no-card" ? 0 : 1;
             if (host.ImagesSent != expectedImages) throw new Exception("Bilibili sent duplicate/missing article images: " + scenario);
-            if (host.TextReplies != (scenario == "dynamic-no-card" ? 1 : 0)
-                || ((GalleryMessages)messages).Forwards != (scenario == "dynamic-forward" ? 1 : 0))
+            if (host.TextReplies != 0 || host.ForwardAttempts != (scenario == "dynamic-forward" ? 1 : 0))
                 throw new Exception("Bilibili sent redundant dynamic text, missed the original-image forward, or sent live stream-count text: " + scenario);
-            if (host.ImageDownloads != (scenario is "dynamic-no-card" or "dynamic-forward" ? 2 : 0))
+            if (host.ImageDownloads != (scenario == "dynamic-forward" ? 2 : 0))
                 throw new Exception("Dynamic original images were not downloaded exactly once: " + scenario);
             if (host.ReplayDownloads != (scenario == "live-replay" ? 1 : 0) || host.VideoBuilds != host.ReplayDownloads)
                 throw new Exception("Removing live status text affected replay delivery.");
             if (scenario == "dynamic-card" && card.Purpose != ProviderCardPurpose.Article)
                 throw new Exception("Dynamic did not render a full article card.");
         }
-        Console.WriteLine("Bilibili dynamic cards avoid duplicate text/images and forward all originals once; disabled cards preserve content; live status stays silent and replay delivery remains enabled.");
+        Console.WriteLine("Bilibili dynamic cards forward originals once, disabled cards do not fall back to article text, and live replay delivery remains enabled.");
     }
 }
 

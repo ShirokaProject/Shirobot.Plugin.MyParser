@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Reflection;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
@@ -14,9 +13,10 @@ internal static class ArticleForwardVerification
             var single = scenario == "text-only";
             var videoEnabled = scenario == "mixed-video";
             var services = DispatchProxy.Create<IProviderHostServices, GalleryHost>();
+            var captured = (GalleryHost)services;
+            captured.RejectForward = scenario == "forward-rejected";
             var messages = DispatchProxy.Create<IMessageContext, ArticleMessages>();
             ((ArticleMessages)messages).SupportsRaw = scenario != "no-raw";
-            ((ArticleMessages)messages).RejectForward = scenario == "forward-rejected";
             var bot = DispatchProxy.Create<IBotContext, GalleryBot>();
             ((GalleryBot)bot).Messages = messages;
             var media = new ParsedMedia
@@ -44,21 +44,18 @@ internal static class ArticleForwardVerification
                     .Invoke(handler, [source, media, false, CancellationToken.None])!).WaitAsync(TimeSpan.FromSeconds(5));
             }
             catch (Exception ex) { throw new Exception($"Article scenario {scenario} failed: {ex.Message}", ex); }
-            var captured = (ArticleMessages)messages;
             if (scenario is "non-qq" or "no-raw" or "forward-rejected")
             {
-                if (card.ArticleRenders != 1 || ((GalleryHost)services).ImagesSent != 1 || captured.Forward is not null)
+                if (card.ArticleRenders != 1 || captured.ImagesSent != 1 || captured.Forward is not null)
                     throw new Exception("Unsupported forward did not fall back to the full article document.");
-                if (captured.Sends != (scenario == "forward-rejected" ? 1 : 0)) throw new Exception("Unsupported platform received a flattened article.");
+                if (captured.ForwardAttempts != (scenario == "forward-rejected" ? 1 : 0)) throw new Exception("Unsupported platform received a flattened article.");
                 continue;
             }
-            if (captured.Sends != 1 || captured.Forward is null) throw new Exception("Article escaped the merged forward.");
+            if (captured.ForwardAttempts != 1 || captured.Forward is null) throw new Exception("Article escaped the merged forward.");
             var expected = single ? new[] { "只有正文" } : new[] { "【标题】", "第一段", "base64://image", "图片说明",
                 videoEnabled ? "file:///tmp/live.mp4" : "正文视频：https://example.com/video.mp4", "最后一段" };
             // Inspect node payloads rather than preview text, which also contains the article text.
-            var nodes = (IEnumerable)captured.Forward.GetType().GetProperty("Messages")!.GetValue(captured.Forward)!;
-            var payload = string.Join("\n", nodes.Cast<object>().SelectMany(node =>
-                ((IEnumerable)node.GetType().GetProperty("Segments")!.GetValue(node)!).Cast<object>()).Select(segment =>
+            var payload = string.Join("\n", captured.Forward.Messages.SelectMany(node => node.Segments).Select(segment =>
                 System.Text.Json.JsonSerializer.Serialize(segment, segment.GetType(), new System.Text.Json.JsonSerializerOptions
                 { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping })));
             var previous = -1;
@@ -68,8 +65,8 @@ internal static class ArticleForwardVerification
                 if (position <= previous) throw new Exception("Article content lost or reordered: " + value);
                 previous = position;
             }
-            if (((GalleryHost)services).ImagesSent != 0) throw new Exception("Article image was sent outside the forward.");
-            if (((GalleryHost)services).VideoBuilds != (videoEnabled ? 1 : 0)) throw new Exception("Article video delivery setting was ignored.");
+            if (captured.ImagesSent != 0) throw new Exception("Article image was sent outside the forward.");
+            if (captured.VideoBuilds != (videoEnabled ? 1 : 0)) throw new Exception("Article video delivery setting was ignored.");
         }
         Console.WriteLine("Heybox article text, images and video links remain ordered inside one merged forward, including text-only articles.");
     }
@@ -78,21 +75,11 @@ internal static class ArticleForwardVerification
 public class ArticleMessages : DispatchProxy
 {
     public bool SupportsRaw { get; set; } = true;
-    public bool RejectForward { get; set; }
-    public int Sends { get; private set; }
-    public object? Forward { get; private set; }
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
         if (method!.Name == "GetMessageCapabilities")
             return new MessageCapabilities { NativeFeatures = MessageFeatures.Image | (SupportsRaw ? MessageFeatures.Raw : MessageFeatures.None) };
-        if (method!.Name != "SendMessageAsync") throw new Exception("Article sent ordinary replies: " + method.Name);
-        Sends++;
-        if (RejectForward) return Task.FromException<SentMessage>(new NotSupportedException("Forward is unsupported by this adapter."));
-        var segments = (IReadOnlyList<MessageSegment>)args![1]!;
-        if (segments.Count != 1 || segments[0] is not RawSegment raw || raw.Payload is not ShiroBot.Model.QQ.QOutgoingForward)
-            throw new Exception("Article was not sent as a native QQ forward.");
-        Forward = raw.Payload;
-        return Task.FromResult(new SentMessage("article-forward"));
+        throw new Exception("Article sent ordinary replies: " + method.Name);
     }
 }
 

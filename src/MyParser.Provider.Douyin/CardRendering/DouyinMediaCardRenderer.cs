@@ -7,16 +7,17 @@ using MyParser.Provider.Heybox.Views;
 using ShiroBot.AvaloniaSdk;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser.Parsing;
+using Shirobot.Plugin.MyParser.Views;
 
 namespace MyParser.Provider.Douyin;
 
-internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context) : IProviderMediaCardRenderer
+internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context) : IProviderMediaCardRenderer, IArticleCardRenderer
 {
     public async Task<string?> RenderAsync(ParsedMedia media, ProviderCardPurpose purpose, CancellationToken cancellationToken = default)
     {
         if (purpose == ProviderCardPurpose.Article && media.Kind == ParsedMediaKind.Article)
         {
-            return await RenderArticleAsync(media, cancellationToken).ConfigureAwait(false);
+            return (await RenderArticleAsync(media, paginate: false, cancellationToken).ConfigureAwait(false))[0];
         }
 
         if (purpose == ProviderCardPurpose.Comments)
@@ -232,7 +233,7 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
             : context.HostServices.DecodeBase64ImageForRender(image.Uri);
     }
 
-    private async Task<string?> RenderArticleAsync(ParsedMedia media, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<string>> RenderArticleAsync(ParsedMedia media, bool paginate, CancellationToken cancellationToken)
     {
         var bitmaps = new ConcurrentBag<Bitmap>();
         using var slots = new SemaphoreSlim(4);
@@ -303,7 +304,8 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
                     Value(media, "comments")),
                 Blocks = (await blocksTask.ConfigureAwait(false)).OfType<HeyboxArticleBlockViewModel>().ToArray(),
             };
-            return await context.HostServices.RenderCardUriAsync<DouyinArticleDocument>(model, media.ProviderId, media.MediaId, cancellationToken).ConfigureAwait(false);
+            return await ArticlePreview<DouyinArticleDocument>.RenderAsync(
+                context.HostServices, model, media, paginate, cancellationToken).ConfigureAwait(false);
         }
         finally
         {

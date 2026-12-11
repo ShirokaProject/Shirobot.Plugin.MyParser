@@ -1,4 +1,5 @@
 using System.Reflection;
+using ShiroBot.Model.QQ;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser;
@@ -40,19 +41,20 @@ internal static class GalleryVerification
             {
                 var request = host.LivePhotoRequest ?? throw new Exception("Live Photo was not sent to the renderer: " + scenario);
                 if (request.LoopCount != (scenario == "live-short" ? 1 : 3)) throw new Exception("Incorrect Live Photo loop count: " + scenario);
-                if (request.MotionVideoPath != "/tmp/live.mp4" ||
-                    request.KeyPhotoPath != (host.MissingThumbnail ? null : "/tmp/image.jpg") ||
-                    request.BackgroundAudioPath != (scenario == "live-no-music" ? null : "/tmp/music.mp3"))
+                if (request.MotionVideoPath != GalleryHost.LivePath ||
+                    request.KeyPhotoPath != (host.MissingThumbnail ? null : GalleryHost.ImagePath) ||
+                    request.BackgroundAudioPath != (scenario == "live-no-music" ? null : GalleryHost.MusicPath))
                     throw new Exception("Incorrect Live Photo resources: " + scenario);
                 if (host.LiveDownloads != 1 || host.VideoBuilds != 1) throw new Exception("Live Photo lost its dynamic video.");
-                if (scenario == "live-mux-failure" && host.BuiltVideoPath != "/tmp/live.mp4") throw new Exception("Mux failure discarded the dynamic video.");
+                if (scenario == "live-mux-failure" && host.BuiltVideoPath != GalleryHost.LivePath) throw new Exception("Mux failure discarded the dynamic video.");
             }
             else if (host.LiveDownloads != 0 || host.VideoBuilds != 0) throw new Exception("Static/disabled gallery downloaded a video.");
             var needsVoice = scenario is "single-static" or "multiple-static" or "live-mux-failure" or "mixed" or "disabled";
             if (host.Voices != (needsVoice ? 1 : 0)) throw new Exception("Incorrect separate gallery voice delivery: " + scenario);
             if (card.MainRenders != (scenario is "single-static" or "single-no-music" or "disabled" ? 0 : 1)) throw new Exception("Incorrect gallery cover rendering: " + scenario);
             if (scenario is "single-static" or "single-no-music" && host.ImagesSent != 1) throw new Exception("Single static picture was not sent as an image.");
-            if (imageCount > 1 && ((GalleryMessages)messages).Forwards != 1) throw new Exception("Multiple pictures lost their gallery forwarding.");
+            if (imageCount > 1 && (host.ForwardAttempts != 1 || host.Forward is null))
+                throw new Exception("Multiple pictures lost their gallery forwarding.");
         }
         Console.WriteLine("Static gallery image/voice, Live Photo, mux fallback, missing-thumbnail and disabled-video verification passed.");
     }
@@ -68,6 +70,9 @@ internal sealed class GalleryProvider : IParseProvider
 
 public class GalleryHost : DispatchProxy
 {
+    internal static readonly string LivePath = Path.Combine(Path.GetTempPath(), "live.mp4");
+    internal static readonly string ImagePath = Path.Combine(Path.GetTempPath(), "image.jpg");
+    internal static readonly string MusicPath = Path.Combine(Path.GetTempPath(), "music.mp3");
     public ProviderLivePhotoVideoRequest? LivePhotoRequest { get; private set; }
     public bool FailMux { get; set; }
     public bool MissingThumbnail { get; set; }
@@ -76,17 +81,20 @@ public class GalleryHost : DispatchProxy
     public int VideoBuilds { get; private set; }
     public int Voices { get; private set; }
     public int ImagesSent { get; private set; }
+    public int ForwardAttempts { get; private set; }
+    public bool RejectForward { get; set; }
+    public QOutgoingForward? Forward { get; private set; }
     public string? BuiltVideoPath { get; private set; }
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
         switch (method!.Name)
         {
-            case "BuildProviderImageAsync": return Task.FromResult(new ProviderImageBuildResult(MissingThumbnail ? "" : "base64://image", MissingThumbnail ? null : "/tmp/image.jpg"));
-            case "DownloadProviderAudioAsync": return Task.FromResult(("file:///tmp/music.mp3", "/tmp/music.mp3"));
-            case "DownloadProviderVideoAsync": LiveDownloads++; return Task.FromResult(("file:///tmp/live.mp4", "/tmp/live.mp4"));
+            case "BuildProviderImageAsync": return Task.FromResult(new ProviderImageBuildResult(MissingThumbnail ? "" : "base64://image", MissingThumbnail ? null : ImagePath));
+            case "DownloadProviderAudioAsync": return Task.FromResult((new Uri(MusicPath).AbsoluteUri, MusicPath));
+            case "DownloadProviderVideoAsync": LiveDownloads++; return Task.FromResult((new Uri(LivePath).AbsoluteUri, LivePath));
             case "BuildLivePhotoVideoAsync":
                 LivePhotoRequest = (ProviderLivePhotoVideoRequest)args![1]!;
-                return FailMux ? Task.FromException<string>(new IOException("mux-failed")) : Task.FromResult("/tmp/merged.mp4");
+                return FailMux ? Task.FromException<string>(new IOException("mux-failed")) : Task.FromResult(Path.Combine(Path.GetTempPath(), "merged.mp4"));
             case "CreateStillImageVideoWithAudioAsync": StillConversions++; throw new Exception("Unexpected static video conversion.");
             case "BuildLocalVideoSegmentAsync":
                 VideoBuilds++; BuiltVideoPath = ((ProviderLocalVideoSegmentRequest)args![1]!).LocalPath;
@@ -95,6 +103,12 @@ public class GalleryHost : DispatchProxy
             case "SendImageAsync": ImagesSent++; return Task.FromResult(new SentMessage("sent"));
             case "SendSegmentsAsync":
                 var segments = (IReadOnlyList<MessageSegment>)args![1]!;
+                if (segments is [RawSegment { Payload: QOutgoingForward forward }])
+                {
+                    ForwardAttempts++;
+                    if (RejectForward) return Task.FromResult(new SentMessage("") { IsSuccess = false });
+                    Forward = forward;
+                }
                 Voices += segments.OfType<AudioSegment>().Count(); ImagesSent += segments.OfType<ImageSegment>().Count();
                 return Task.FromResult(new SentMessage("sent"));
         }
@@ -109,10 +123,13 @@ public class GalleryBot : DispatchProxy
 }
 public class GalleryMessages : DispatchProxy
 {
-    public int Forwards { get; private set; }
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
-        if (method!.ReturnType == typeof(Task<SentMessage>)) { Forwards++; return Task.FromResult(new SentMessage("forward")); }
+        if (method!.Name == "GetMessageCapabilities")
+            return new MessageCapabilities
+            {
+                NativeFeatures = MessageFeatures.Raw | MessageFeatures.Image | MessageFeatures.Audio | MessageFeatures.Video,
+            };
         throw new InvalidOperationException("Unexpected message operation: " + method.Name);
     }
 }

@@ -4,14 +4,16 @@ using MyParser.Provider.Heybox.Views;
 using ShiroBot.AvaloniaSdk;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser.Parsing;
+using Shirobot.Plugin.MyParser.Views;
 
 namespace MyParser.Provider.Heybox;
 
-internal sealed class HeyboxMediaCardRenderer(ProviderCardRenderContext context) : IProviderMediaCardRenderer
+internal sealed class HeyboxMediaCardRenderer(ProviderCardRenderContext context) : IProviderMediaCardRenderer, IArticleCardRenderer
 {
     public async Task<string?> RenderAsync(ParsedMedia media, ProviderCardPurpose purpose, CancellationToken cancellationToken = default)
     {
-        if (purpose == ProviderCardPurpose.Article) return await RenderArticleAsync(media, cancellationToken).ConfigureAwait(false);
+        if (purpose == ProviderCardPurpose.Article)
+            return (await RenderArticleAsync(media, paginate: false, cancellationToken).ConfigureAwait(false))[0];
         if (purpose != ProviderCardPurpose.Main) return null;
         Bitmap? cover = null;
         Bitmap? avatar = null;
@@ -81,7 +83,7 @@ internal sealed class HeyboxMediaCardRenderer(ProviderCardRenderContext context)
         };
     }
 
-    private async Task<string?> RenderArticleAsync(ParsedMedia media, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<string>> RenderArticleAsync(ParsedMedia media, bool paginate, CancellationToken cancellationToken)
     {
         var bitmaps = new System.Collections.Concurrent.ConcurrentBag<Bitmap>();
         using var slots = new SemaphoreSlim(4);
@@ -148,8 +150,8 @@ internal sealed class HeyboxMediaCardRenderer(ProviderCardRenderContext context)
                 Stats = card.Stats,
                 Blocks = (await blocksTask.ConfigureAwait(false)).OfType<HeyboxArticleBlockViewModel>().ToArray(),
             };
-            return await context.HostServices.RenderCardUriAsync<HeyboxArticleDocument>(model, media.ProviderId,
-                media.MediaId, cancellationToken).ConfigureAwait(false);
+            return await ArticlePreview<HeyboxArticleDocument>.RenderAsync(
+                context.HostServices, model, media, paginate, cancellationToken).ConfigureAwait(false);
         }
         finally { foreach (var bitmap in bitmaps) bitmap.Dispose(); }
     }

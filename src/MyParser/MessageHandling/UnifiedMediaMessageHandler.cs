@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Diagnostics;
 using System.Text.Json;
+using ShiroBot.Model.QQ;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser.Parsing;
@@ -20,7 +21,8 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
     private static readonly SemaphoreSlim DouyinMusicVideoGate = new(1);
     private ForwardFallbackSender? _forwardSender;
     /// <summary>聊天记录的多平台兜底发送：合并转发 → 单条多媒体 → 长图 → 回复「原图」才发。</summary>
-    private ForwardFallbackSender ForwardSender => _forwardSender ??= new ForwardFallbackSender(BotContext?.Message, HostServices, _contentReplies);
+    private ForwardFallbackSender ForwardSender => _forwardSender ??= new ForwardFallbackSender(
+        BotContext?.Message, HostServices, _contentReplies, () => BotContext?.GetAdapterExtension<IQMessageApi>() is not null);
     private VoiceFallbackSender? _voiceSender;
     /// <summary>语音的多平台兜底发送：原音频语音 → Silk 语音 → 上传 MP3 文件。</summary>
     private VoiceFallbackSender VoiceSender => _voiceSender ??= new VoiceFallbackSender(BotContext?.Message, HostServices, Config);
@@ -98,7 +100,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
 
         var coverSent = coverMessageId is not null;
         using var commentsCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var hasComments = media.Content.Any(block => block.Attributes.GetValueOrDefault("category") == "comment");
+        var hasComments = media.Content.Any(IsCommentBlock);
         var commentsTask = hasComments ? PrepareCommentsCardAsync(media, commentsCts.Token) : null;
         try
         {
@@ -146,12 +148,12 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                 case ParsedMediaKind.Track:
                     succeeded = await SendTrackAsync(message, media, cancellationToken, preparedDownload: audioDownload, preparedRecords: recordPreparation).ConfigureAwait(false);
                     break;
+                case ParsedMediaKind.Article when media.ProviderId is "heybox" or "douyin":
+                    succeeded = await SendArticleForwardAsync(message, media, cancellationToken).ConfigureAwait(false);
+                    break;
                 case ParsedMediaKind.Article:
-                    if (media.ProviderId is "heybox" or "douyin")
-                        await SendArticleForwardAsync(message, media, cancellationToken).ConfigureAwait(false);
-                    else if (media.ProviderId != "bilibili-article" || !coverSent)
-                        await SendContentAsync(message, media, cancellationToken).ConfigureAwait(false);
-                    else if (media.Attributes.GetValueOrDefault("is_dynamic") == "true")
+                    succeeded = coverSent;
+                    if (coverSent && media.ProviderId == "bilibili-article" && media.Attributes.GetValueOrDefault("is_dynamic") == "true")
                         await SendDynamicImagesAsync(message, media, coverMessageId, cancellationToken).ConfigureAwait(false);
                     break;
                 case ParsedMediaKind.Gallery:
@@ -178,14 +180,10 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                     var sentCard = await SendImageAsync(message, new ImageSegment(commentsCard)).ConfigureAwait(false);
                     BotLog.Info($"MyParser 评论卡片已发送: media_id={media.MediaId}, success={sentCard.IsSuccess}, message_id={sentCard.MessageId ?? "<null>"}");
                     // 评论卡片里的图片是缩略图：支持回复「原图」、回复「gif/动图」、回复「下一页」翻页。
-                    if (sentCard.IsSuccess && !string.IsNullOrWhiteSpace(sentCard.MessageId))
-                        RegisterCommentCardInteractions(message, sentCard.MessageId, media);
+                    RegisterCommentCardInteractions(message, MediaDeliveryFailure.EnsureImageSent(sentCard), media);
                 }
                 else
-                    await SendContentAsync(message, media with
-                    {
-                        Content = media.Content.Where(block => block.Attributes.GetValueOrDefault("category") == "comment").ToArray(),
-                    }, cancellationToken).ConfigureAwait(false);
+                    await SendCommentFallbackAsync(message, media, cancellationToken).ConfigureAwait(false);
             }
         }
         finally
@@ -242,23 +240,20 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         var card = await PrepareCommentsCardAsync(commentMedia, cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(card))
         {
-            await SendContentAsync(message, commentMedia with
-            {
-                Content = commentMedia.Content.Where(IsCommentBlock).ToArray(),
-            }, cancellationToken).ConfigureAwait(false);
+            await SendCommentFallbackAsync(message, commentMedia, cancellationToken).ConfigureAwait(false);
         }
         else
         {
             var sent = await SendImageAsync(message, new ImageSegment(card)).ConfigureAwait(false);
             BotLog.Info($"MyParser 评论卡片已发送(评论解析): media_id={media.MediaId}, success={sent.IsSuccess}, message_id={sent.MessageId ?? "<null>"}");
-            if (sent.IsSuccess && !string.IsNullOrWhiteSpace(sent.MessageId))
-                RegisterCommentCardInteractions(message, sent.MessageId, commentMedia);
+            RegisterCommentCardInteractions(message, MediaDeliveryFailure.EnsureImageSent(sent), commentMedia);
         }
         await ReactAsync(message, "426", ReactionPlatformName).ConfigureAwait(false);
 
         static bool HasComments(ParsedMedia candidate) => candidate.Content.Any(IsCommentBlock);
-        static bool IsCommentBlock(MediaContentBlock block) => block.Attributes.GetValueOrDefault("category") == "comment";
     }
+
+    private static bool IsCommentBlock(MediaContentBlock block) => block.Attributes.GetValueOrDefault("category") == "comment";
 
     private void RegisterCommentCardInteractions(MessageEvent message, string cardMessageId, ParsedMedia media)
     {
@@ -374,10 +369,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                     var nextCard = await PrepareCommentsCardAsync(nextMedia, CancellationToken.None).ConfigureAwait(false);
                     if (string.IsNullOrWhiteSpace(nextCard))
                     {
-                        await SendContentAsync(reply, nextMedia with
-                        {
-                            Content = nextMedia.Content.Where(block => block.Attributes.GetValueOrDefault("category") == "comment").ToArray(),
-                        }, CancellationToken.None).ConfigureAwait(false);
+                        await SendCommentFallbackAsync(reply, nextMedia, CancellationToken.None).ConfigureAwait(false);
                     }
                     else
                     {
@@ -641,15 +633,36 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         }
     }
 
-    /// <summary>发送封面卡片，返回卡片消息 ID；没发出去返回 null。</summary>
+    /// <summary>发送封面卡片，返回卡片消息 ID；没有可发送的卡片时返回 null。</summary>
     private async Task<string?> SendCoverAsync(MessageEvent message, ParsedMedia media, CancellationToken cancellationToken,
         Task<string?>? audioDownload = null)
     {
         if (string.IsNullOrWhiteSpace(media.CoverUrl) && media.Kind != ParsedMediaKind.Live
+            && media.ProviderId != "bilibili-article"
             && (media.ProviderId != "douyin" || media.Kind != ParsedMediaKind.Track))
             return null;
 
         var purpose = media.Kind == ParsedMediaKind.Article && media.ProviderId != "heybox" ? ProviderCardPurpose.Article : ProviderCardPurpose.Main;
+        if (purpose == ProviderCardPurpose.Article && CardRenderer is IArticleCardRenderer article)
+        {
+            return await ForwardSender.SendArticleImagesAsync(message, RenderPagesAsync, media.Title, media.MediaId, cancellationToken)
+                .ConfigureAwait(false);
+
+            async Task<IReadOnlyList<string>> RenderPagesAsync(bool paginate, CancellationToken token)
+            {
+                try
+                {
+                    return await article.RenderArticleAsync(media, paginate, token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    BotLog.Warning($"MyParser {media.ProviderName} 文章卡片渲染失败: media_id={media.MediaId}, error={ex.Message}");
+                    var fallback = await _cardRenderer.RenderAsync(media, token).ConfigureAwait(false);
+                    return string.IsNullOrWhiteSpace(fallback) ? [] : [fallback];
+                }
+            }
+        }
+
         var uri = await RenderCardAsync(media, purpose, cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(uri)) return null;
         var image = new ImageSegment(uri);
@@ -1007,7 +1020,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         }
     }
 
-    private async Task SendArticleForwardAsync(MessageEvent message, ParsedMedia media, CancellationToken cancellationToken)
+    private async Task<bool> SendArticleForwardAsync(MessageEvent message, ParsedMedia media, CancellationToken cancellationToken)
     {
         // 只能走长图的平台用文章长图兜底，长图里画不了视频，就不提前下载正文视频了。
         var downloadVideos = ForwardSender.PredictLevel(message) < ForwardDeliveryLevel.LongImage;
@@ -1050,21 +1063,30 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
             finally { gate.Release(); }
         })).ConfigureAwait(false);
         var content = nodes.Where(node => node.Segments.Count > 0).ToArray();
-        if (content.Length == 0) return;
+        if (content.Length == 0) return false;
         cancellationToken.ThrowIfCancellationRequested();
         var defaultArticleTitle = media.ProviderId == "douyin" ? "抖音文章" : "小黑盒文章";
         var title = string.IsNullOrWhiteSpace(media.Title) ? defaultArticleTitle : TextPreviewFormatter.TrimLine(media.Title, 48);
         var preview = media.Content.Where(block => !string.IsNullOrWhiteSpace(block.Text)).Take(3)
             .Select(block => TextPreviewFormatter.TrimLine(block.Text!, 48)).ToArray();
         // 不支持合并转发、也不能一条发多图的平台，第 3 级用文章长图（含正文排版），比通用长图好看。
-        await ForwardSender.SendAsync(message, new ForwardPackage(content, title)
+        var delivery = await ForwardSender.SendAsync(message, new ForwardPackage(content, title)
         {
             Preview = preview, Summary = $"共 {content.Length} 条", Prompt = defaultArticleTitle,
             ProviderId = media.ProviderId, MediaId = media.MediaId,
-            RenderLongImageAsync = token => CardRenderer is null
-                ? Task.FromResult<string?>(null)
-                : CardRenderer.RenderAsync(media, ProviderCardPurpose.Article, token),
+            AllowFallbackBeyondLongImage = false,
+            RenderLongImagesAsync = async (paginate, token) =>
+            {
+                if (CardRenderer is IArticleCardRenderer article)
+                    return await article.RenderArticleAsync(media, paginate, token).ConfigureAwait(false);
+
+                var uri = CardRenderer is null ? null
+                    : await CardRenderer.RenderAsync(media, ProviderCardPurpose.Article, token).ConfigureAwait(false);
+                return string.IsNullOrWhiteSpace(uri) ? [] : [uri];
+            },
         }, cancellationToken).ConfigureAwait(false);
+        if (delivery == ForwardDeliveryLevel.Nothing) throw MediaDeliveryFailure.Image();
+        return true;
     }
 
     /// <summary>B 站动态：卡片之后把全部原图按聊天记录发出（QQ 合并转发，其他平台逐级兜底；最后一级挂在卡片上回复「原图」）。</summary>
@@ -1108,44 +1130,18 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task SendContentAsync(MessageEvent message, ParsedMedia media, CancellationToken cancellationToken)
+    private async Task SendCommentFallbackAsync(MessageEvent message, ParsedMedia media, CancellationToken cancellationToken)
     {
-        foreach (var block in media.Content)
+        foreach (var block in media.Content.Where(IsCommentBlock))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (block.Kind == MediaContentKind.Image)
             {
-                await SendRemoteImageAsync(message, block.Url, block.Caption, media, cancellationToken).ConfigureAwait(false);
+                await SendCommentImageAsync(message, block.Url, block.Caption, media, cancellationToken).ConfigureAwait(false);
                 continue;
             }
 
-            if (block.Kind == MediaContentKind.Video)
-            {
-                var video = media.Assets.FirstOrDefault(asset => asset.Kind == MediaAssetKind.Video
-                    && string.Equals(asset.Url, block.Url, StringComparison.Ordinal));
-                if (video is not null && Config.IsVideoDeliveryEnabled())
-                {
-                    var videoMedia = media with { Kind = ParsedMediaKind.Video, Assets = [video] };
-                    if (!await SendVideoAsync(message, videoMedia, cancellationToken).ConfigureAwait(false))
-                    {
-                        await ReplyAsync(message, block.Url).ConfigureAwait(false);
-                    }
-                }
-                else if (!string.IsNullOrWhiteSpace(block.Url))
-                {
-                    await ReplyAsync(message, $"正文视频：{block.Url}").ConfigureAwait(false);
-                }
-
-                continue;
-            }
-
-            var text = block.Attributes.GetValueOrDefault("category") == "comment"
-                ? $"{block.Caption}: {block.Text}"
-                : block.Kind == MediaContentKind.Heading ? $"【{block.Text}】" : block.Text;
-            if (!string.IsNullOrWhiteSpace(text))
-            {
-                await ReplyAsync(message, text).ConfigureAwait(false);
-            }
+            await ReplyAsync(message, $"{block.Caption}: {block.Text}").ConfigureAwait(false);
         }
     }
 
@@ -1397,7 +1393,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         _ => 99,
     });
 
-    private async Task SendRemoteImageAsync(MessageEvent message, string? url, string? label, ParsedMedia media, CancellationToken cancellationToken)
+    private async Task SendCommentImageAsync(MessageEvent message, string? url, string? label, ParsedMedia media, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(url)) return;
         try
@@ -1414,7 +1410,7 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         }
         catch (Exception ex)
         {
-            BotLog.Warning($"MyParser {media.ProviderName} 正文图片发送失败: media_id={media.MediaId}, error={ex.Message}");
+            BotLog.Warning($"MyParser {media.ProviderName} 评论图片发送失败: media_id={media.MediaId}, error={ex.Message}");
         }
     }
 
