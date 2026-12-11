@@ -65,7 +65,7 @@ try
             string? uri;
             if (id == "other")
             {
-                var card = Activator.CreateInstance(type, [bot, services])!;
+                var card = Activator.CreateInstance(type, [services])!;
                 uri = await (Task<string?>)type.GetMethod("RenderAsync")!.Invoke(card, [media, CancellationToken.None])!;
             }
             else
@@ -210,7 +210,7 @@ try
     {
         var services = (IProviderHostServices)lifetime;
         CardRender.FailRender = true;
-        var fallback = Activator.CreateInstance(assembly.GetType("Shirobot.Plugin.MyParser.MessageHandling.ProviderMediaCardRenderer", true)!, [bot, services])!;
+        var fallback = Activator.CreateInstance(assembly.GetType("Shirobot.Plugin.MyParser.MessageHandling.ProviderMediaCardRenderer", true)!, [services])!;
         var media = new ParsedMedia { ProviderId = "test", ProviderName = "test", MediaId = "fallback", CoverUrl = imageFixture.Url + "image" };
         var uri = await (Task<string?>)fallback.GetType().GetMethod("RenderAsync")!.Invoke(fallback, [media, CancellationToken.None])!;
         if (uri is null || !new Uri(uri).IsFile) throw new Exception("Card fallback ignored File selection.");

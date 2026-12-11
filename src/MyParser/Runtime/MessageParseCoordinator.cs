@@ -20,6 +20,7 @@ internal sealed partial class MessageParseCoordinator(
 
     public bool ShouldAutoParse(MessageEvent message)
     {
+        if (IsOwnMessage(message)) return false;
         // 显式命令不受自动解析开关影响。
         if (TryGetExplicitCommand(message, out _)) return true;
         if (!catalog.HasAnyAutoParseProviderEnabled()) return false;
@@ -51,6 +52,7 @@ internal sealed partial class MessageParseCoordinator(
 
     public Task HandleAutoParseAsync(MessageEvent message)
     {
+        if (IsOwnMessage(message)) return Task.CompletedTask;
         if (TryGetExplicitCommand(message, out var command))
             return taskManager.QueueAsync(message, cancellationToken => HandleExplicitCommandAsync(message, command, cancellationToken));
 
@@ -81,6 +83,9 @@ internal sealed partial class MessageParseCoordinator(
             ? QueueParse(message, plainText, silentProviderMismatch: true, isAutoParse: true)
             : Task.CompletedTask;
     }
+
+    private static bool IsOwnMessage(MessageEvent message) =>
+        !string.IsNullOrWhiteSpace(message.SelfId) && string.Equals(message.Sender.Id, message.SelfId, StringComparison.Ordinal);
 
     internal readonly record struct ExplicitParseCommand(ParseRequestMode Mode, string Text);
 

@@ -136,7 +136,7 @@ internal static class BilibiliCdnVerification
         var room = await live.ParseAsync("https://live.bilibili.com/1");
         Check(room.Streams.Count == 2 && !IsPcdn(room.Streams[0].Url) && IsPcdn(room.Streams[1].Url),
             "Live did not retain PCDN after regular CDN.");
-        await VerifyLiveFallbackAsync(config, new BilibiliLiveParseProvider(live), room);
+        await VerifyLiveFallbackAsync(config, room);
         config.BilibiliBlockPcdn = false;
         room = await live.ParseAsync("https://live.bilibili.com/1");
         Check(IsPcdn(room.Streams[0].Url), "Disabled live preference did not preserve original order.");
@@ -233,13 +233,11 @@ internal static class BilibiliCdnVerification
         }
     }
 
-    private static async Task VerifyLiveFallbackAsync(PluginConfig config, IParseProvider provider, BilibiliLiveParseResult room)
+    private static async Task VerifyLiveFallbackAsync(PluginConfig config, BilibiliLiveParseResult room)
     {
         var assembly = typeof(BilibiliParser).Assembly;
-        var host = DispatchProxy.Create<IProviderHostServices, RecordingHostServices>();
-        var presenterType = assembly.GetType("Shirobot.Plugin.MyParser.MessageHandling.UnifiedMediaMessageHandler", true)!;
-        var presenter = Activator.CreateInstance(presenterType, [new ProviderMessageHandlerContext(null!, config, provider, host)])!;
-        var rank = presenterType.GetMethod("GetLiveStreamRank", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var rank = typeof(MyParser.Provider.BiliBili.BilibiliProviderModule)
+            .GetMethod("GetLiveStreamRank", BindingFlags.Static | BindingFlags.NonPublic)!;
         var runtime = typeof(PluginConfig).Assembly.GetType("Shirobot.Plugin.MyParser.MyParserRuntime", true)!;
         var factory = runtime.GetProperty("TemporaryDirectoryFactory")!;
         var previousFactory = factory.GetValue(null);
@@ -260,7 +258,7 @@ internal static class BilibiliCdnVerification
                 throw new HttpRequestException("fixture-live-unavailable");
             }
             var request = new ProviderLiveReplayClipDownloadRequest("bilibili-live", "Bilibili", "1", "", streams,
-                Unavailable, Unavailable, stream => (int)rank.Invoke(presenter, [stream])!);
+                Unavailable, Unavailable, stream => (int)rank.Invoke(null, [stream, config.BilibiliBlockPcdn])!);
             var serviceType = assembly.GetType("Shirobot.Plugin.MyParser.Downloading.ProviderDownloadService", true)!;
             var service = Activator.CreateInstance(serviceType)!;
             try
@@ -277,7 +275,6 @@ internal static class BilibiliCdnVerification
             factory.SetValue(null, previousFactory);
             foreach (var path in Directory.GetDirectories(root)) runtime.GetMethod("ForgetTemporaryDirectory")!.Invoke(null, [path]);
             Directory.Delete(root, recursive: true);
-            ((IDisposable)presenter).Dispose();
         }
     }
 
@@ -319,7 +316,7 @@ internal static class BilibiliCdnVerification
                 "/x/web-interface/view/detail/tag" => """{"code":0,"data":[]}""",
                 "/pgc/view/web/season" => """{"code":0,"result":{"title":"CDN test","episodes":[{"id":100138,"cid":2,"title":"1"}]}}""",
                 "/room/v1/Room/room_init" => """{"code":0,"data":{"room_id":1,"live_status":1}}""",
-                "/xlive/web-room/v1/index/getInfoByRoom" => """{"code":0,"data":{}}""",
+                "/room/v1/Room/get_info" or "/live_user/v1/UserInfo/get_anchor_in_room" => """{"code":0,"data":{}}""",
                 "/xlive/web-room/v2/index/getRoomPlayInfo" => """{"code":0,"data":{"playurl_info":{"playurl":{"stream":[{"protocol_name":"http_hls","format":[{"format_name":"fmp4","codec":[{"codec_name":"avc","current_qn":10000,"base_url":"/live.m3u8","url_info":[{"host":"https://cn-live-p2p-01.bilivideo.com"},{"host":"https://cn-live-01.bilivideo.com"}]}]}]}]}}}}""",
                 _ => throw new InvalidOperationException("Unexpected endpoint " + path),
             });

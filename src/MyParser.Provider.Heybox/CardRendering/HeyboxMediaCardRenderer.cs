@@ -116,7 +116,7 @@ internal sealed class HeyboxMediaCardRenderer(ProviderCardRenderContext context)
         {
             var coverTask = LoadAsync(media.CoverUrl, "article_cover");
             var avatarTask = LoadAsync(Value(media, "author_avatar_url"), "article_avatar", 72);
-            var blocksTask = Task.WhenAll(media.Content.Select(async (block, index) =>
+            var blocksTask = Task.WhenAll(ArticlePreview<HeyboxArticleDocument>.SelectBlocks(media, paginate).Select(async (block, index) =>
             {
                 switch (block.Kind)
                 {

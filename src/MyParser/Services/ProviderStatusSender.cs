@@ -50,10 +50,10 @@ internal sealed class ProviderStatusSender(ProviderMessageSender messageSender, 
                 ? [new QuoteSegment(message.MessageId), image]
                 : [image];
             var sent = await messageSender.SendSegmentsAsync(message, segments).ConfigureAwait(false);
-            if (sent.IsSuccess && !string.IsNullOrWhiteSpace(sent.MessageId)) return true;
+            if (sent.IsSuccess) return true;
             BotLog.Warning($"MyParser {status.ProviderName} status card rejected; falling back to text.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             BotLog.Warning($"MyParser {status.ProviderName} status card unavailable ({ex.GetType().Name}); falling back to text.");
         }

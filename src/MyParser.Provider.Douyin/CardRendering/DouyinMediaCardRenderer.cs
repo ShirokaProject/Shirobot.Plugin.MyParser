@@ -259,8 +259,7 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
         {
             var coverTask = LoadArticleImageAsync(media.CoverUrl, "article_cover");
             var avatarTask = LoadArticleImageAsync(Value(media, "author_avatar_url"), "article_avatar", 72);
-            var blocksTask = Task.WhenAll(media.Content
-                .Where(block => block.Attributes.GetValueOrDefault("category") is not ("comment" or "comment_overflow"))
+            var blocksTask = Task.WhenAll(ArticlePreview<DouyinArticleDocument>.SelectBlocks(media, paginate)
                 .Select(async (block, index) =>
                 {
                     switch (block.Kind)

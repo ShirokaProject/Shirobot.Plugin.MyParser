@@ -2,11 +2,12 @@ using System.Collections.Concurrent;
 using MyParser.Provider.NetEaseCloudMusic.Parsing;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
+using Shirobot.Plugin.MyParser.MessageHandling;
 
 namespace MyParser.Provider.NetEaseCloudMusic;
 
 [MyParserProvider("neteasecloudmusic")]
-public sealed class NetEaseCloudMusicProviderModule : MyParserProviderModuleBase, IProviderTextNormalizer, IIncomingProviderTextNormalizer, ICookieValidator, IProviderCookieStore, IProviderAutoParsePolicy, IProviderAvailabilityPolicy, IProviderResultMessageClassifier, IProviderCommandContributor, IProviderReplyParseTextBuilder, IProviderMediaCardRendererFactory
+public sealed class NetEaseCloudMusicProviderModule : MyParserProviderModuleBase, IProviderTextNormalizer, IIncomingProviderTextNormalizer, ICookieValidator, IProviderCookieStore, IProviderAutoParsePolicy, IProviderAvailabilityPolicy, IProviderResultMessageClassifier, IProviderCommandContributor, IProviderReplyParseTextBuilder, IProviderMediaCardRendererFactory, IProviderMediaPresentation
 {
     private static readonly ConcurrentDictionary<string, IReadOnlyList<long>> SearchReplySongIds = new(StringComparer.Ordinal);
 
@@ -14,6 +15,14 @@ public sealed class NetEaseCloudMusicProviderModule : MyParserProviderModuleBase
     public override string DisplayName => "网易云音乐";
 
     public IProviderMediaCardRenderer CreateMediaCardRenderer(ProviderCardRenderContext context) => new NetEaseMediaCardRenderer(context);
+
+    MediaPresentation IProviderMediaPresentation.Describe(ParsedMedia media, PluginConfig config) =>
+        new()
+        {
+            PreferAudioFileInQqGroups = !config.PreferNetEaseCloudMusicGroupVoice,
+            AudioReply = new AudioReplyPresentation(RefreshMissingAudio: false, AllowCoverVideo: false,
+                MissingAudioHint: "请重新解析歌曲后再回复 mp3。"),
+        };
 
     public IReadOnlyList<ProviderCookieDescriptor> CookieDescriptors =>
     [
@@ -97,7 +106,7 @@ public sealed class NetEaseCloudMusicProviderModule : MyParserProviderModuleBase
         if (keyword.StartsWith("#wyy", StringComparison.OrdinalIgnoreCase)) keyword = keyword[4..].Trim();
         if (string.IsNullOrWhiteSpace(keyword))
         {
-            await context.BotContext.Message.ReplyAsync(message, "用法：#wyy <歌名/歌手>。机器人会返回候选列表，回复序号即可发送 QQ 语音。");
+            await context.BotContext.Message.ReplyAsync(message, "用法：#wyy <歌名/歌手>。回复候选序号即可发送歌曲。");
             return;
         }
 
@@ -123,7 +132,7 @@ public sealed class NetEaseCloudMusicProviderModule : MyParserProviderModuleBase
             songIds.Add(song.Id);
             i++;
         }
-        lines.Add("回复本消息序号即可解析并发送 QQ 语音。 ");
+        lines.Add("回复序号即可发送歌曲。");
         var response = await context.BotContext.Message.ReplyAsync(message, string.Join(Environment.NewLine, lines));
         if (!string.IsNullOrWhiteSpace(response.MessageId))
         {

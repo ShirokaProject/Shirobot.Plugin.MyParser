@@ -81,7 +81,7 @@ internal static class FailureNotificationVerification
             }, null, null, null])!;
             if (missingCard.Metrics.Count != 1 || missingCard.Metrics[0] is not { Label: "大航海", Value: "0" })
                 throw new Exception("Live cards must omit unavailable metrics but show genuine zero counts.");
-            await VerifyLiveCardLinkAsync(assembly, config, media);
+            await VerifyLiveCardLinkAsync(assembly, provider, media);
             using var failingHttp = new HttpClient(new LiveApiStub(failRoomInfo: true));
             try
             {
@@ -107,24 +107,38 @@ internal static class FailureNotificationVerification
             }, provider, kind, exception, reason);
     }
 
-    private static async Task VerifyLiveCardLinkAsync(Assembly assembly, PluginConfig config, ParsedMedia media)
+    private static async Task VerifyLiveCardLinkAsync(Assembly assembly, IParseProvider provider, ParsedMedia media)
     {
         const string link = "📺 播放地址: https://live.bilibili.com/blackboard/activity-player-v3.html?cid=123456&danmaku=0&entrance=0&recommend=0";
-        var host = SoundReplyProxy.Create<IProviderHostServices>((method, args) =>
-            method == "SendSegmentsAsync" && ((IReadOnlyList<MessageSegment>)args[1]!).ToArray() is
-                [ImageSegment, TextSegment { Text: link }]
-                ? Task.FromResult(new SentMessage("live-card")) : throw new InvalidOperationException(method));
+        var matched = false;
+        var host = SoundReplyProxy.Create<IProviderHostServices>((method, args) => method switch
+        {
+            "SendSegmentsAsync" => Send((IReadOnlyList<MessageSegment>)args[1]!),
+            "ReactAsync" => Task.CompletedTask,
+            _ => throw new InvalidOperationException(method),
+        });
         var renderer = SoundReplyProxy.Create<IProviderMediaCardRenderer>((method, _) => method == "RenderAsync"
             ? Task.FromResult<string?>("https://example.test/card") : throw new InvalidOperationException(method));
         var type = assembly.GetType("Shirobot.Plugin.MyParser.MessageHandling.UnifiedMediaMessageHandler", true)!;
-        var handler = Activator.CreateInstance(type, new ProviderMessageHandlerContext(null!, config, null!, host, renderer))!;
-        var send = type.GetMethod("SendCoverAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var config = new PluginConfig { SendBilibiliLiveReplayClip = false };
+        var handler = Activator.CreateInstance(type, new ProviderMessageHandlerContext(null!, config, provider, host, renderer)
+        {
+            Module = new MyParser.Provider.BiliBili.BilibiliProviderModule(),
+        })!;
+        var send = type.GetMethod("PresentAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var message = new MessageEvent
         {
             Platform = "qq", MessageId = "source", Channel = new Channel("test", ChannelType.Group), Sender = new User("user"), Segments = [],
         };
-        if (await (Task<string?>)send.Invoke(handler, [message, media, CancellationToken.None, null])! != "live-card")
+        await (Task)send.Invoke(handler, [message, media, false, CancellationToken.None])!;
+        if (!matched)
             throw new Exception("The Bilibili live cover and its player link must be sent together.");
+
+        Task<SentMessage> Send(IReadOnlyList<MessageSegment> segments)
+        {
+            matched = segments is [ImageSegment, TextSegment { Text: link }];
+            return Task.FromResult(new SentMessage("live-card"));
+        }
     }
 }
 

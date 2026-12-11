@@ -368,7 +368,7 @@ internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext contex
             var coverTask = LoadAsync(media.CoverUrl, "article_cover");
             var avatarTask = LoadAsync(Value(media, "author_avatar_url"), "article_avatar", 40);
             var pendantTask = LoadAsync(Value(media, "author_pendant_url"), "article_pendant", 70);
-            var blocksTask = Task.WhenAll(media.Content.Select(async (block, index) =>
+            var blocksTask = Task.WhenAll(ArticlePreview<BiliArticleDocument>.SelectBlocks(media, paginate).Select(async (block, index) =>
             {
                 switch (block.Kind)
                 {

@@ -8,10 +8,10 @@ internal static class ArticleForwardVerification
 {
     public static async Task RunAsync()
     {
-        foreach (var scenario in new[] { "mixed-links", "text-only", "mixed-video", "non-qq", "no-raw", "forward-rejected" })
+        foreach (var scenario in new[] { "mixed-links", "text-only", "mixed-video", "non-qq", "no-raw", "forward-rejected", "oversized" })
         {
             var single = scenario == "text-only";
-            var videoEnabled = scenario == "mixed-video";
+            var videoEnabled = scenario is "mixed-video" or "oversized";
             var services = DispatchProxy.Create<IProviderHostServices, GalleryHost>();
             var captured = (GalleryHost)services;
             captured.RejectForward = scenario == "forward-rejected";
@@ -31,11 +31,14 @@ internal static class ArticleForwardVerification
                        new() { Kind = MediaContentKind.Video, Url = "https://example.com/video.mp4" },
                        new() { Kind = MediaContentKind.Text, Text = "最后一段" }],
             };
+            if (scenario == "oversized")
+                media = media with { Content = [.. media.Content, new MediaContentBlock { Kind = MediaContentKind.Text, Text = new string('文', 4000) }] };
             var type = typeof(MyParser.Provider.Douyin.Parsing.DouyinParser).Assembly
                 .GetType("Shirobot.Plugin.MyParser.MessageHandling.UnifiedMediaMessageHandler", true)!;
             var card = new ArticleCard();
             var handler = Activator.CreateInstance(type, [new ProviderMessageHandlerContext(bot,
-                new PluginConfig { SendCoverImages = true, SendVideoSegment = videoEnabled }, new GalleryProvider(), services, card)])!;
+                 new PluginConfig { SendCoverImages = true, SendVideoSegment = videoEnabled }, new GalleryProvider(), services, card)
+                 { Module = new MyParser.Provider.Heybox.HeyboxProviderModule() }])!;
             var source = new MessageEvent { Platform = scenario == "non-qq" ? "telegram" : "qq", InstanceId = "test", Channel = new Channel("group", ChannelType.Group),
                 MessageId = "source", Sender = new User("tester"), Segments = [] };
             try
@@ -44,11 +47,13 @@ internal static class ArticleForwardVerification
                     .Invoke(handler, [source, media, false, CancellationToken.None])!).WaitAsync(TimeSpan.FromSeconds(5));
             }
             catch (Exception ex) { throw new Exception($"Article scenario {scenario} failed: {ex.Message}", ex); }
-            if (scenario is "non-qq" or "no-raw" or "forward-rejected")
+            if (scenario is "non-qq" or "no-raw" or "forward-rejected" or "oversized")
             {
                 if (card.ArticleRenders != 1 || captured.ImagesSent != 1 || captured.Forward is not null)
                     throw new Exception("Unsupported forward did not fall back to the full article document.");
                 if (captured.ForwardAttempts != (scenario == "forward-rejected" ? 1 : 0)) throw new Exception("Unsupported platform received a flattened article.");
+                if (scenario == "oversized" && (captured.VideoBuilds != 0 || captured.ImageBuilds != 0))
+                    throw new Exception("An oversized article prepared raw forward media before rendering the preview.");
                 continue;
             }
             if (captured.ForwardAttempts != 1 || captured.Forward is null) throw new Exception("Article escaped the merged forward.");
@@ -68,7 +73,7 @@ internal static class ArticleForwardVerification
             if (captured.ImagesSent != 0) throw new Exception("Article image was sent outside the forward.");
             if (captured.VideoBuilds != (videoEnabled ? 1 : 0)) throw new Exception("Article video delivery setting was ignored.");
         }
-        Console.WriteLine("Heybox article text, images and video links remain ordered inside one merged forward, including text-only articles.");
+        Console.WriteLine("Heybox articles: ordered small forwards and one preview for oversized or unsupported forwards.");
     }
 }
 

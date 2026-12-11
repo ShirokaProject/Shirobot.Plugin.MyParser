@@ -75,10 +75,12 @@ internal static class BilibiliCommentVerification
             Platform = "qq", InstanceId = "test-bot", Channel = new Channel("group-a", ChannelType.Group),
             MessageId = "source", Sender = new User("tester"), Segments = [],
         };
-        presenterType.GetMethod("RegisterCommentCardInteractions", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(presenter, [source, "comments-1", media]);
-        Check(subscriptions.Subscription?.Reference.MessageId == "comments-1", "First card did not register pagination.");
-        var firstReply = source with { MessageId = "next-1", Segments = [new QuoteSegment("comments-1"), new TextSegment("下一页")] };
+        await (Task)presenterType.GetMethod("PresentCommentsOnlyAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(presenter, [source, media, CancellationToken.None])!;
+        AssertPage(renderer.Pages.Single(), true, "first", "second");
+        renderer.Pages.Clear();
+        Check(subscriptions.Subscription?.Reference.MessageId == "card-1", "First card did not register pagination.");
+        var firstReply = source with { MessageId = "next-1", Segments = [new QuoteSegment("card-1"), new TextSegment("下一页")] };
         await subscriptions.Handler!(firstReply);
         AssertPage(renderer.Pages.Single(), true, "buffered");
         Check(requests == 1 && subscriptions.Subscription?.Reference.MessageId == "card-1",

@@ -82,13 +82,13 @@ try
     var fakeServices = DispatchProxy.Create<IProviderHostServices, RecordingHostServices>();
     var recorder = (RecordingHostServices)fakeServices;
     var handlerType = typeof(BiliArticleDocumentViewModel).Assembly.GetType("Shirobot.Plugin.MyParser.MessageHandling.UnifiedMediaMessageHandler", true)!;
+    var module = new BilibiliProviderModule();
     var presenter = Activator.CreateInstance(handlerType,
-        [new ProviderMessageHandlerContext(null!, new PluginConfig(), provider, fakeServices, new PreviewCardRenderer())])!;
+        [new ProviderMessageHandlerContext(null!, new PluginConfig(), provider, fakeServices, new PreviewCardRenderer()) { Module = module }])!;
     await (Task)handlerType.GetMethod("PresentAsync", BindingFlags.NonPublic|BindingFlags.Instance)!
         .Invoke(presenter, [source, defaultPart with { CoverUrl="https://example.com/cover.jpg" }, false, CancellationToken.None])!;
     Check(recorder.Messages.SequenceEqual(new[]{"download", "image", "video"}), "Default multi-P link did not send the P1 card and video.");
     await MediaConcurrencyVerification.RunAsync(handlerType, source, provider, selectedPart);
-    var module = new BilibiliProviderModule();
     var numeric = source with { MessageId="pick", Segments=[new QuoteSegment("card-1"),new TextSegment("2")] };
     var selectedUrl = module.TryBuildParseText(numeric);
     Check(selectedUrl == "https://www.bilibili.com/video/BV1rxp86jEYH/?p=2", "Replying to the image did not resolve P2.");
@@ -116,7 +116,7 @@ try
     var previews = new List<string>();
     var subscribedPresenter = (IDisposable)Activator.CreateInstance(handlerType,
         [new ProviderMessageHandlerContext(bot, new PluginConfig(), provider, fakeServices, new PreviewCardRenderer(),
-            (reply, url) => { previews.Add(url); return Task.CompletedTask; })])!;
+            (reply, url) => { previews.Add(url); return Task.CompletedTask; }) { Module = module }])!;
     await (Task)handlerType.GetMethod("PresentAsync", BindingFlags.NonPublic|BindingFlags.Instance)!
         .Invoke(subscribedPresenter, [source, defaultPart with { CoverUrl="https://example.com/cover.jpg" }, false, CancellationToken.None])!;
     Check(subscriptions.Subscription!.Reference == new MessageReference("test-bot", source.Channel, "card-1")
@@ -140,7 +140,7 @@ try
         "Plugin handler disposal did not clear reply subscriptions and cache.");
     var textPresenter = (IDisposable)Activator.CreateInstance(handlerType,
         [new ProviderMessageHandlerContext(bot, new PluginConfig { SendCoverImages=false }, provider, fakeServices,
-            new PreviewCardRenderer(), (reply, url) => { previews.Add(url); return Task.CompletedTask; })])!;
+            new PreviewCardRenderer(), (reply, url) => { previews.Add(url); return Task.CompletedTask; }) { Module = module }])!;
     recorder.Messages.Clear();
     await (Task)handlerType.GetMethod("PresentAsync", BindingFlags.NonPublic|BindingFlags.Instance)!
         .Invoke(textPresenter, [source, media with { Attributes = new Dictionary<string, string> { ["pages"] = "1" } }, false, CancellationToken.None])!;
@@ -216,7 +216,7 @@ try
     var bangumiConfig = new PluginConfig();
     var bangumiPresenter = (IDisposable)Activator.CreateInstance(handlerType,
         [new ProviderMessageHandlerContext(bot,bangumiConfig,bangumiProvider,fakeServices,new PreviewCardRenderer(),
-            (reply,url) => { episodeUrls.Add(url); return Task.CompletedTask; })])!;
+            (reply,url) => { episodeUrls.Add(url); return Task.CompletedTask; }) { Module = module }])!;
     foreach (var item in new[] { season, episodePreview })
     {
         recorder.Messages.Clear();

@@ -31,7 +31,8 @@ internal static class MediaConcurrencyVerification
             var renderer = new BlockingCardRenderer();
             var config = new PluginConfig { SendVideoSegment = scenario != "disabled", EnableSilkEncoding = false };
             var presenter = Activator.CreateInstance(handlerType,
-                [new ProviderMessageHandlerContext(null!, config, provider, services, renderer)])!;
+                [new ProviderMessageHandlerContext(null!, config, provider, services, renderer)
+                { Module = new MyParser.Provider.BiliBili.BilibiliProviderModule() }])!;
             var input = media with
             {
                 Kind = isAudio ? ParsedMediaKind.Track : media.Kind,

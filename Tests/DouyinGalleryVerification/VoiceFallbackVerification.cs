@@ -4,7 +4,6 @@ using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser;
 using Shirobot.Plugin.MyParser.Parsing;
 
-/// <summary>语音三级兜底：原音频直接发语音 → 需要的地方编码 Silk → 都不行上传原 MP3 文件。</summary>
 internal static class VoiceFallbackVerification
 {
     private static readonly Assembly Plugin = typeof(MyParser.Provider.Douyin.Parsing.DouyinParser).Assembly;
@@ -23,6 +22,15 @@ internal static class VoiceFallbackVerification
         (level, host) = await SendAsync("qq", MessageFeatures.Audio, silk: false, rejectOriginal: true);
         Check(level == "Silk" && host.SilkBuilds == 1 && host.Uploads == 0, "Rejected original audio on QQ did not retry with Silk.");
 
+        // 网易云在普通 QQ 群的 Silk 语音被拒时，尝试发送原音频语音。
+        (level, host) = await SendAsync("qq", MessageFeatures.Audio, silk: true, rejectSilk: true);
+        Check(level == "Original" && host.Records.Single() == "file:///tmp/song.mp3" && host.SilkBuilds == 1 && host.Uploads == 0,
+            "Rejected Silk on QQ fell back to a file instead of original voice.");
+
+        (level, host) = await SendAsync("qq-official", MessageFeatures.Audio, silk: false);
+        Check(level == "Silk" && host.Records.Single() == "file:///tmp/song.silk" && host.Uploads == 0,
+            "QQ Official did not send Silk voice.");
+
         // 平台不支持语音：直接上传原 MP3 文件。
         (level, host) = await SendAsync("discord", MessageFeatures.Image | MessageFeatures.File, silk: true);
         Check(level == "File" && host.Records.Count == 0 && host.Uploads == 1 && host.SilkBuilds == 0, "Platform without voice did not get the MP3 file.");
@@ -31,15 +39,15 @@ internal static class VoiceFallbackVerification
         (level, host) = await SendAsync("qq", MessageFeatures.Audio, silk: true, rejectAll: true);
         Check(level == "File" && host.Uploads == 1, "Failed voice did not fall back to the MP3 file.");
 
-        Console.WriteLine("Voice fallback: original voice, Silk where needed, Silk retry on QQ and MP3 file fallback verified.");
+        Console.WriteLine("Voice fallback: QQ voice retries in both orders, QQ Official Silk, and MP3 file fallback verified.");
     }
 
     private static async Task<(string Level, VoiceHost Host)> SendAsync(string platform, MessageFeatures features, bool silk,
-        bool rejectOriginal = false, bool rejectAll = false)
+        bool rejectOriginal = false, bool rejectSilk = false, bool rejectAll = false)
     {
         var host = DispatchProxy.Create<IProviderHostServices, VoiceHost>();
         ((VoiceHost)(object)host).RejectOriginal = rejectOriginal || rejectAll;
-        ((VoiceHost)(object)host).RejectSilk = rejectAll;
+        ((VoiceHost)(object)host).RejectSilk = rejectSilk || rejectAll;
         var messages = DispatchProxy.Create<IMessageContext, FallbackMessages>();
         ((FallbackMessages)(object)messages).Capabilities = new MessageCapabilities { NativeFeatures = features };
         var senderType = Plugin.GetType("Shirobot.Plugin.MyParser.MessageHandling.VoiceFallbackSender", true)!;
@@ -51,7 +59,7 @@ internal static class VoiceFallbackVerification
             Platform = platform, InstanceId = "one", SelfId = "bot", MessageId = "source",
             Channel = new Channel("g", ChannelType.Group), Sender = new User("user"), Segments = [],
         };
-        var task = (Task)senderType.GetMethod("SendAsync")!.Invoke(sender, [message, package, CancellationToken.None])!;
+        var task = (Task)senderType.GetMethod("SendAsync")!.Invoke(sender, [message, package, CancellationToken.None, false])!;
         await task;
         return (task.GetType().GetProperty("Result")!.GetValue(task)!.ToString()!, (VoiceHost)(object)host);
     }

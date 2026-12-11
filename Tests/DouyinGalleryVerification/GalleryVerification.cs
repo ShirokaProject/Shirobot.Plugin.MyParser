@@ -31,7 +31,7 @@ internal static class GalleryVerification
             var card = new GalleryCard();
             var handler = Activator.CreateInstance(type, [new ProviderMessageHandlerContext(bot,
                 new PluginConfig { SendCoverImages = true, EnableSilkEncoding = false, SendVideoSegment = scenario != "disabled" },
-                new GalleryProvider(), services, card)])!;
+                 new GalleryProvider(), services, card) { Module = new MyParser.Provider.Douyin.DouyinProviderModule() }])!;
             var source = new MessageEvent { Platform = "qq", InstanceId = "test", Channel = new Channel("group", ChannelType.Group),
                 MessageId = "source", Sender = new User("tester"), Segments = [] };
             await ((Task)type.GetMethod("PresentAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -81,6 +81,7 @@ public class GalleryHost : DispatchProxy
     public int VideoBuilds { get; private set; }
     public int Voices { get; private set; }
     public int ImagesSent { get; private set; }
+    public int ImageBuilds { get; private set; }
     public int ForwardAttempts { get; private set; }
     public bool RejectForward { get; set; }
     public QOutgoingForward? Forward { get; private set; }
@@ -89,7 +90,9 @@ public class GalleryHost : DispatchProxy
     {
         switch (method!.Name)
         {
-            case "BuildProviderImageAsync": return Task.FromResult(new ProviderImageBuildResult(MissingThumbnail ? "" : "base64://image", MissingThumbnail ? null : ImagePath));
+            case "BuildProviderImageAsync":
+                ImageBuilds++;
+                return Task.FromResult(new ProviderImageBuildResult(MissingThumbnail ? "" : "base64://image", MissingThumbnail ? null : ImagePath));
             case "DownloadProviderAudioAsync": return Task.FromResult((new Uri(MusicPath).AbsoluteUri, MusicPath));
             case "DownloadProviderVideoAsync": LiveDownloads++; return Task.FromResult((new Uri(LivePath).AbsoluteUri, LivePath));
             case "BuildLivePhotoVideoAsync":

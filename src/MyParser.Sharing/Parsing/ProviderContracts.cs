@@ -163,6 +163,8 @@ public sealed record CommentPageResult(
 
 public interface IProviderCommentPaginator
 {
+    int GetCommentPageSize(PluginConfig config) => 10;
+
     /// <summary>Fetch comments; an empty cursor requests the first page.</summary>
     Task<CommentPageResult?> FetchCommentsPageAsync(
         ParsedMedia media,
@@ -286,7 +288,10 @@ public sealed record ProviderMessageHandlerContext(
     IParseProvider PrimaryProvider,
     IProviderHostServices HostServices,
     IProviderMediaCardRenderer? CardRenderer = null,
-    Func<MessageEvent, string, Task>? ReplyPreviewHandler = null);
+    Func<MessageEvent, string, Task>? ReplyPreviewHandler = null)
+{
+    public IMyParserProviderModule? Module { get; init; }
+}
 
 public sealed record ProviderRuntimeContext(
     IBotContext BotContext,
