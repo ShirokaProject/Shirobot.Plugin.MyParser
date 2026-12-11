@@ -26,14 +26,12 @@ internal enum ForwardDeliveryLevel
     Nothing,
     /// <summary>1. QQ 合并转发。</summary>
     Forward,
-    /// <summary>2. 一条消息带多个媒体（Telegram 相册、Discord 多附件），按平台上限分批。</summary>
+    /// <summary>2. 一条消息带多个媒体（Telegram 相册、Discord 多附件）。</summary>
     MediaGroups,
     /// <summary>3. 拼成一张长图。</summary>
     LongImage,
-    /// <summary>4. 不自动发，回复「原图」后逐条发。</summary>
+    /// <summary>4. 回复「原图」后获取。</summary>
     OnReply,
-    /// <summary>没有第 4 级时的最后手段：逐条发出。</summary>
-    Each,
 }
 
 /// <summary>要按聊天记录发出去的一组内容。</summary>
@@ -52,23 +50,15 @@ internal sealed record ForwardPackage(IReadOnlyList<OutgoingForwardedMessage> No
     /// <summary>第 3 级自定义长图；null 时用通用长图拼接全部节点。</summary>
     public Func<bool, CancellationToken, Task<IReadOnlyList<string>>>? RenderLongImagesAsync { get; init; }
 
-    /// <summary>是否允许长图之后回复获取或逐条发送。</summary>
-    public bool AllowFallbackBeyondLongImage { get; init; } = true;
-
     /// <summary>第 4 级回复哪条消息触发（例如刚发出的卡片）；null 时先发一条提示文字作为锚点。</summary>
     public string? ReplyAnchorMessageId { get; init; }
 
-    /// <summary>
-    /// 是否有第 4 级「回复 原图 才发」。false 时（抖音图集、已经是回复触发的评论图片）只走前三级，
-    /// 长图也失败时逐条发出，长图上也不提示回复获取。
-    /// </summary>
-    public bool ReplyOnDemand { get; init; } = true;
+    public bool ReplyOnDemand { get; init; }
 }
 
 /// <summary>
 /// 多平台聊天记录兜底发送。按顺序尝试：
-/// 1. QQ 合并转发；2. 一条消息带多个媒体（按平台单条媒体上限分批）；3. 拼成一张长图；
-/// 4. 以上都不行时不自动发，回复「原图」后再逐条发，避免刷屏。
+/// 合并转发 → 一条多媒体消息 → 长图预览 → 按需获取。
 /// </summary>
 internal sealed class ForwardFallbackSender(
     IMessageContext? messages,
@@ -78,77 +68,74 @@ internal sealed class ForwardFallbackSender(
 {
     public const string ReplyKeyword = "原图";
     private static readonly TimeSpan ReplyLifetime = ReplyDownloadSubscriptions.Lifetime;
-    private const int MaxLongImageItems = 30;
-    private const int MaxReplyNodes = 30;
+    public Task<ForwardDeliveryLevel> SendAsync(MessageEvent message, ForwardPackage package, CancellationToken cancellationToken) =>
+        SendCoreAsync(message, package, allowPreview: true, cancellationToken);
 
-    public async Task<ForwardDeliveryLevel> SendAsync(MessageEvent message, ForwardPackage package, CancellationToken cancellationToken)
+    public Task<ForwardDeliveryLevel> SendOriginalsAsync(MessageEvent message, ForwardPackage package, CancellationToken cancellationToken) =>
+        SendCoreAsync(message, package, allowPreview: false, cancellationToken);
+
+    private async Task<ForwardDeliveryLevel> SendCoreAsync(MessageEvent message, ForwardPackage package, bool allowPreview, CancellationToken cancellationToken)
     {
         var nodes = package.Nodes.Where(node => node.Segments.Count > 0).ToArray();
         if (nodes.Length == 0) return ForwardDeliveryLevel.Nothing;
         package = package with { Nodes = nodes };
         var capabilities = GetCapabilities(message);
 
-        if (messages is not null && SupportsForward(message, capabilities)
+        cancellationToken.ThrowIfCancellationRequested();
+        if (CanSendForward(message, capabilities, nodes.Length)
             && await TrySendForwardAsync(message, package).ConfigureAwait(false) is not null)
             return Log(package, ForwardDeliveryLevel.Forward);
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (capabilities is { MaxMediaSegments: > 1 } && capabilities.NativeFeatures.HasFlag(MessageFeatures.Image)
-            && await TrySendMediaGroupsAsync(message, package, capabilities).ConfigureAwait(false))
+        if (package.RenderLongImagesAsync is not null)
+        {
+            var article = await TrySendLongImageAsync(message, package, cancellationToken).ConfigureAwait(false);
+            return Log(package, article is null ? ForwardDeliveryLevel.Nothing : ForwardDeliveryLevel.LongImage);
+        }
+
+        if (await TrySendMediaGroupAsync(message, package, capabilities).ConfigureAwait(false))
             return Log(package, ForwardDeliveryLevel.MediaGroups);
+        if (!allowPreview) return Log(package, ForwardDeliveryLevel.Nothing);
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (capabilities is null || capabilities.NativeFeatures.HasFlag(MessageFeatures.Image)
-            || package.RenderLongImagesAsync is not null && capabilities.NativeFeatures == MessageFeatures.None)
+        if (capabilities is null || capabilities.NativeFeatures.HasFlag(MessageFeatures.Image))
         {
             var sent = await TrySendLongImageAsync(message, package, cancellationToken).ConfigureAwait(false);
             if (sent is not null)
             {
                 // 长图画不了视频；有视频时在长图上挂「回复 原图」，需要的人再取完整内容。
-                if (package.AllowFallbackBeyondLongImage && package.ReplyOnDemand && HasVideo(package))
+                if (messages is not null && package.ReplyOnDemand && HasVideo(package))
                     RegisterOnReply(message, sent, package);
                 return Log(package, ForwardDeliveryLevel.LongImage);
             }
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (!package.AllowFallbackBeyondLongImage)
+        if (!package.ReplyOnDemand || messages is null)
             return Log(package, ForwardDeliveryLevel.Nothing);
-
-        if (!package.ReplyOnDemand)
-        {
-            var sent = await SendEachAsync(message, package).ConfigureAwait(false);
-            return Log(package, sent ? ForwardDeliveryLevel.Each : ForwardDeliveryLevel.Nothing);
-        }
 
         var anchor = package.ReplyAnchorMessageId;
         if (string.IsNullOrWhiteSpace(anchor))
         {
             var hint = await host.SendSegmentsAsync(message,
                 [new TextSegment($"{package.Title}：共 {nodes.Length} 项内容，回复本消息「{ReplyKeyword}」获取。")]).ConfigureAwait(false);
-            anchor = hint.MessageId;
+            anchor = GetConfirmedMessageId(hint);
         }
-        if (!string.IsNullOrWhiteSpace(anchor)) RegisterOnReply(message, anchor, package);
+        if (string.IsNullOrWhiteSpace(anchor)) return Log(package, ForwardDeliveryLevel.Nothing);
+        RegisterOnReply(message, anchor, package);
         return Log(package, ForwardDeliveryLevel.OnReply);
     }
 
-    /// <summary>预判这个会话最高能走到哪一级（不发送）：用于决定要不要先发封面卡片。</summary>
-    public ForwardDeliveryLevel PredictLevel(MessageEvent message)
-    {
-        var capabilities = GetCapabilities(message);
-        if (messages is not null && SupportsForward(message, capabilities)) return ForwardDeliveryLevel.Forward;
-        if (capabilities is { MaxMediaSegments: > 1 } && capabilities.NativeFeatures.HasFlag(MessageFeatures.Image))
-            return ForwardDeliveryLevel.MediaGroups;
-        return capabilities is null || capabilities.NativeFeatures.HasFlag(MessageFeatures.Image)
-            ? ForwardDeliveryLevel.LongImage
-            : ForwardDeliveryLevel.OnReply;
-    }
+    public bool UseArticlePreview(MessageEvent message, IReadOnlyList<MediaContentBlock> content) =>
+        !CanSendForward(message, GetCapabilities(message), content.Count)
+        || content.Sum(block => (long)(block.Text?.Length ?? 0) + (block.Caption?.Length ?? 0)) > MediaDeliveryLimits.MaxPreviewTextLength;
 
     private MessageCapabilities? GetCapabilities(MessageEvent message) => MessageCapabilityProbe.Get(messages, message);
 
     /// <summary>QQ 合并转发走 Raw 段；能力未知（老适配器）时只要是 QQ 就先试一次。</summary>
-    private static bool SupportsForward(MessageEvent message, MessageCapabilities? capabilities) =>
-        string.Equals(message.Platform, "qq", StringComparison.OrdinalIgnoreCase)
+    private bool CanSendForward(MessageEvent message, MessageCapabilities? capabilities, int nodeCount) =>
+        messages is not null && nodeCount <= MediaDeliveryLimits.MaxForwardNodes
+        && string.Equals(message.Platform, "qq", StringComparison.OrdinalIgnoreCase)
         && (capabilities is null || capabilities.NativeFeatures.HasFlag(MessageFeatures.Raw));
 
     private bool CanForwardArticlePages(MessageEvent message)
@@ -170,7 +157,7 @@ internal sealed class ForwardFallbackSender(
             var forward = new ForwardOutgoingSegment(package.Nodes, package.Title, preview,
                 package.Summary ?? $"共 {package.Nodes.Count} 条", package.Prompt ?? package.Title);
             var sent = await host.SendSegmentsAsync(message, [ForwardMessageMapper.ToRawSegment(forward)]).ConfigureAwait(false);
-            if (sent.IsSuccess && !string.IsNullOrWhiteSpace(sent.MessageId)) return sent.MessageId;
+            if (GetConfirmedMessageId(sent) is { } id) return id;
             BotLog.Warning($"MyParser 合并转发失败，改用兜底: media_id={package.MediaId}, error={sent.ErrorMessage}");
         }
         catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException)
@@ -180,39 +167,58 @@ internal sealed class ForwardFallbackSender(
         return null;
     }
 
-    /// <summary>文字合成一段放在第一条，图片 / 视频按平台单条上限分批；第一批发不出去才往下兜底，避免重复。</summary>
-    private async Task<bool> TrySendMediaGroupsAsync(MessageEvent message, ForwardPackage package, MessageCapabilities capabilities)
+    private async Task<bool> TrySendMediaGroupAsync(MessageEvent message, ForwardPackage package, MessageCapabilities? capabilities)
     {
-        var allowVideo = capabilities.NativeFeatures.HasFlag(MessageFeatures.Video);
-        var media = package.Nodes.SelectMany(node => node.Segments)
-            .Where(segment => segment is ImageSegment || allowVideo && segment is VideoSegment).ToArray();
-        var text = string.Join("\n", package.Nodes.SelectMany(node => node.Segments).OfType<TextSegment>()
-            .Select(segment => segment.Text.Trim()).Where(value => value.Length > 0));
-        if (capabilities.MaxTextLength is { } maxText && text.Length > maxText) text = text[..Math.Max(0, maxText - 1)] + "…";
-        if (media.Length == 0 && text.Length == 0) return false;
+        var segments = package.Nodes.SelectMany(node => node.Segments).ToArray();
+        var media = segments.OfType<ResourceSegment>().ToArray();
+        var maxMedia = Math.Min(capabilities?.MaxMediaSegments ?? 1, MediaDeliveryLimits.MaxForwardNodes);
+        if (media.Length > maxMedia || segments.Any(segment => segment is not (TextSegment or ImageSegment or VideoSegment))
+            || capabilities is not null && media.Any(segment => !capabilities.NativeFeatures.HasFlag(
+                segment is ImageSegment ? MessageFeatures.Image : MessageFeatures.Video)))
+            return false;
 
-        var batches = media.Chunk(capabilities.MaxMediaSegments!.Value).ToList();
-        if (batches.Count == 0) batches.Add([]);
-        for (var index = 0; index < batches.Count; index++)
+        var maxText = Math.Min(capabilities?.MaxTextLength ?? MediaDeliveryLimits.MaxPreviewTextLength,
+            MediaDeliveryLimits.MaxPreviewTextLength);
+        var text = BuildText(segments.OfType<TextSegment>().Select(segment => segment.Text), maxText);
+        if (text.Length == 0 && media.Length == 0) return false;
+
+        try
         {
-            var segments = new List<MessageSegment>();
-            if (index == 0 && text.Length > 0) segments.Add(new TextSegment(text));
-            segments.AddRange(batches[index]);
-            try
-            {
-                var sent = await host.SendSegmentsAsync(message, segments).ConfigureAwait(false);
-                if (!sent.IsSuccess || string.IsNullOrWhiteSpace(sent.MessageId))
-                    throw new InvalidOperationException(sent.ErrorMessage ?? "没有返回消息 ID。");
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                BotLog.Warning($"MyParser 多媒体消息发送失败: media_id={package.MediaId}, batch={index + 1}/{batches.Count}, error={ex.Message}");
-                if (index == 0) return false;
-            }
+            MessageSegment[] outgoing = text.Length > 0 ? [new TextSegment(text), .. media] : media;
+            var sent = await host.SendSegmentsAsync(message, outgoing).ConfigureAwait(false);
+            return GetConfirmedMessageId(sent) is not null;
         }
-
-        return true;
+        catch (Exception ex) when (ex is not OperationCanceledException and not MediaDeliveryFailure { IsUnconfirmed: true })
+        {
+            BotLog.Warning($"MyParser 多媒体消息发送失败: media_id={package.MediaId}, error={ex.Message}");
+            return false;
+        }
     }
+
+    public static string BuildText(IEnumerable<string> lines, int maxLength = MediaDeliveryLimits.MaxPreviewTextLength)
+    {
+        if (maxLength <= 0) return string.Empty;
+        var text = new System.Text.StringBuilder();
+        foreach (var value in lines.Select(line => line.Trim()).Where(line => line.Length > 0))
+        {
+            if (text.Length > 0 && text.Length < maxLength) text.Append('\n');
+            var remaining = maxLength - text.Length;
+            if (value.Length <= remaining)
+            {
+                text.Append(value);
+                continue;
+            }
+            text.Append(value.AsSpan(0, Math.Max(0, remaining - 1)));
+            if (text.Length == maxLength) text.Length--;
+            if (text.Length > 0 && char.IsHighSurrogate(text[^1])) text.Length--;
+            text.Append('…');
+            break;
+        }
+        return text.ToString();
+    }
+
+    private static string? GetConfirmedMessageId(SentMessage sent) =>
+        !sent.IsSuccess ? null : !string.IsNullOrWhiteSpace(sent.MessageId) ? sent.MessageId : throw MediaDeliveryFailure.Unconfirmed();
 
     /// <summary>发送长图，返回消息 ID；渲染或发送失败返回 null。</summary>
     private async Task<string?> TrySendLongImageAsync(MessageEvent message, ForwardPackage package, CancellationToken cancellationToken)
@@ -229,7 +235,7 @@ internal sealed class ForwardFallbackSender(
                 : await SendImageGetIdAsync(message, uri, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not MediaDeliveryFailure { IsUnconfirmed: true })
         {
             BotLog.Warning($"MyParser 聊天记录长图失败: media_id={package.MediaId}, error={ex.Message}");
             return null;
@@ -245,11 +251,11 @@ internal sealed class ForwardFallbackSender(
         var pages = await render(canForward, cancellationToken).ConfigureAwait(false);
         if (canForward && pages.Count > 1)
         {
-            var nodes = pages.Select((page, index) => new OutgoingForwardedMessage(
+            var nodes = pages.Take(2).Select((page, index) => new OutgoingForwardedMessage(
                 message.SelfId!, "MyParser", [new ImageSegment(page) { Summary = $"第 {index + 1} 页" }])).ToArray();
             var package = new ForwardPackage(nodes, string.IsNullOrWhiteSpace(title) ? "文章预览" : TextPreviewFormatter.TrimLine(title, 48))
             {
-                Summary = $"共 {pages.Count} 页",
+                Summary = $"共 {nodes.Length} 页",
                 MediaId = mediaId,
             };
             cancellationToken.ThrowIfCancellationRequested();
@@ -279,11 +285,11 @@ internal sealed class ForwardFallbackSender(
         {
             var items = new List<ForwardLongImageItem>();
             var images = 0;
-            foreach (var segment in package.Nodes.SelectMany(node => node.Segments))
+            foreach (var segment in package.Nodes.Take(MediaDeliveryLimits.MaxForwardNodes).SelectMany(node => node.Segments))
             {
                 if (segment is TextSegment text && !string.IsNullOrWhiteSpace(text.Text))
-                    items.Add(new ForwardLongImageItem { Text = text.Text.Trim() });
-                else if (segment is ImageSegment image && images < MaxLongImageItems && DecodeImage(image.Uri) is { } bitmap)
+                    items.Add(new ForwardLongImageItem { Text = TextPreviewFormatter.TrimLine(text.Text.Trim(), 160) });
+                else if (segment is ImageSegment image && images < MediaDeliveryLimits.MaxPreviewImages && DecodeImage(image.Uri) is { } bitmap)
                 {
                     bitmaps.Add(bitmap);
                     items.Add(new ForwardLongImageItem { Image = bitmap });
@@ -328,50 +334,16 @@ internal sealed class ForwardFallbackSender(
         }
     }
 
-    /// <summary>回复锚点消息「原图」后，逐条发出全部节点（最多 30 条）。</summary>
     private void RegisterOnReply(MessageEvent message, string anchorMessageId, ForwardPackage package)
-    {
-        if (messages is null) return;
-        replies.Register(messages, message, anchorMessageId, ReplyLifetime, reply => SendEachAsync(reply, package),
-            text => text.Trim() == ReplyKeyword);
-    }
-
-    /// <summary>逐条发出全部节点（最多 30 条），单条失败不影响后面。</summary>
-    private async Task<bool> SendEachAsync(MessageEvent message, ForwardPackage package)
-    {
-        var sentCount = 0;
-        foreach (var node in package.Nodes.Take(MaxReplyNodes))
-        {
-            try
-            {
-                var sent = await host.SendSegmentsAsync(message, node.Segments).ConfigureAwait(false);
-                if (sent.IsSuccess && !string.IsNullOrWhiteSpace(sent.MessageId)) sentCount++;
-                else BotLog.Warning($"MyParser 聊天记录逐条发送失败: media_id={package.MediaId}, error={sent.ErrorMessage}");
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                BotLog.Warning($"MyParser 聊天记录逐条发送失败: media_id={package.MediaId}, error={ex.Message}");
-            }
-        }
-        if (sentCount > 0 && package.Nodes.Count > MaxReplyNodes)
-            await host.SendSegmentsAsync(message, [new TextSegment($"共 {package.Nodes.Count} 项，已发送 {sentCount} 项。")]).ConfigureAwait(false);
-        return sentCount > 0;
-    }
-
-    /// <summary>
-    /// 登记「回复锚点消息 原图」：回复时才准备内容，并按前三级（合并转发 → 单条多媒体 → 长图，最后逐条）发出。
-    /// 用于评论区图片：评论卡片照常发，原图只在有人要时才下载和发送。
-    /// </summary>
-    public void RegisterReplyFor(MessageEvent message, string anchorMessageId,
-        Func<MessageEvent, CancellationToken, Task<ForwardPackage?>> prepare)
     {
         if (messages is null) return;
         replies.Register(messages, message, anchorMessageId, ReplyLifetime, async reply =>
         {
             try
             {
-                var package = await prepare(reply, CancellationToken.None).ConfigureAwait(false);
-                if (package is not null) await SendAsync(reply, package with { ReplyOnDemand = false }, CancellationToken.None).ConfigureAwait(false);
+                var level = await SendOriginalsAsync(reply, package, MyParserRuntime.BackgroundCancellationToken).ConfigureAwait(false);
+                if (level == ForwardDeliveryLevel.Nothing)
+                    await host.SendSegmentsAsync(reply, [new TextSegment("当前会话无法一次发送这些原图。")]).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

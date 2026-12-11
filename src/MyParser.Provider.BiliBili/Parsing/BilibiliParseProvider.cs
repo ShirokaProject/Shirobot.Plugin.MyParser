@@ -132,6 +132,8 @@ public sealed class BilibiliParseProvider(BilibiliParser parser) : IIncomingMess
         };
     }
 
+    int IProviderCommentPaginator.GetCommentPageSize(PluginConfig config) => config.BilibiliCommentCount;
+
     public async Task<CommentPageResult?> FetchCommentsPageAsync(
         ParsedMedia media, string cursor, int count, CancellationToken cancellationToken = default)
     {

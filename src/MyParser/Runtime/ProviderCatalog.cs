@@ -77,16 +77,20 @@ internal sealed class ProviderCatalog(IBotContext botContext, PluginConfig confi
         foreach (var provider in _providers)
         {
             var moduleId = GetModuleId(provider.Id);
+            var module = _modules.FirstOrDefault(candidate =>
+                string.Equals(candidate.Id, moduleId, StringComparison.OrdinalIgnoreCase));
             if (!cardRenderers.TryGetValue(moduleId, out var renderer))
             {
-                var factory = _modules.FirstOrDefault(module =>
-                    string.Equals(module.Id, moduleId, StringComparison.OrdinalIgnoreCase)) as IProviderMediaCardRendererFactory;
+                var factory = module as IProviderMediaCardRendererFactory;
                 renderer = factory?.CreateMediaCardRenderer(new ProviderCardRenderContext(botContext, config, hostServices));
                 cardRenderers[moduleId] = renderer;
             }
 
             _handlers[provider.Id] = new UnifiedMediaMessageHandler(
-                new ProviderMessageHandlerContext(botContext, config, provider, hostServices, renderer, replyPreviewHandler));
+                new ProviderMessageHandlerContext(botContext, config, provider, hostServices, renderer, replyPreviewHandler)
+                {
+                    Module = module,
+                });
         }
     }
 

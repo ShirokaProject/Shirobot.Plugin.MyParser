@@ -21,8 +21,8 @@ internal static class DouyinMusicVerification
     public static async Task VerifyAsync()
     {
         var handler = typeof(DouyinParseProvider).Assembly
-            .GetType("Shirobot.Plugin.MyParser.MessageHandling.UnifiedMediaMessageHandler", throwOnError: true)!;
-        var match = handler.GetMethod("IsDouyinMusicVideoReply", BindingFlags.Static | BindingFlags.NonPublic)!;
+            .GetType("Shirobot.Plugin.MyParser.MessageHandling.AudioDelivery", throwOnError: true)!;
+        var match = handler.GetMethod("IsCoverVideoReply", BindingFlags.Static | BindingFlags.NonPublic)!;
         bool IsMp4(string text) => (bool)match.Invoke(null, [text])!;
         Check(IsMp4("mp4") && IsMp4(" MP4 ") && !IsMp4("mp3") && !IsMp4("给我 mp4"),
             "The original sound video reply must only match the mp4 keyword.");

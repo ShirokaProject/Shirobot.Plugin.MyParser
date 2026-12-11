@@ -1,17 +1,49 @@
 using Shirobot.Plugin.MyParser.Parsing;
 using MyParser.Provider.Douyin.Parsing;
 using ShiroBot.SDK.Models;
+using Shirobot.Plugin.MyParser.CardRendering;
+using Shirobot.Plugin.MyParser.MessageHandling;
 
 namespace MyParser.Provider.Douyin;
 
 [MyParserProvider("douyin")]
-public sealed class DouyinProviderModule : MyParserProviderModuleBase, ICookieValidator, IProviderCookieStore, IProviderAutoParsePolicy, IProviderResultMessageClassifier, IProviderMediaCardRendererFactory
+public sealed class DouyinProviderModule : MyParserProviderModuleBase, ICookieValidator, IProviderCookieStore, IProviderAutoParsePolicy, IProviderResultMessageClassifier, IProviderMediaCardRendererFactory, IProviderMediaPresentation
 {
     public override string Id => "douyin";
 
     public override string DisplayName => "抖音";
 
     public IProviderMediaCardRenderer CreateMediaCardRenderer(ProviderCardRenderContext context) => new DouyinMediaCardRenderer(context);
+
+    MediaPresentation IProviderMediaPresentation.Describe(ParsedMedia media, PluginConfig config)
+    {
+        var imageCount = media.Assets.Count(asset => asset.Kind == MediaAssetKind.Image);
+        var livePhotos = new Dictionary<int, LivePhotoPresentation>();
+        if (config.IsVideoDeliveryEnabled())
+        {
+            for (var index = 0; index < imageCount; index++)
+            {
+                var url = media.Attributes.GetValueOrDefault($"gallery_live_photo_{index}");
+                if (!string.IsNullOrWhiteSpace(url))
+                    livePhotos[index] = new LivePhotoPresentation(url, media.Attributes.GetValueOrDefault($"gallery_clip_type_{index}") == "4" ? 1 : 3);
+            }
+        }
+
+        return new MediaPresentation
+        {
+            CoverMode = media.Kind switch
+            {
+                ParsedMediaKind.Track => CoverMode.RenderWithoutImage,
+                ParsedMediaKind.Gallery when imageCount == 1 && livePhotos.Count == 0 => CoverMode.Skip,
+                _ => CoverMode.Default,
+            },
+            ForwardArticleTitle = media.Kind == ParsedMediaKind.Article ? "抖音文章" : null,
+            Gallery = new GalleryPresentation("抖音图文", MediaCardPlatform.Douyin, livePhotos),
+            AudioReply = !config.DevelopmentMode && media.Kind == ParsedMediaKind.Track
+                ? new AudioReplyPresentation(RefreshMissingAudio: true, AllowCoverVideo: true)
+                : null,
+        };
+    }
 
     public IReadOnlyList<ProviderCookieDescriptor> CookieDescriptors =>
     [

@@ -1,5 +1,6 @@
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
+using Shirobot.Plugin.MyParser.Services;
 
 namespace Shirobot.Plugin.MyParser.MessageHandling;
 
@@ -52,40 +53,32 @@ internal sealed class VoiceFallbackSender(IMessageContext? messages, IProviderHo
         Exception? lastError = null;
         if (SupportsVoice(message))
         {
-            if (!NeedsSilk(message))
+            VoiceDeliveryLevel[] levels = IsOfficialQq(message)
+                ? [VoiceDeliveryLevel.Silk]
+                : !IsQq(message) ? [VoiceDeliveryLevel.Original]
+                : config.EnableSilkEncoding ? [VoiceDeliveryLevel.Silk, VoiceDeliveryLevel.Original]
+                : [VoiceDeliveryLevel.Original, VoiceDeliveryLevel.Silk];
+            foreach (var level in levels)
             {
                 try
                 {
-                    var uri = await host.BuildRecordUriAsync(package.LocalPath, cancellationToken).ConfigureAwait(false);
-                    await SendVoiceAsync(message, package, [new RecordOutgoingSegment(uri)], cancellationToken).ConfigureAwait(false);
-                    return Log(package, VoiceDeliveryLevel.Original);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-                catch (Exception ex)
-                {
-                    lastError = ex;
-                    BotLog.Warning($"MyParser {package.ProviderName} 原音频语音发送失败: media_id={package.MediaId}, error={ex.Message}");
-                }
-            }
-
-            // QQ 上原音频被拒绝时，即使没开 Silk 编码也再用 Silk 试一次。
-            if (IsQq(message))
-            {
-                try
-                {
-                    var records = await (package.PreparedSilk ?? EncodeSilkAsync(message, package, cancellationToken)).ConfigureAwait(false);
+                    IReadOnlyList<RecordOutgoingSegment> records = level == VoiceDeliveryLevel.Silk
+                        ? await (package.PreparedSilk ?? EncodeSilkAsync(message, package, cancellationToken)).ConfigureAwait(false)
+                        : [new RecordOutgoingSegment(await host.BuildRecordUriAsync(package.LocalPath, cancellationToken).ConfigureAwait(false))];
                     await SendVoiceAsync(message, package, records, cancellationToken).ConfigureAwait(false);
-                    return Log(package, VoiceDeliveryLevel.Silk);
+                    return Log(package, level);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (MediaDeliveryFailure ex) when (ex.IsUnconfirmed) { throw; }
                 catch (Exception ex)
                 {
                     lastError = ex;
-                    BotLog.Warning($"MyParser {package.ProviderName} Silk 语音发送失败: media_id={package.MediaId}, error={ex.Message}");
+                    BotLog.Warning($"MyParser {package.ProviderName} 语音发送失败: media_id={package.MediaId}, variant={level}, error={ex.Message}");
                 }
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         try
         {
             BotLog.Info($"MyParser {package.ProviderName} 原音频文件上传中: media_id={package.MediaId}");
@@ -128,6 +121,8 @@ internal sealed class VoiceFallbackSender(IMessageContext? messages, IProviderHo
         IReadOnlyList<RecordOutgoingSegment> records, CancellationToken cancellationToken)
     {
         if (records.Count == 0) throw new InvalidOperationException("没有可发送的语音。");
+        if (records.Count > MediaDeliveryLimits.MaxVoiceSegments)
+            throw new InvalidOperationException("语音分段过多，改用文件投递。");
         var delivered = 0;
         foreach (var record in records)
         {
@@ -136,8 +131,9 @@ internal sealed class VoiceFallbackSender(IMessageContext? messages, IProviderHo
             {
                 BotLog.Info($"MyParser {package.ProviderName} 语音上传并发送中: media_id={package.MediaId}, variant={record.FileName ?? "原音频"}, segment={delivered + 1}/{records.Count}");
                 var sent = await host.SendSegmentsAsync(message, [record]).ConfigureAwait(false);
-                if (!sent.IsSuccess || string.IsNullOrWhiteSpace(sent.MessageId))
-                    throw new InvalidOperationException("语音发送未确认成功。");
+                if (!sent.IsSuccess)
+                    throw new InvalidOperationException(sent.ErrorMessage ?? "适配器拒绝发送语音。");
+                if (string.IsNullOrWhiteSpace(sent.MessageId)) throw MediaDeliveryFailure.Unconfirmed();
                 BotLog.Info($"MyParser {package.ProviderName} 语音已发送: media_id={package.MediaId}, variant={record.FileName ?? "原音频"}, segment={delivered + 1}/{records.Count}");
                 package.OnVoiceSent?.Invoke(sent.MessageId);
                 delivered++;

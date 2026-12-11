@@ -2,11 +2,12 @@ using System.Collections.Concurrent;
 using MyParser.Provider.NetEaseCloudMusic.Parsing;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
+using Shirobot.Plugin.MyParser.MessageHandling;
 
 namespace MyParser.Provider.NetEaseCloudMusic;
 
 [MyParserProvider("neteasecloudmusic")]
-public sealed class NetEaseCloudMusicProviderModule : MyParserProviderModuleBase, IProviderTextNormalizer, IIncomingProviderTextNormalizer, ICookieValidator, IProviderCookieStore, IProviderAutoParsePolicy, IProviderAvailabilityPolicy, IProviderResultMessageClassifier, IProviderCommandContributor, IProviderReplyParseTextBuilder, IProviderMediaCardRendererFactory
+public sealed class NetEaseCloudMusicProviderModule : MyParserProviderModuleBase, IProviderTextNormalizer, IIncomingProviderTextNormalizer, ICookieValidator, IProviderCookieStore, IProviderAutoParsePolicy, IProviderAvailabilityPolicy, IProviderResultMessageClassifier, IProviderCommandContributor, IProviderReplyParseTextBuilder, IProviderMediaCardRendererFactory, IProviderMediaPresentation
 {
     private static readonly ConcurrentDictionary<string, IReadOnlyList<long>> SearchReplySongIds = new(StringComparer.Ordinal);
 
@@ -14,6 +15,13 @@ public sealed class NetEaseCloudMusicProviderModule : MyParserProviderModuleBase
     public override string DisplayName => "网易云音乐";
 
     public IProviderMediaCardRenderer CreateMediaCardRenderer(ProviderCardRenderContext context) => new NetEaseMediaCardRenderer(context);
+
+    MediaPresentation IProviderMediaPresentation.Describe(ParsedMedia media, PluginConfig config) =>
+        new()
+        {
+            AudioReply = new AudioReplyPresentation(RefreshMissingAudio: false, AllowCoverVideo: false,
+                MissingAudioHint: "请重新解析歌曲后再回复 mp3。"),
+        };
 
     public IReadOnlyList<ProviderCookieDescriptor> CookieDescriptors =>
     [

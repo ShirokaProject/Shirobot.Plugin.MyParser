@@ -1,15 +1,19 @@
 using MyParser.Provider.Heybox.Parsing;
+using Shirobot.Plugin.MyParser.MessageHandling;
 
 namespace MyParser.Provider.Heybox;
 
 [MyParserProvider("heybox")]
-public sealed class HeyboxProviderModule : MyParserProviderModuleBase, ICookieValidator, IProviderCookieStore, IProviderAutoParsePolicy, IProviderAvailabilityPolicy, IProviderResultMessageClassifier, IProviderMediaCardRendererFactory
+public sealed class HeyboxProviderModule : MyParserProviderModuleBase, ICookieValidator, IProviderCookieStore, IProviderAutoParsePolicy, IProviderAvailabilityPolicy, IProviderResultMessageClassifier, IProviderMediaCardRendererFactory, IProviderMediaPresentation
 {
     public override string Id => "heybox";
 
     public override string DisplayName => "小黑盒";
 
     public IProviderMediaCardRenderer CreateMediaCardRenderer(ProviderCardRenderContext context) => new HeyboxMediaCardRenderer(context);
+
+    MediaPresentation IProviderMediaPresentation.Describe(ParsedMedia media, PluginConfig config) =>
+        new() { UseMainCard = true, ForwardArticleTitle = media.Kind == ParsedMediaKind.Article ? "小黑盒文章" : null };
 
     public IReadOnlyList<ProviderCookieDescriptor> CookieDescriptors =>
     [

@@ -140,7 +140,7 @@ var miniappConfig = new PluginConfig { AutoParseBilibiliLinks = true, AutoParseD
 using var catalog = (IDisposable)Activator.CreateInstance(catalogType, [null, miniappConfig, null])!;
 catalogType.GetMethod("DiscoverModules")!.Invoke(catalog, null);
 catalogType.GetMethod("CreateProviders")!.Invoke(catalog, null);
-var coordinator = Activator.CreateInstance(coordinatorType, [null, miniappConfig, catalog, null])!;
+var coordinator = Activator.CreateInstance(coordinatorType, [null, miniappConfig, catalog, null, null])!;
 var shouldAutoParse = coordinatorType.GetMethod("ShouldAutoParse")!;
 var handleAutoParse = coordinatorType.GetMethod("HandleAutoParseAsync")!;
 
@@ -153,6 +153,9 @@ var registry = (ParseProviderRegistry)catalogType.GetProperty("Registry")!.GetVa
 Check((bool)shouldAutoParse.Invoke(coordinator, [originalSound])!
     && registry.FindProvider(originalSound, out var soundText)?.Id == "douyin"
     && soundText == DouyinMusicVerification.Share, "A new standalone sound share must enter auto-parse without a command.");
+var ownResult = originalSound with { SelfId = originalSound.Sender.Id };
+Check(!(bool)shouldAutoParse.Invoke(coordinator, [ownResult])!, "The bot must ignore its own links.");
+await (Task)handleAutoParse.Invoke(coordinator, [ownResult])!;
 
 foreach (var (provider, extractorName, url) in new[]
 {

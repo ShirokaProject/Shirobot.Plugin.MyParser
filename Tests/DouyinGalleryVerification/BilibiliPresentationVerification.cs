@@ -33,7 +33,7 @@ internal static class BilibiliPresentationVerification
             var card = new BiliPresentationCard();
             var handler = Activator.CreateInstance(type, [new ProviderMessageHandlerContext(bot,
                 new PluginConfig { SendCoverImages = scenario != "dynamic-no-card", SendBilibiliLiveReplayClip = scenario == "live-replay" },
-                new GalleryProvider(), services, card)])!;
+                 new GalleryProvider(), services, card) { Module = new MyParser.Provider.BiliBili.BilibiliProviderModule() }])!;
             var source = new MessageEvent { Platform = "qq", InstanceId = "test", Channel = new Channel("group", ChannelType.Group),
                 MessageId = "source", Sender = new User("tester"), Segments = [] };
             await ((Task)type.GetMethod("PresentAsync", BindingFlags.NonPublic | BindingFlags.Instance)!

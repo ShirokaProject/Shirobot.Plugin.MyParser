@@ -40,6 +40,7 @@ public abstract class ProviderMessageHandlerBase(ProviderMessageHandlerContext c
         {
             var result = await NetworkRetry.ExecuteAsync(token => PrimaryProvider.ParseWithResultAsync(text, token),
                 Config.NetworkRetryCount, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             if (result.Media is not { } media)
             {
                 await ReactAsync(message, "9", ReactionPlatformName).ConfigureAwait(false);
@@ -63,6 +64,7 @@ public abstract class ProviderMessageHandlerBase(ProviderMessageHandlerContext c
         }
         catch (Exception ex)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             await ReactAsync(message, "9", ReactionPlatformName).ConfigureAwait(false);
             var failureKind = ex is IProviderClassifiedException classified
                 ? classified.FailureKind

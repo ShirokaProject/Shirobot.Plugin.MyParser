@@ -3,6 +3,7 @@ using ShiroBot.SDK.Abstractions;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser.Parsing;
+using Shirobot.Plugin.MyParser.MessageHandling;
 
 namespace Shirobot.Plugin.MyParser.Services;
 
@@ -19,6 +20,11 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
 
     public async Task<SentMessage> SendSegmentsAsync(MessageEvent message, IReadOnlyList<MessageSegment> segments)
     {
+        if (segments.Count == 0 || segments.OfType<ResourceSegment>().Count() > MediaDeliveryLimits.MaxForwardNodes
+            || segments.OfType<RawSegment>().Any(raw => raw.Payload is QOutgoingForward forward
+                && forward.Messages.Count > MediaDeliveryLimits.MaxForwardNodes))
+            return Rejected("消息为空或媒体数量超过投递上限。");
+
         var outgoing = segments.ToArray();
         try
         {
@@ -46,11 +52,13 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
         catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException
                                    or FormatException or UnauthorizedAccessException)
         {
-            return new SentMessage(string.Empty) { IsSuccess = false, ErrorMessage = ex.Message };
+            return Rejected(ex.Message);
         }
 
         return await SendPreparedSegmentsAsync(message, outgoing).ConfigureAwait(false);
     }
+
+    private static SentMessage Rejected(string error) => new(string.Empty) { IsSuccess = false, ErrorMessage = error };
 
     private async Task<QOutgoingForward> PrepareForwardAsync(QOutgoingForward forward)
     {
@@ -81,6 +89,8 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
             return await context.Message.ReplyAsync(message, segments).ConfigureAwait(false);
         }
 
+        var resources = segments.OfType<ResourceSegment>().Take(2).ToArray();
+        if (resources.Length != 1) return Rejected("QQ Official 每条消息只能发送一个媒体。");
         if (segments.Any(segment => segment is not (ResourceSegment or TextSegment or QuoteSegment
                 or MentionSegment or MentionAllSegment or EmojiSegment)))
         {
@@ -100,35 +110,17 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
             _ => string.Empty,
         }));
 
-        string? lastMessageId = null;
-        var resourceIndex = 0;
-        foreach (var resource in segments.OfType<ResourceSegment>())
+        var resource = resources[0];
+        var (openedStream, response) = await OpenResourceStreamAsync(resource, CancellationToken.None).ConfigureAwait(false);
+        using (response)
         {
-            var mediaType = GetOfficialMediaType(resource);
-            var fileName = GetResourceFileName(resource);
-            var (stream, response) = await OpenResourceStreamAsync(resource, CancellationToken.None).ConfigureAwait(false);
-            try
-            {
-                var officialMessage = QOfficialMessage.Media(
-                    mediaType,
-                    stream,
-                    fileName,
-                    resourceIndex == 0 && !string.IsNullOrWhiteSpace(caption) ? caption : null);
-                lastMessageId = await officialApi.SendAsync(
-                    target,
-                    officialMessage,
-                    new QOfficialMessageReply { MessageId = replyMessageId }).ConfigureAwait(false);
-            }
-            finally
-            {
-                await stream.DisposeAsync().ConfigureAwait(false);
-                response?.Dispose();
-            }
-
-            resourceIndex++;
+            await using var stream = openedStream;
+            var officialMessage = QOfficialMessage.Media(GetOfficialMediaType(resource), stream,
+                GetResourceFileName(resource), string.IsNullOrWhiteSpace(caption) ? null : caption);
+            var messageId = await officialApi.SendAsync(target, officialMessage,
+                new QOfficialMessageReply { MessageId = replyMessageId }).ConfigureAwait(false);
+            return new SentMessage(messageId ?? string.Empty);
         }
-
-        return new SentMessage(lastMessageId ?? string.Empty);
 #else
         return await context.Message.ReplyAsync(message, segments).ConfigureAwait(false);
 #endif

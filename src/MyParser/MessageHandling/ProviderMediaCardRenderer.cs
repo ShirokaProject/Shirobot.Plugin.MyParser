@@ -1,13 +1,12 @@
 using Avalonia.Media.Imaging;
 using ShiroBot.AvaloniaSdk;
 using ShiroBot.SDK.Abstractions;
-using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser.Parsing;
 using Shirobot.Plugin.MyParser.Views;
 
 namespace Shirobot.Plugin.MyParser.MessageHandling;
 
-internal sealed class ProviderMediaCardRenderer(IBotContext context, IProviderHostServices hostServices)
+internal sealed class ProviderMediaCardRenderer(IProviderHostServices hostServices)
 {
     public async Task<string?> RenderAsync(ParsedMedia media, CancellationToken cancellationToken)
     {

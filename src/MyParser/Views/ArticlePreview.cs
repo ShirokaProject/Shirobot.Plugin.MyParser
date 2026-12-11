@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Shirobot.Plugin.MyParser.Parsing;
+using Shirobot.Plugin.MyParser.MessageHandling;
 
 namespace Shirobot.Plugin.MyParser.Views;
 
@@ -20,6 +21,26 @@ internal sealed class ArticlePreview<TArticle> : Panel where TArticle : Control,
         ClipToBounds = true;
         _article.DataContext = null;
         Children.Add(_article);
+    }
+
+    public static IEnumerable<MediaContentBlock> SelectBlocks(ParsedMedia media, bool paginate)
+    {
+        var images = paginate ? MediaDeliveryLimits.MaxPreviewImages * 2 : MediaDeliveryLimits.MaxPreviewImages;
+        var remainingText = 16000;
+        foreach (var block in media.Content
+            .Where(block => block.Attributes.GetValueOrDefault("category") is not ("comment" or "comment_overflow"))
+            .Take(80))
+        {
+            if (block.Kind == MediaContentKind.Image && images-- <= 0) continue;
+            var caption = TextPreviewFormatter.TrimLine(block.Caption ?? string.Empty, 160);
+            var text = block.Text ?? string.Empty;
+            if (text.Length > remainingText)
+                text = text[..(char.IsHighSurrogate(text[remainingText - 1]) ? remainingText - 1 : remainingText)] + "…";
+
+            yield return block with { Text = text, Caption = caption };
+            remainingText -= text.Length;
+            if (remainingText <= 0) yield break;
+        }
     }
 
     public static async Task<IReadOnlyList<string>> RenderAsync(

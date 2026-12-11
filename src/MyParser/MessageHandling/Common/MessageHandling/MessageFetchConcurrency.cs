@@ -7,7 +7,8 @@ internal static class MessageFetchConcurrency
     public static async Task<IReadOnlyList<TResult>> SelectParallelOrderedAsync<TSource, TResult>(
         IEnumerable<TSource> source,
         int maxConcurrency,
-        Func<TSource, Task<TResult>> selector)
+        Func<TSource, Task<TResult>> selector,
+        CancellationToken cancellationToken = default)
     {
         var items = source.ToArray();
         if (items.Length == 0)
@@ -20,10 +21,10 @@ internal static class MessageFetchConcurrency
         using var throttler = new SemaphoreSlim(maxConcurrency);
         var tasks = items.Select(async (item, index) =>
         {
-            await throttler.WaitAsync();
+            await throttler.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                results[index] = await selector(item);
+                results[index] = await selector(item).ConfigureAwait(false);
             }
             finally
             {
@@ -31,7 +32,7 @@ internal static class MessageFetchConcurrency
             }
         });
 
-        await Task.WhenAll(tasks);
+        await Task.WhenAll(tasks).ConfigureAwait(false);
         return results;
     }
 }

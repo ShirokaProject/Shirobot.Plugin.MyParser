@@ -25,6 +25,7 @@ internal sealed class ReplyDownloadSubscriptions : IDisposable
             while (_entries.TryPeek(out var entry) && (entry.ExpiresAt <= now || _entries.Count >= Capacity))
                 _entries.Dequeue().Subscription.Dispose();
             var expiresAt = now.Add(lifetime);
+            var inFlight = 0;
             var reference = new MessageReference(source.InstanceId ?? source.Platform, source.Channel, messageId);
             BotLog.Info($"MyParser 注册回复监听: target={messageId}, instance={source.InstanceId ?? source.Platform}, channel={source.Channel.Type}:{source.Channel.Id}");
             var subscription = messages.SubscribeReply(reference, lifetime, async reply =>
@@ -49,8 +50,16 @@ internal sealed class ReplyDownloadSubscriptions : IDisposable
                         return;
                     }
                 }
-                BotLog.Info($"MyParser 触发回复交互: target={messageId}, reply_id={reply.MessageId}, user={reply.Sender.Id}, text={plainText.Trim()}");
-                await upload(reply).ConfigureAwait(false);
+                if (Interlocked.Exchange(ref inFlight, 1) != 0) return;
+                try
+                {
+                    BotLog.Info($"MyParser 触发回复交互: target={messageId}, reply_id={reply.MessageId}, user={reply.Sender.Id}, text={plainText.Trim()}");
+                    await upload(reply).ConfigureAwait(false);
+                }
+                finally
+                {
+                    Volatile.Write(ref inFlight, 0);
+                }
             }, disposeOnReply: false);
             _entries.Enqueue((expiresAt, subscription));
         }

@@ -195,6 +195,8 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IIncomingMessageP
         }
     }
 
+    int IProviderCommentPaginator.GetCommentPageSize(PluginConfig config) => config.DouyinCommentCount;
+
     public async Task<CommentPageResult?> FetchCommentsPageAsync(
         ParsedMedia media,
         string cursor,
