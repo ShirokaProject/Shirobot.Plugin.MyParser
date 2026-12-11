@@ -6,6 +6,8 @@
 // 抖音原声单卡（真实数据）：dotnet run --project Tests/CardPreview -- --douyin-music [输出目录] [音乐ID] [详情JSON] [封面] [头像]
 // B 站直播头像预览：--bilibili-live [输出目录] [封面] [头像] [头像框]
 // 评论卡页脚预览：--comment-footer [输出目录]
+// 小黑盒文章预览：--heybox-article [输出目录]
+// 小黑盒摘要卡预览：--heybox-cover [输出目录]
 // 默认使用仓库自带的演示图片（src/MyParser/Assets/Demo）。
 using Avalonia;
 using Avalonia.Controls;
@@ -35,7 +37,7 @@ var preview = args.FirstOrDefault(arg => arg is "--bilibili-failure" or "--bilib
     or "--douyin-failure" or "--douyin-content-unavailable" or "--bilibili-login-required" or "--douyin-login-required"
     or "--bilibili-media-delivery" or "--douyin-media-delivery" or "--generic-media-delivery"
     or "--heybox-failure" or "--weixin-channels-failure" or "--douyin-music"
-    or "--bilibili-live" or "--comments" or "--comment-footer" or "--youtube");
+    or "--bilibili-live" or "--comments" or "--comment-footer" or "--youtube" or "--heybox-article" or "--heybox-cover");
 var paths = args.Where(arg => arg != preview).ToArray();
 var output = paths.FirstOrDefault() is { } outputPath
     ? Path.GetFullPath(outputPath)
@@ -195,7 +197,7 @@ ProviderFailureCardViewModel FailureModel(string failurePreview)
     };
 }
 
-if (preview is not null and not ("--comments" or "--youtube"))
+if (preview is not null and not ("--comments" or "--youtube" or "--heybox-article" or "--heybox-cover"))
 {
     var model = FailureModel(preview);
     using (model.Illustration)
@@ -370,6 +372,20 @@ var hbBare = new HeyboxCardViewModel
     Title = "有没有人一起开黑？", Description = "", Topics = [], ImageCountText = "", VideoCountText = "",
     Stats = HeyboxCardViewModel.CreateStats("88", "3", "", "5"),
 };
+if (preview == "--heybox-cover")
+{
+    var textOnly = new HeyboxCardViewModel
+    {
+        Cover = null, Avatar = Avatar(64), AuthorName = "盒友小黑", MetaText = "06-01 · 文章",
+        Title = "周末游戏长文：从开场到结局的体验记录",
+        Description = "整理了最近玩过的作品，也记下了各自最有意思的章节和场景。想找一款适合周末慢慢玩的游戏，可以从这篇开始。",
+        Topics = ["游戏综合区"], ImageCountText = "117", VideoCountText = "",
+        Stats = HeyboxCardViewModel.CreateStats("0", "1571", "3237", "189"),
+    };
+    RenderSingleCard("heybox-cover", () => new HeyboxCard { DataContext = hbFull }, useHostScaling: true);
+    RenderSingleCard("heybox-cover-no-image", () => new HeyboxCard { DataContext = textOnly }, useHostScaling: true);
+    return;
+}
 var hbArticle = new HeyboxArticleDocumentViewModel
 {
     Cover = landscape, Avatar = Avatar(72), AuthorName = "盒友小黑", MetaText = "2026-11-25 20:14 发布",
@@ -390,10 +406,17 @@ var hbArticle = new HeyboxArticleDocumentViewModel
 };
 var hbArticleBare = new HeyboxArticleDocumentViewModel
 {
-    Cover = null, Avatar = null, AuthorName = "路过的盒友", MetaText = "小黑盒文章", Topics = [],
+    Cover = null, Avatar = null, AuthorName = "路过的盒友", MetaText = "", Topics = [],
     Title = "一段没有封面也没有图的短文", Stats = HeyboxCardViewModel.CreateStats("120", "4", "", ""),
     Blocks = [HeyboxArticleBlockViewModel.Paragraph("就一句话。")],
 };
+
+if (preview == "--heybox-article")
+{
+    RenderSingleCard("heybox-article", () => new HeyboxArticleDocument { DataContext = hbArticle }, useHostScaling: true);
+    RenderSingleCard("heybox-article-no-cover", () => new HeyboxArticleDocument { DataContext = hbArticleBare }, useHostScaling: true);
+    return;
+}
 
 var renderer = typeof(BiliArticleDocumentViewModel).Assembly.GetType("MyParser.Provider.BiliBili.BilibiliMediaCardRenderer", true)!;
 MediaCardViewModel Invoke(string method, params object?[] a) =>

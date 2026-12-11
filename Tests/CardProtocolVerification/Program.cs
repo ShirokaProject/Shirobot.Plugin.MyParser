@@ -36,6 +36,27 @@ using var http = new HttpClient();
 try
 {
     using var imageFixture = new CardImageFixture();
+    var heyboxConfig = new PluginConfig { FileProtocol = 1, HttpProxy = imageFixture.Url };
+    using (var lifetime = (IDisposable)Activator.CreateInstance(assembly.GetType("Shirobot.Plugin.MyParser.ProviderHostServices", true)!, [bot, heyboxConfig])!)
+    {
+        var type = assembly.GetType("MyParser.Provider.Heybox.HeyboxMediaCardRenderer", true)!;
+        var card = (IProviderMediaCardRenderer)Activator.CreateInstance(type,
+            [new ProviderCardRenderContext(bot, heyboxConfig, (IProviderHostServices)lifetime)])!;
+        foreach (var inlineImage in new string?[] { null, "thumbnail-unavailable", "article-image" })
+        {
+            var media = new ParsedMedia
+            {
+                ProviderId = "heybox", ProviderName = "小黑盒", MediaId = inlineImage ?? "without-image",
+                Kind = ParsedMediaKind.Article, Title = "文章摘要", CoverUrl = imageFixture.Url + "share-icon",
+                Content = inlineImage is null ? [] : [new() { Kind = MediaContentKind.Image, Url = imageFixture.Url + inlineImage }],
+            };
+            var uri = await card.RenderAsync(media, ProviderCardPurpose.Main);
+            var preview = ((CardRender)renderer).LastModel as MyParser.Provider.Heybox.Views.HeyboxCardViewModel;
+            if (uri is null || preview?.HasCover != (inlineImage == "article-image"))
+                throw new Exception($"Heybox summary with {inlineImage ?? "no image"} returned cover={preview?.HasCover}, requests={imageFixture.Requests}.");
+        }
+    }
+
     foreach (var protocol in new[] { 0, 1, 2 })
     {
         var config = new PluginConfig { FileProtocol = protocol };
@@ -188,6 +209,7 @@ try
         if (probe.SendCount != before) throw new Exception("Notice ignored failure-message switches.");
         Console.WriteLine("Generic notice cards, text fallback and message switches verified.");
     }
+    var requestsBeforeCacheCheck = imageFixture.Requests;
     foreach (var protocol in new[] { 1, 0, 1, 2, 0 })
     {
         using var lifetime = (IDisposable)Activator.CreateInstance(assembly.GetType("Shirobot.Plugin.MyParser.ProviderHostServices", true)!,
@@ -198,7 +220,7 @@ try
         if (mode != (protocol == 0 ? "base64" : protocol == 1 ? "file" : "http")) throw new Exception($"Image cache ignored protocol switch: protocol={protocol}, mode={mode}, requests={imageFixture.Requests}.");
         if (protocol == 1 && (image.LocalPath is null || !File.Exists(image.LocalPath))) throw new Exception("File image was not persisted.");
     }
-    if (imageFixture.Requests != 2) throw new Exception("Image cache did not reuse files across protocol changes.");
+    if (imageFixture.Requests - requestsBeforeCacheCheck != 2) throw new Exception("Image cache did not reuse files across protocol changes.");
 
     using (var lifetime = (IDisposable)Activator.CreateInstance(assembly.GetType("Shirobot.Plugin.MyParser.ProviderHostServices", true)!,
         [bot, new PluginConfig { FileProtocol = 1, HttpProxy = imageFixture.Url, NetworkRetryCount = 2 }])!)

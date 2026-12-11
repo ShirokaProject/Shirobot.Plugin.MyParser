@@ -11,190 +11,171 @@
         <vm:HeyboxArticleDocumentViewModel />
     </Design.DataContext>
 
-    <!-- 阅读排版：正文宽 560；字号 28 标题 / 19–22 小标题 / 16 正文 / 12 说明。配色与小黑盒卡片一致 -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="Page" Color="#FFFFFF" />
-                    <SolidColorBrush x:Key="Placeholder" Color="#EEF1F4" />
-                    <SolidColorBrush x:Key="Divider" Color="#ECEFF2" />
-                    <SolidColorBrush x:Key="TextTitle" Color="#14191E" />
-                    <SolidColorBrush x:Key="TextBody" Color="#2B343E" />
-                    <SolidColorBrush x:Key="TextMeta" Color="#8A94A0" />
-                    <SolidColorBrush x:Key="Accent" Color="#00A3D9" />
-                    <SolidColorBrush x:Key="QuoteBg" Color="#F3F8FB" />
-                    <SolidColorBrush x:Key="TopicBg" Color="#E6F6FC" />
-                    <SolidColorBrush x:Key="TopicText" Color="#0083AF" />
+                    <SolidColorBrush x:Key="Page" Color="#F7F8FA" />
+                    <SolidColorBrush x:Key="Divider" Color="#16101828" />
+                    <SolidColorBrush x:Key="TextTitle" Color="#16181D" />
+                    <SolidColorBrush x:Key="TextBody" Color="#363941" />
+                    <SolidColorBrush x:Key="TextMeta" Color="#5D616B" />
+                    <SolidColorBrush x:Key="Glass" Color="#BFFFFFFF" />
+                    <SolidColorBrush x:Key="Badge" Color="#263443" />
+                    <SolidColorBrush x:Key="CoverShade" Color="Transparent" />
+                    <LinearGradientBrush x:Key="HeaderVeil" StartPoint="0%,0%" EndPoint="0%,100%">
+                        <GradientStop Color="#30F7F8FA" Offset="0" />
+                        <GradientStop Color="#A8F7F8FA" Offset="0.62" />
+                        <GradientStop Color="#FFF7F8FA" Offset="1" />
+                    </LinearGradientBrush>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="Page" Color="#24282F" />
-                    <SolidColorBrush x:Key="Placeholder" Color="#2F343C" />
-                    <SolidColorBrush x:Key="Divider" Color="#343941" />
-                    <SolidColorBrush x:Key="TextTitle" Color="#F2F5F7" />
-                    <SolidColorBrush x:Key="TextBody" Color="#D3DAE1" />
-                    <SolidColorBrush x:Key="TextMeta" Color="#97A2AE" />
-                    <SolidColorBrush x:Key="Accent" Color="#2FC6F0" />
-                    <SolidColorBrush x:Key="QuoteBg" Color="#2B3038" />
-                    <SolidColorBrush x:Key="TopicBg" Color="#1E3A45" />
-                    <SolidColorBrush x:Key="TopicText" Color="#6FD8F5" />
+                    <SolidColorBrush x:Key="Page" Color="#1D1D1D" />
+                    <SolidColorBrush x:Key="Divider" Color="#28D0D0D0" />
+                    <SolidColorBrush x:Key="TextTitle" Color="#F0F0F0" />
+                    <SolidColorBrush x:Key="TextBody" Color="#DADADA" />
+                    <SolidColorBrush x:Key="TextMeta" Color="#B4B4B4" />
+                    <SolidColorBrush x:Key="Glass" Color="#C4323232" />
+                    <SolidColorBrush x:Key="Badge" Color="#474747" />
+                    <SolidColorBrush x:Key="CoverShade" Color="#33181818" />
+                    <LinearGradientBrush x:Key="HeaderVeil" StartPoint="0%,0%" EndPoint="0%,100%">
+                        <GradientStop Color="#60282828" Offset="0" />
+                        <GradientStop Color="#D0242424" Offset="0.62" />
+                        <GradientStop Color="#FF1D1D1D" Offset="1" />
+                    </LinearGradientBrush>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
     </UserControl.Resources>
 
-    <Border CornerRadius="6" ClipToBounds="True" Background="{DynamicResource Page}">
+    <UserControl.Styles>
+        <Style Selector="TextBlock.articleText">
+            <Setter Property="Foreground" Value="{DynamicResource TextBody}" />
+            <Setter Property="LineHeight" Value="28" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.articleText.heading">
+            <Setter Property="Foreground" Value="{DynamicResource TextTitle}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,6,0,0" />
+        </Style>
+        <Style Selector="TextBlock.articleText.quote">
+            <Setter Property="Foreground" Value="{DynamicResource TextMeta}" />
+            <Setter Property="Margin" Value="16,0,0,0" />
+        </Style>
+    </UserControl.Styles>
+
+    <Border CornerRadius="8" ClipToBounds="True" Background="{DynamicResource Page}">
         <StackPanel>
-            <!-- ===== 封面横幅 ===== -->
-            <Border Height="240" ClipToBounds="True" Background="{DynamicResource Placeholder}" IsVisible="{Binding HasCover}">
-                <Image Source="{Binding Cover}" Stretch="UniformToFill" />
-            </Border>
+            <Grid ClipToBounds="True">
+                <!-- 封面只为标题区取色，正文保持纯色。 -->
+                <Border IsVisible="{Binding HasCover}" Margin="-40">
+                    <Border.Background>
+                        <ImageBrush Source="{Binding Cover}" Stretch="UniformToFill" />
+                    </Border.Background>
+                    <Border.Effect>
+                        <BlurEffect Radius="42" />
+                    </Border.Effect>
+                </Border>
+                <Border Background="{DynamicResource HeaderVeil}" IsVisible="{Binding HasCover}" />
 
-            <StackPanel Margin="40,28,40,0" Spacing="16">
-                <!-- 平台与类型 -->
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <Border Width="20" Height="20" CornerRadius="5" Background="{DynamicResource Accent}">
-                        <Viewbox Width="13" Height="13">
-                            <Canvas Width="24" Height="24">
-                                <Path Data="{Binding BrandIcon, Converter={x:Static cr:MediaCardGeometryConverter.Instance}}" Fill="White" />
-                            </Canvas>
-                        </Viewbox>
-                    </Border>
-                    <TextBlock Text="{Binding BrandName}" Foreground="{DynamicResource TextBody}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    <TextBlock Text="·" Foreground="{DynamicResource TextMeta}" FontSize="13" VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding KindText}" Foreground="{DynamicResource TextMeta}" FontSize="13" VerticalAlignment="Center" />
-                </StackPanel>
+                <StackPanel>
+                    <Grid Height="200" ClipToBounds="True" IsVisible="{Binding HasCover}">
+                        <Grid.OpacityMask>
+                            <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                                <GradientStop Color="#FFFFFFFF" Offset="0.40" />
+                                <GradientStop Color="#00FFFFFF" Offset="1" />
+                            </LinearGradientBrush>
+                        </Grid.OpacityMask>
+                        <Image Source="{Binding Cover}" Stretch="UniformToFill" />
+                        <Border Background="{DynamicResource CoverShade}" />
+                    </Grid>
 
-                <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextTitle}" FontSize="28" FontWeight="Bold"
-                           LineHeight="38" TextWrapping="Wrap" />
-
-                <!-- 作者 -->
-                <Grid ColumnDefinitions="Auto,*">
-                    <Border Width="36" Height="36" CornerRadius="18" ClipToBounds="True" Background="{DynamicResource Placeholder}">
-                        <Panel>
-                            <Image Source="{Binding Avatar}" Stretch="UniformToFill" IsVisible="{Binding HasAvatar}" />
-                            <TextBlock Text="{Binding AvatarInitial}" IsVisible="{Binding HasNoAvatar}" Foreground="{DynamicResource TextMeta}"
-                                       FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Panel>
-                    </Border>
-                    <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
-                        <TextBlock Text="{Binding AuthorName}" Foreground="{DynamicResource TextTitle}" FontSize="14" FontWeight="SemiBold" />
-                        <TextBlock Text="{Binding MetaText}" Foreground="{DynamicResource TextMeta}" FontSize="12" />
-                    </StackPanel>
-                </Grid>
-
-                <!-- 话题 -->
-                <ItemsControl ItemsSource="{Binding Topics}" IsVisible="{Binding HasTopics}" Margin="0,0,0,-6">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <WrapPanel />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="x:String">
-                            <Border Background="{DynamicResource TopicBg}" CornerRadius="4" Padding="9,3" Margin="0,0,6,6">
-                                <TextBlock Text="{Binding StringFormat='#{0}'}" Foreground="{DynamicResource TopicText}" FontSize="12" FontWeight="Medium" />
+                    <StackPanel Margin="40,22,40,20" Spacing="12">
+                        <Border HorizontalAlignment="Left" CornerRadius="14" Padding="4,3,10,3" Background="{DynamicResource Glass}">
+                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                <Border Width="23" Height="23" CornerRadius="12" Background="{DynamicResource Badge}">
+                                    <Viewbox Width="19" Height="19">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{Binding Source={x:Static vm:HeyboxIcons.Brand}, Converter={x:Static cr:MediaCardGeometryConverter.Instance}}" Fill="White" />
+                                        </Canvas>
+                                    </Viewbox>
+                                </Border>
+                                <TextBlock Text="小黑盒 · 文章" Foreground="{DynamicResource TextTitle}" FontSize="12"
+                                           FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextTitle}" FontSize="28" FontWeight="Bold"
+                                   LineHeight="38" TextWrapping="Wrap" />
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
+                            <Border Width="32" Height="32" CornerRadius="16" ClipToBounds="True" Background="{DynamicResource Glass}">
+                                <Panel>
+                                    <Image Source="{Binding Avatar}" Stretch="UniformToFill" />
+                                    <TextBlock Text="{Binding AvatarInitial}" IsVisible="{Binding HasNoAvatar}" Foreground="{DynamicResource TextMeta}"
+                                               FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Panel>
                             </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding AuthorName}" Foreground="{DynamicResource TextTitle}" FontSize="14"
+                                           FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding MetaText}" IsVisible="{Binding HasMetaText}"
+                                           Foreground="{DynamicResource TextMeta}" FontSize="12" />
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Text="{Binding TopicText}" IsVisible="{Binding HasTopics}" Foreground="{DynamicResource TextMeta}"
+                                   FontSize="12" TextWrapping="Wrap" />
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
 
-                <Border Height="1" Background="{DynamicResource Divider}" />
-
-                <!-- ===== 正文 ===== -->
-                <ItemsControl ItemsSource="{Binding Blocks}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <StackPanel Spacing="14" />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:HeyboxArticleBlockViewModel">
-                            <Panel>
-                                <TextBlock IsVisible="{Binding IsParagraph}" Text="{Binding Text}" Foreground="{DynamicResource TextBody}"
-                                           FontSize="16" LineHeight="28" TextWrapping="Wrap" />
-
-                                <!-- 小标题：左侧短色条 -->
-                                <Grid IsVisible="{Binding IsHeading}" ColumnDefinitions="Auto,*" Margin="0,6,0,0">
-                                    <Border Width="4" CornerRadius="2" Background="{DynamicResource Accent}" Margin="0,4,10,4" />
-                                    <TextBlock Grid.Column="1" Text="{Binding Text}" Foreground="{DynamicResource TextTitle}"
-                                               FontSize="{Binding HeadingSize}" FontWeight="Bold" LineHeight="30" TextWrapping="Wrap" />
-                                </Grid>
-
-                                <!-- 引用 -->
-                                <Border IsVisible="{Binding IsQuote}" Background="{DynamicResource QuoteBg}" CornerRadius="4"
-                                        BorderBrush="{DynamicResource Accent}" BorderThickness="3,0,0,0" Padding="14,10">
-                                    <TextBlock Text="{Binding Text}" Foreground="{DynamicResource TextBody}" FontSize="15" LineHeight="25"
-                                               TextWrapping="Wrap" />
-                                </Border>
-
-                                <!-- 图片 -->
-                                <StackPanel IsVisible="{Binding IsImage}" Spacing="6">
-                                    <Border CornerRadius="4" ClipToBounds="True" Width="{Binding ImageWidth}" Height="{Binding ImageHeight}"
-                                            HorizontalAlignment="Center" Background="{DynamicResource Placeholder}">
-                                        <Panel>
-                                            <!-- 竖图：同一张图模糊放大铺满背景，再压一层暗色，原图完整居中 -->
-                                            <Image Source="{Binding Image}" Stretch="UniformToFill" IsVisible="{Binding HasBackdrop}" Margin="-24">
-                                                <Image.Effect>
-                                                    <BlurEffect Radius="70" />
-                                                </Image.Effect>
-                                            </Image>
-                                            <Border Background="#4D000000" IsVisible="{Binding HasBackdrop}" />
-                                            <Image Source="{Binding Image}" Stretch="Uniform" />
-                                        </Panel>
-                                    </Border>
-                                    <TextBlock IsVisible="{Binding HasCaption}" Text="{Binding Caption}" Foreground="{DynamicResource TextMeta}"
-                                               FontSize="12" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
-                                </StackPanel>
-
-                                <!-- 视频：不能内嵌播放，给出链接 -->
-                                <Border IsVisible="{Binding IsVideo}" Background="{DynamicResource QuoteBg}" CornerRadius="4" Padding="12,10">
-                                    <Grid ColumnDefinitions="Auto,*">
-                                        <Viewbox Width="20" Height="20" VerticalAlignment="Center">
-                                            <Canvas Width="24" Height="24">
-                                                <Path Data="{Binding Source={x:Static vm:HeyboxIcons.Videos}, Converter={x:Static cr:MediaCardGeometryConverter.Instance}}"
-                                                      Fill="{DynamicResource Accent}" />
-                                            </Canvas>
-                                        </Viewbox>
-                                        <StackPanel Grid.Column="1" Margin="10,0,0,0" Spacing="1">
-                                            <TextBlock Text="视频" Foreground="{DynamicResource TextTitle}" FontSize="13" FontWeight="SemiBold" />
-                                            <TextBlock Text="{Binding Text}" Foreground="{DynamicResource TextMeta}" FontSize="11"
-                                                       TextTrimming="CharacterEllipsis" />
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-                            </Panel>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </StackPanel>
-
-            <!-- ===== 互动与底部 ===== -->
-            <Border Height="1" Background="{DynamicResource Divider}" Margin="40,24,40,0" />
-            <ItemsControl ItemsSource="{Binding Stats}" IsVisible="{Binding HasStats}" Margin="40,14,40,0">
+            <Border Height="1" Background="{DynamicResource Divider}" Margin="40,0" />
+            <ItemsControl ItemsSource="{Binding Blocks}" Margin="40,18,40,0">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <UniformGrid Rows="1" />
+                        <StackPanel Spacing="14" />
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:HeyboxStat">
-                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                            <Viewbox Width="17" Height="17" VerticalAlignment="Center">
-                                <Canvas Width="24" Height="24">
-                                    <Path Data="{Binding Icon, Converter={x:Static cr:MediaCardGeometryConverter.Instance}}" Fill="{DynamicResource TextMeta}" />
-                                </Canvas>
-                            </Viewbox>
-                            <TextBlock Text="{Binding Text}" Foreground="{DynamicResource TextBody}" FontSize="14" VerticalAlignment="Center" />
-                        </StackPanel>
+                    <DataTemplate x:DataType="vm:HeyboxArticleBlockViewModel">
+                        <Panel>
+                            <TextBlock IsVisible="{Binding IsText}" Classes="articleText"
+                                       Classes.heading="{Binding IsHeading}" Classes.quote="{Binding IsQuote}"
+                                       Text="{Binding Text}" FontSize="{Binding TextSize}" />
+                            <StackPanel IsVisible="{Binding IsImage}" Spacing="6">
+                                <Border CornerRadius="6" ClipToBounds="True" HorizontalAlignment="Center">
+                                    <Image Source="{Binding Image}" MaxHeight="520" Stretch="Uniform" />
+                                </Border>
+                                <TextBlock IsVisible="{Binding HasCaption}" Text="{Binding Caption}" Foreground="{DynamicResource TextMeta}"
+                                           FontSize="12" TextAlignment="Center" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <TextBlock IsVisible="{Binding IsVideo}" Text="{Binding Text, StringFormat='视频 · {0}'}"
+                                       Foreground="{DynamicResource TextMeta}" FontSize="13" TextTrimming="CharacterEllipsis" />
+                        </Panel>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <Grid ColumnDefinitions="Auto,*" Margin="40,16,40,20">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <Border Width="6" Height="6" CornerRadius="3" Background="{DynamicResource Accent}" VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding FooterText}" Foreground="{DynamicResource TextMeta}" FontSize="12" VerticalAlignment="Center" />
-                </StackPanel>
+
+            <Border Height="1" Background="{DynamicResource Divider}" Margin="40,24,40,0" />
+            <Grid ColumnDefinitions="*,Auto" Margin="40,12,40,16">
+                <ItemsControl ItemsSource="{Binding Stats}" IsVisible="{Binding HasStats}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" Spacing="16" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:HeyboxStat">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <Viewbox Width="15" Height="15" VerticalAlignment="Center">
+                                    <Canvas Width="24" Height="24">
+                                        <Path Data="{Binding Icon, Converter={x:Static cr:MediaCardGeometryConverter.Instance}}" Fill="{DynamicResource TextMeta}" />
+                                    </Canvas>
+                                </Viewbox>
+                                <TextBlock Text="{Binding Text}" Foreground="{DynamicResource TextMeta}" FontSize="12" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
                 <cr:CardBrandMark Grid.Column="1" TextSize="10" VerticalAlignment="Center"
                                   TextElement.Foreground="{DynamicResource TextMeta}" />
             </Grid>

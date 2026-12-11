@@ -19,13 +19,24 @@ internal sealed class HeyboxMediaCardRenderer(ProviderCardRenderContext context)
         Bitmap? avatar = null;
         try
         {
-            if (!string.IsNullOrWhiteSpace(media.CoverUrl))
+            // 文章的分享缩略图可能是通用文档图标。摘要封面只使用文章正文图。
+            var coverUrl = media.Kind == ParsedMediaKind.Article
+                ? media.Content.FirstOrDefault(block => block.Kind == MediaContentKind.Image && !string.IsNullOrWhiteSpace(block.Url))?.Url
+                : media.CoverUrl;
+            if (!string.IsNullOrWhiteSpace(coverUrl))
             {
-                var image = await context.HostServices.BuildProviderImageAsync(new ProviderImageBuildRequest(
-                    media.ProviderName, media.CoverUrl, media.SourceUrl, $"heybox_{media.MediaId}_cover", PersistLocalFile: true), cancellationToken).ConfigureAwait(false);
-                cover = !string.IsNullOrWhiteSpace(image.LocalPath)
-                    ? context.HostServices.DecodeImageFileForRender(image.LocalPath)
-                    : context.HostServices.DecodeBase64ImageForRender(image.Uri);
+                try
+                {
+                    var image = await context.HostServices.BuildProviderImageAsync(new ProviderImageBuildRequest(
+                        media.ProviderName, coverUrl, media.SourceUrl, $"heybox_{media.MediaId}_cover", PersistLocalFile: true), cancellationToken).ConfigureAwait(false);
+                    cover = !string.IsNullOrWhiteSpace(image.LocalPath)
+                        ? context.HostServices.DecodeImageFileForRender(image.LocalPath)
+                        : context.HostServices.DecodeBase64ImageForRender(image.Uri);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // 图片不可用时仍显示摘要。
+                }
             }
 
             if (Value(media, "author_avatar_url") is { Length: > 0 } avatarUrl)
@@ -145,7 +156,7 @@ internal sealed class HeyboxMediaCardRenderer(ProviderCardRenderContext context)
                 AuthorName = card.AuthorName,
                 MetaText = DateTimeOffset.TryParse(Value(media, "publish_time"), out var time)
                     ? time.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture) + " 发布"
-                    : "小黑盒文章",
+                    : string.Empty,
                 Topics = card.Topics,
                 Stats = card.Stats,
                 Blocks = (await blocksTask.ConfigureAwait(false)).OfType<HeyboxArticleBlockViewModel>().ToArray(),

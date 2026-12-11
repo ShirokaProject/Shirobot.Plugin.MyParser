@@ -28,8 +28,10 @@ public sealed class HeyboxArticleDocumentViewModel
     public string Title { get; init; } = "《黑神话：悟空》全收集路线整理：每一章的隐藏 Boss 与珍玩位置";
     public string AuthorName { get; init; } = "盒友小黑";
     public string MetaText { get; init; } = "2026-11-25 发布";
+    public bool HasMetaText => !string.IsNullOrWhiteSpace(MetaText);
     public IReadOnlyList<string> Topics { get; init; } = ["黑神话悟空", "攻略"];
     public bool HasTopics => Topics.Count > 0;
+    public string TopicText => string.Join("  ", Topics.Select(topic => "#" + topic.TrimStart('#')));
 
     public IReadOnlyList<HeyboxStat> Stats { get; init; } =
     [
@@ -75,6 +77,8 @@ public sealed class HeyboxArticleBlockViewModel
     public bool IsParagraph => Kind == HeyboxArticleBlockKind.Paragraph;
     public bool IsHeading => Kind == HeyboxArticleBlockKind.Heading;
     public bool IsQuote => Kind == HeyboxArticleBlockKind.Quote;
+    public bool IsText => IsParagraph || IsHeading || IsQuote;
+    public double TextSize => IsHeading ? HeadingSize : 16;
     public bool IsImage => Kind == HeyboxArticleBlockKind.Image && Image is not null;
     public bool IsVideo => Kind == HeyboxArticleBlockKind.Video;
     public bool HasCaption => IsImage && !string.IsNullOrWhiteSpace(Caption);
