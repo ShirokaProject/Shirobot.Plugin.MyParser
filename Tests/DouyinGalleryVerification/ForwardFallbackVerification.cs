@@ -21,12 +21,8 @@ internal static class ForwardFallbackVerification
         (level, host, messages) = await SendAsync("telegram", album, images: 12, replyOnDemand: false);
         Check(level == "Nothing" && host.Segments.Count == 0, "An oversized album was split into multiple messages.");
 
-        // 3. 只能一条一张图：发一张长图。
-        (level, host, messages) = await SendAsync("discord", new MessageCapabilities { NativeFeatures = MessageFeatures.Image, MaxMediaSegments = 1 }, images: 3, longImage: true);
-        Check(level == "LongImage" && host.ImagesSent == 1 && host.Segments.Count == 0 && messages.Subscriptions.Count == 0, "Single-media platform did not get one long image.");
-
         // 原图回复也必须整组发送。
-        (level, host, messages) = await SendAsync("discord", new MessageCapabilities { NativeFeatures = MessageFeatures.Image, MaxMediaSegments = 1 }, images: 3, longImage: false);
+        (level, host, messages) = await SendAsync("discord", new MessageCapabilities { NativeFeatures = MessageFeatures.Image, MaxMediaSegments = 1 }, images: 3);
         Check(level == "OnReply" && host.Segments.Count == 1 && host.Segments[0][0] is TextSegment && messages.Subscriptions.Count == 1,
             "Missing long image did not fall back to reply-on-demand.");
         await messages.Subscriptions[0](Reply("好看"));
@@ -38,7 +34,7 @@ internal static class ForwardFallbackVerification
         Check(host.Segments.Count == 3 && host.Segments[^1].OfType<ImageSegment>().Count() == 3,
             "The originals did not use a single album after the adapter advertised support.");
 
-        (level, host, messages) = await SendAsync("discord", new MessageCapabilities { NativeFeatures = MessageFeatures.Image, MaxMediaSegments = 1 }, images: 3, longImage: false, replyOnDemand: false);
+        (level, host, messages) = await SendAsync("discord", new MessageCapabilities { NativeFeatures = MessageFeatures.Image, MaxMediaSegments = 1 }, images: 3, replyOnDemand: false);
         Check(level == "Nothing" && host.Segments.Count == 0 && messages.Subscriptions.Count == 0,
             "A failed gallery fell back to separate sends.");
 
@@ -71,7 +67,7 @@ internal static class ForwardFallbackVerification
         try
         {
             await (Task)senderType.GetMethod("SendArticleImagesAsync")!.Invoke(sender,
-                [Message("qq"), (Func<bool, CancellationToken, Task<IReadOnlyList<string>>>)RenderAsync, "文章", "id", CancellationToken.None])!;
+                [Message("qq"), (Func<bool, CancellationToken, Task<IReadOnlyList<string>>>)RenderAsync, "文章", "id", CancellationToken.None, false])!;
             Check(!unconfirmed, "An unconfirmed forward was reported as delivered.");
         }
         catch (Exception ex) when (unconfirmed && ex is IProviderClassifiedException { FailureKind: ProviderFailureKind.MediaDelivery })
@@ -95,7 +91,7 @@ internal static class ForwardFallbackVerification
     }
 
     private static async Task<(string Level, FallbackHost Host, FallbackMessages Messages)> SendAsync(
-        string platform, MessageCapabilities capabilities, int images, bool longImage = false, bool replyOnDemand = true)
+        string platform, MessageCapabilities capabilities, int images, bool replyOnDemand = true)
     {
         var host = DispatchProxy.Create<IProviderHostServices, FallbackHost>();
         var messages = DispatchProxy.Create<IMessageContext, FallbackMessages>();
@@ -111,10 +107,6 @@ internal static class ForwardFallbackVerification
             nodes.SetValue(Activator.CreateInstance(nodeType, ["u", "作者", (IReadOnlyList<MessageSegment>)[new ImageSegment($"base64://{i}")]]), i + 1);
         var packageType = Plugin.GetType("Shirobot.Plugin.MyParser.MessageHandling.ForwardPackage", true)!;
         var package = Activator.CreateInstance(packageType, [nodes, "测试"])!;
-        if (longImage)
-            packageType.GetProperty("RenderLongImagesAsync")!.SetValue(package,
-                new Func<bool, CancellationToken, Task<IReadOnlyList<string>>>((_, _) =>
-                    Task.FromResult<IReadOnlyList<string>>(["base64://long"])));
         packageType.GetProperty("ReplyOnDemand")!.SetValue(package, replyOnDemand);
         var task = (Task)senderType.GetMethod("SendAsync")!.Invoke(sender, [Message(platform), package, CancellationToken.None])!;
         await task;

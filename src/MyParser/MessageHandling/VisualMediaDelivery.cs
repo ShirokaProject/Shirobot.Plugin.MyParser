@@ -20,13 +20,16 @@ internal sealed class VisualMediaDelivery(ProviderMessageHandlerContext context,
     {
         if (!delivery.Config.IsCoverEnabled(media.ProviderId) || presentation.CoverMode == CoverMode.Skip)
             return null;
-        if (presentation.ForwardArticleTitle is not null && ForwardSender.UseArticlePreview(message, media.Content))
+        var isForwardedArticle = presentation.ForwardArticleTitle is not null;
+        if (isForwardedArticle && !ForwardSender.CanForwardArticleContent(message, media.Content)
+            && !ForwardSender.CanForwardArticlePages(message))
             return null;
         if (string.IsNullOrWhiteSpace(media.CoverUrl) && media.Kind != ParsedMediaKind.Live
             && presentation.CoverMode != CoverMode.RenderWithoutImage)
             return null;
 
-        var purpose = media.Kind == ParsedMediaKind.Article && !presentation.UseMainCard ? ProviderCardPurpose.Article : ProviderCardPurpose.Main;
+        var purpose = media.Kind == ParsedMediaKind.Article && !isForwardedArticle && !presentation.UseMainCard
+            ? ProviderCardPurpose.Article : ProviderCardPurpose.Main;
         if (purpose == ProviderCardPurpose.Article && context.CardRenderer is IArticleCardRenderer article)
         {
             return await ForwardSender.SendArticleImagesAsync(message, RenderPagesAsync, media.Title, media.MediaId, cancellationToken)
@@ -83,13 +86,9 @@ internal sealed class VisualMediaDelivery(ProviderMessageHandlerContext context,
     {
         if (media.Content.Count == 0) return false;
 
-        if (ForwardSender.UseArticlePreview(message, media.Content))
-        {
-            var id = await ForwardSender.SendArticleImagesAsync(message, RenderArticleAsync, media.Title ?? defaultArticleTitle,
-                media.MediaId, cancellationToken).ConfigureAwait(false);
-            if (id is null) throw MediaDeliveryFailure.Image();
-            return true;
-        }
+        var title = string.IsNullOrWhiteSpace(media.Title) ? defaultArticleTitle : TextPreviewFormatter.TrimLine(media.Title, 48);
+        if (!ForwardSender.CanForwardArticleContent(message, media.Content))
+            return await SendPreviewAsync(forwardSinglePage: true).ConfigureAwait(false);
 
         using var gate = new SemaphoreSlim(4);
         var nodes = await Task.WhenAll(media.Content.Select(async (block, index) =>
@@ -132,18 +131,22 @@ internal sealed class VisualMediaDelivery(ProviderMessageHandlerContext context,
         var content = nodes.Where(node => node.Segments.Count > 0).ToArray();
         if (content.Length == 0) return false;
         cancellationToken.ThrowIfCancellationRequested();
-        var title = string.IsNullOrWhiteSpace(media.Title) ? defaultArticleTitle : TextPreviewFormatter.TrimLine(media.Title, 48);
         var preview = media.Content.Where(block => !string.IsNullOrWhiteSpace(block.Text)).Take(3)
             .Select(block => TextPreviewFormatter.TrimLine(block.Text!, 48)).ToArray();
-        // 不支持合并转发、也不能一条发多图的平台，第 3 级用文章长图（含正文排版），比通用长图好看。
-        var level = await ForwardSender.SendAsync(message, new ForwardPackage(content, title)
+        var forwarded = await ForwardSender.TrySendForwardAsync(message, new ForwardPackage(content, title)
         {
             Preview = preview, Summary = $"共 {content.Length} 条", Prompt = defaultArticleTitle,
             ProviderId = media.ProviderId, MediaId = media.MediaId,
-            RenderLongImagesAsync = RenderArticleAsync,
-        }, cancellationToken).ConfigureAwait(false);
-        if (level == ForwardDeliveryLevel.Nothing) throw MediaDeliveryFailure.Image();
-        return true;
+        }).ConfigureAwait(false);
+        return forwarded is not null || await SendPreviewAsync().ConfigureAwait(false);
+
+        async Task<bool> SendPreviewAsync(bool forwardSinglePage = false)
+        {
+            var id = await ForwardSender.SendArticleImagesAsync(message, RenderArticleAsync, title,
+                media.MediaId, cancellationToken, forwardSinglePage).ConfigureAwait(false);
+            if (id is null) throw MediaDeliveryFailure.Image();
+            return true;
+        }
 
         async Task<IReadOnlyList<string>> RenderArticleAsync(bool paginate, CancellationToken token)
         {

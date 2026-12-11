@@ -129,7 +129,7 @@ public sealed partial class HeyboxParser(PluginConfig config) : IDisposable
                 && string.Equals(status.GetString(), "show_captcha", StringComparison.OrdinalIgnoreCase))
             {
                 global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser 小黑盒帖子 API 返回验证码/风控: link_id={aggregate.LinkId}");
-                throw new HeyboxParseException("小黑盒返回验证码/风控，暂时无法自动解析该帖子。");
+                throw new HeyboxParseException("小黑盒返回验证码/风控，请在 Cookie 管理页更新能正常打开网页的浏览器 Cookie（需包含 x_xhh_tokenid）后重试。");
             }
 
             aggregate.SourceKind = "api";
@@ -158,7 +158,8 @@ public sealed partial class HeyboxParser(PluginConfig config) : IDisposable
             ["app"] = "heybox",
             ["client_type"] = "web",
             ["version"] = "999.0.4",
-            ["web_version"] = "2.5",
+            ["web_version"] = "3.0",
+            ["x_client_version"] = string.Empty,
             ["x_client_type"] = "web",
             ["x_app"] = "heybox_website",
             ["heybox_id"] = string.Empty,
@@ -185,15 +186,36 @@ public sealed partial class HeyboxParser(PluginConfig config) : IDisposable
         // Real web requests include h_src even when it is empty for plain /app/bbs/link/{id}?htk=... URLs.
         parameters.TryAdd("h_src", string.Empty);
 
-        foreach (var item in HeyboxWebSignature("/bbs/app/link/tree"))
+        const string path = "/bbs/app/link/tree/";
+        var signature = HeyboxWebSignature(path);
+        foreach (var item in signature)
         {
             parameters[item.Key] = item.Value;
         }
+        parameters["_rnd"] = BuildWebRnd16(signature["_time"], signature["nonce"], path);
 
         var query = string.Join("&", parameters
             .Where(i => i.Value is not null)
             .Select(i => Uri.EscapeDataString(i.Key) + "=" + Uri.EscapeDataString(i.Value ?? string.Empty)));
         return new Uri(ApiLinkTree + "?" + query);
+    }
+
+    // Matches the website's RND16 request signer. The timestamp, nonce and
+    // normalized path must be identical to those used by the hkey signature.
+    private static string BuildWebRnd16(string timestamp, string nonce, string path)
+    {
+        var key = Convert.FromBase64String("HFFSTsqmvG3uGxPNXDQW+1VARfqgG4nT6LS1PX7F8NQ=");
+        var iv = RandomNumberGenerator.GetBytes(12);
+        var plaintext = JsonSerializer.SerializeToUtf8Bytes(new[] { timestamp, nonce, path });
+        var ciphertext = new byte[plaintext.Length];
+        var tag = new byte[16];
+        using var aes = new AesGcm(key, tag.Length);
+        aes.Encrypt(iv, plaintext, ciphertext, tag, Encoding.UTF8.GetBytes("heybox-rnd:v16"));
+        var payload = new byte[iv.Length + ciphertext.Length + tag.Length];
+        iv.CopyTo(payload, 0);
+        ciphertext.CopyTo(payload, iv.Length);
+        tag.CopyTo(payload, iv.Length + ciphertext.Length);
+        return "16:" + Convert.ToBase64String(payload).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
 
     internal static string BuildAccountInfoUrl(string cookie)
@@ -297,19 +319,22 @@ public sealed partial class HeyboxParser(PluginConfig config) : IDisposable
             MergeJsonObject(aggregate, primary.Value, allowBodyText: true);
         }
 
-        WalkJson(root, element =>
+        // Only body media belongs to the post. Walking the entire response also
+        // collects avatars, topic art, badges and unrelated recommendations.
+        var body = primary ?? root;
+        if (body.ValueKind != JsonValueKind.Object)
+            return;
+        foreach (var key in new[] { "images", "image_list", "imgs", "pics", "videos", "video", "video_info", "content" })
         {
-            switch (element.ValueKind)
+            if (!body.TryGetProperty(key, out var media))
+                continue;
+            WalkJson(media, element =>
             {
-                case JsonValueKind.Object:
-                    MergeJsonObject(aggregate, element, allowBodyText: false);
-                    break;
-                case JsonValueKind.String:
+                if (element.ValueKind == JsonValueKind.String)
+                {
                     var value = element.GetString();
                     if (string.IsNullOrWhiteSpace(value))
-                    {
-                        break;
-                    }
+                        return;
 
                     foreach (Match match in VideoUrlRegex().Matches(value))
                     {
@@ -320,9 +345,9 @@ public sealed partial class HeyboxParser(PluginConfig config) : IDisposable
                     {
                         aggregate.AddImage(match.Value);
                     }
-                    break;
-            }
-        });
+                }
+            });
+        }
     }
 
     private static JsonElement? FindPrimaryContainer(JsonElement root)
@@ -358,15 +383,16 @@ public sealed partial class HeyboxParser(PluginConfig config) : IDisposable
     private static void MergeJsonObject(HeyboxAggregate aggregate, JsonElement item, bool allowBodyText)
     {
         aggregate.SetTitle(GetFirstString(item, "title", "share_title", "link_title", "post_title"));
-        aggregate.SetDescription(GetFirstString(item, allowBodyText
-            ? ["description", "desc", "summary", "brief", "share_desc", "content", "text"]
-            : ["description", "desc", "summary", "brief", "share_desc"]));
+        // text is often a serialized block array, not a human-readable summary.
+        aggregate.SetDescription(GetFirstString(item, "description", "desc", "summary", "brief", "share_desc"));
         aggregate.AuthorName ??= GetFirstString(item, "username", "nickname", "author_name", "user_name");
         aggregate.AuthorId ??= GetFirstString(item, "userid", "user_id", "author_id");
         aggregate.AuthorAvatarUrl ??= GetFirstString(item, "avatar", "avartar", "avatar_url", "face");
         aggregate.CoverUrl ??= GetFirstString(item, "thumb", "cover", "cover_url", "image", "img", "share_img", "share_image");
         aggregate.ShareUrl ??= GetFirstString(item, "share_url", "url", "link_url");
-        aggregate.ViewCount ??= GetFirstLong(item, "click", "view", "view_count", "read_count");
+        var views = GetFirstLong(item, "view_count", "read_count", "view", "click");
+        // The web API uses click=0 when it does not expose a view count.
+        aggregate.ViewCount ??= views is > 0 ? views : null;
         aggregate.LikeCount ??= GetFirstLong(item, "link_award_num", "like", "like_count", "award_num", "up");
         aggregate.CommentCount ??= GetFirstLong(item, "comment_num", "comment", "comment_count");
         aggregate.FavoriteCount ??= GetFirstLong(item, "favour_count", "favorite", "favorite_count", "fav_count");
@@ -391,11 +417,6 @@ public sealed partial class HeyboxParser(PluginConfig config) : IDisposable
             {
                 aggregate.AddTopic(GetFirstString(topic, "name", "topic_name"));
             }
-        }
-
-        if (!string.IsNullOrWhiteSpace(aggregate.CoverUrl))
-        {
-            aggregate.AddImage(aggregate.CoverUrl!);
         }
 
         if (allowBodyText)

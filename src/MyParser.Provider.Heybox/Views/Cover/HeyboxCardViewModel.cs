@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using Avalonia.Controls;
 using Avalonia.Media.Imaging;
@@ -6,19 +5,12 @@ using Shirobot.Plugin.MyParser.CardRendering;
 
 namespace MyParser.Provider.Heybox.Views;
 
-/// <summary>
-/// 小黑盒帖子卡片：游戏社区信息流排版。作者头像与发布时间、标题正文、封面（右下角图片/视频数）、
-/// 话题标签和一行带图标的互动计数。
-/// </summary>
+/// <summary>小黑盒帖子摘要，含作者、封面和互动统计。</summary>
 public sealed class HeyboxCardViewModel
 {
-    /// <summary>封面区域宽度（卡片 360 − 左右各 16 边距）。</summary>
-    public const double CoverWidth = 328;
-
     public Bitmap? Cover { get; init; } = LoadDesignBitmap("background.png");
     public bool HasCover => Cover is not null;
     public Bitmap? Avatar { get; init; } = LoadDesignBitmap("avatar.jpg");
-    public bool HasAvatar => Avatar is not null;
     public bool HasNoAvatar => Avatar is null;
     public string AvatarInitial => string.IsNullOrWhiteSpace(AuthorName) ? "盒" : AuthorName.Trim()[..1];
 
@@ -29,14 +21,15 @@ public sealed class HeyboxCardViewModel
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description) && Description.Trim() != Title.Trim();
 
     public IReadOnlyList<string> Topics { get; init; } = ["艾尔登法环", "攻略"];
-    public bool HasTopics => Topics.Count > 0;
-
-    /// <summary>封面右下角：图片数与视频数。</summary>
     public string ImageCountText { get; init; } = "12";
-    public bool HasImageCount => !string.IsNullOrWhiteSpace(ImageCountText);
     public string VideoCountText { get; init; } = "1";
-    public bool HasVideoCount => !string.IsNullOrWhiteSpace(VideoCountText);
-    public bool HasMediaBadge => HasCover && (HasImageCount || HasVideoCount);
+    public string Details => string.Join("  ·  ", Topics.Select(topic => "#" + topic.TrimStart('#'))
+        .Concat(new[]
+        {
+            string.IsNullOrWhiteSpace(ImageCountText) ? null : $"{ImageCountText} 张图",
+            string.IsNullOrWhiteSpace(VideoCountText) ? null : $"{VideoCountText} 个视频",
+        }.OfType<string>()));
+    public bool HasDetails => Topics.Count > 0 || !string.IsNullOrWhiteSpace(ImageCountText) || !string.IsNullOrWhiteSpace(VideoCountText);
 
     public IReadOnlyList<HeyboxStat> Stats { get; init; } =
     [
@@ -46,18 +39,6 @@ public sealed class HeyboxCardViewModel
         new(HeyboxIcons.Comment, "213"),
     ];
     public bool HasStats => Stats.Count > 0;
-
-    /// <summary>按封面比例取高度，限制在 16:9 到 1:1 之间。</summary>
-    public double CoverHeight
-    {
-        get
-        {
-            if (Cover is not { PixelSize: { Width: > 0, Height: > 0 } size }) return CoverWidth * 9 / 16;
-            var ratio = Math.Clamp((double)size.Height / size.Width, 9d / 16, 1d);
-            return Math.Round(CoverWidth * ratio);
-        }
-    }
-
 
     /// <summary>计数为空时不显示该项；0 显示为 0。</summary>
     public static IReadOnlyList<HeyboxStat> CreateStats(string? views, string? likes, string? favorites, string? comments) =>
