@@ -1,6 +1,7 @@
 namespace MyParser.Provider.Heybox.Parsing;
 
-public sealed class HeyboxParseException(string message, Exception? innerException = null) : Exception(message, innerException), IProviderClassifiedException
+public sealed class HeyboxParseException(string message, Exception? innerException = null,
+    ProviderFailureKind failureKind = ProviderFailureKind.Parse) : Exception(message, innerException), IProviderClassifiedException
 {
-    public ProviderFailureKind FailureKind => ProviderFailureKind.Parse;
+    public ProviderFailureKind FailureKind => failureKind;
 }

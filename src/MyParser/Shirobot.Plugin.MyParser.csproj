@@ -40,6 +40,7 @@
     </ItemGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="HeyboxVerification" />
         <ProjectReference Include="..\MyParser.Sharing\MyParser.Sharing.csproj" />
         <ProjectReference Include="$(ShiroBotSourceRoot)\SDK\ShiroBot.SDK.csproj"
                           Private="false"

@@ -44,11 +44,24 @@ internal sealed class ArticlePreview<TArticle> : Panel where TArticle : Control,
     }
 
     public static async Task<IReadOnlyList<string>> RenderAsync(
-        IProviderHostServices host, object model, ParsedMedia media, bool paginate, CancellationToken cancellationToken)
+        IProviderHostServices host, object model, ParsedMedia media, bool paginate, CancellationToken cancellationToken,
+        bool complete = false)
     {
-        var firstPage = new Page(model, paginate, IsSecond: false);
+        var firstPage = new Page(model, paginate, IsSecond: false) { Complete = complete };
         var first = await host.RenderCardUriAsync<ArticlePreview<TArticle>>(
             firstPage, media.ProviderId, media.MediaId, cancellationToken).ConfigureAwait(false);
+        if (complete)
+        {
+            var pages = new List<string> { first };
+            for (var index = 1; index < firstPage.PageCount; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                pages.Add(await host.RenderCardUriAsync<ArticlePreview<TArticle>>(
+                    new Page(model, paginate, IsSecond: false) { Complete = true, Index = index },
+                    media.ProviderId, $"{media.MediaId}_{index + 1}", cancellationToken).ConfigureAwait(false));
+            }
+            return pages;
+        }
         if (!firstPage.HasSecondPage) return [first];
 
         var second = await host.RenderCardUriAsync<ArticlePreview<TArticle>>(
@@ -67,6 +80,15 @@ internal sealed class ArticlePreview<TArticle> : Panel where TArticle : Control,
         var page = DataContext as Page;
         _article.Measure(Size.Infinity);
         var article = _article.DesiredSize;
+        if (page?.Complete == true)
+        {
+            page.PageCount = page.Paginate ? Math.Max(1, (int)Math.Ceiling(article.Height / SplitHeight)) : 1;
+            _pageTop = page.Paginate ? Math.Max(0, page.Index * SplitHeight - Overlap) : 0;
+            var bottom = page.Paginate ? Math.Min(article.Height, (page.Index + 1) * SplitHeight + Overlap) : article.Height;
+            var height = Math.Max(0, bottom - _pageTop);
+            _scale = height > 0 ? Math.Min(1, MaxPageHeight / height) : 1;
+            return new Size(article.Width * _scale, height * _scale);
+        }
         var split = page?.Paginate == true && article.Height > SplitHeight;
         if (page is not null) page.HasSecondPage = split;
 
@@ -95,5 +117,8 @@ internal sealed class ArticlePreview<TArticle> : Panel where TArticle : Control,
     private sealed record Page(object Model, bool Paginate, bool IsSecond)
     {
         public bool HasSecondPage { get; set; }
+        public bool Complete { get; init; }
+        public int Index { get; init; }
+        public int PageCount { get; set; } = 1;
     }
 }

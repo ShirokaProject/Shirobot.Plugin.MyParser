@@ -14,7 +14,7 @@ public sealed class HeyboxProviderModule : MyParserProviderModuleBase, ICookieVa
 
     MediaPresentation IProviderMediaPresentation.Describe(ParsedMedia media, PluginConfig config) =>
         media.Kind == ParsedMediaKind.Article
-            ? new() { ForwardArticleTitle = "小黑盒文章", CoverMode = CoverMode.RenderWithoutImage }
+            ? new() { CoverMode = CoverMode.RenderWithoutImage }
             : MediaPresentation.Default;
 
     public IReadOnlyList<ProviderCookieDescriptor> CookieDescriptors =>
