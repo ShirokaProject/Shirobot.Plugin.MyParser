@@ -297,19 +297,22 @@ public sealed partial class HeyboxParser(PluginConfig config) : IDisposable
             MergeJsonObject(aggregate, primary.Value, allowBodyText: true);
         }
 
-        WalkJson(root, element =>
+        // Only body media belongs to the post. Walking the entire response also
+        // collects avatars, topic art, badges and unrelated recommendations.
+        var body = primary ?? root;
+        if (body.ValueKind != JsonValueKind.Object)
+            return;
+        foreach (var key in new[] { "images", "image_list", "imgs", "pics", "videos", "video", "video_info", "content" })
         {
-            switch (element.ValueKind)
+            if (!body.TryGetProperty(key, out var media))
+                continue;
+            WalkJson(media, element =>
             {
-                case JsonValueKind.Object:
-                    MergeJsonObject(aggregate, element, allowBodyText: false);
-                    break;
-                case JsonValueKind.String:
+                if (element.ValueKind == JsonValueKind.String)
+                {
                     var value = element.GetString();
                     if (string.IsNullOrWhiteSpace(value))
-                    {
-                        break;
-                    }
+                        return;
 
                     foreach (Match match in VideoUrlRegex().Matches(value))
                     {
@@ -320,9 +323,9 @@ public sealed partial class HeyboxParser(PluginConfig config) : IDisposable
                     {
                         aggregate.AddImage(match.Value);
                     }
-                    break;
-            }
-        });
+                }
+            });
+        }
     }
 
     private static JsonElement? FindPrimaryContainer(JsonElement root)
@@ -358,15 +361,16 @@ public sealed partial class HeyboxParser(PluginConfig config) : IDisposable
     private static void MergeJsonObject(HeyboxAggregate aggregate, JsonElement item, bool allowBodyText)
     {
         aggregate.SetTitle(GetFirstString(item, "title", "share_title", "link_title", "post_title"));
-        aggregate.SetDescription(GetFirstString(item, allowBodyText
-            ? ["description", "desc", "summary", "brief", "share_desc", "content", "text"]
-            : ["description", "desc", "summary", "brief", "share_desc"]));
+        // text is often a serialized block array, not a human-readable summary.
+        aggregate.SetDescription(GetFirstString(item, "description", "desc", "summary", "brief", "share_desc"));
         aggregate.AuthorName ??= GetFirstString(item, "username", "nickname", "author_name", "user_name");
         aggregate.AuthorId ??= GetFirstString(item, "userid", "user_id", "author_id");
         aggregate.AuthorAvatarUrl ??= GetFirstString(item, "avatar", "avartar", "avatar_url", "face");
         aggregate.CoverUrl ??= GetFirstString(item, "thumb", "cover", "cover_url", "image", "img", "share_img", "share_image");
         aggregate.ShareUrl ??= GetFirstString(item, "share_url", "url", "link_url");
-        aggregate.ViewCount ??= GetFirstLong(item, "click", "view", "view_count", "read_count");
+        var views = GetFirstLong(item, "view_count", "read_count", "view", "click");
+        // The web API uses click=0 when it does not expose a view count.
+        aggregate.ViewCount ??= views is > 0 ? views : null;
         aggregate.LikeCount ??= GetFirstLong(item, "link_award_num", "like", "like_count", "award_num", "up");
         aggregate.CommentCount ??= GetFirstLong(item, "comment_num", "comment", "comment_count");
         aggregate.FavoriteCount ??= GetFirstLong(item, "favour_count", "favorite", "favorite_count", "fav_count");
@@ -391,11 +395,6 @@ public sealed partial class HeyboxParser(PluginConfig config) : IDisposable
             {
                 aggregate.AddTopic(GetFirstString(topic, "name", "topic_name"));
             }
-        }
-
-        if (!string.IsNullOrWhiteSpace(aggregate.CoverUrl))
-        {
-            aggregate.AddImage(aggregate.CoverUrl!);
         }
 
         if (allowBodyText)
