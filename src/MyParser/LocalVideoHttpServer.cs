@@ -77,6 +77,20 @@ internal sealed class LocalVideoHttpServer : IDisposable
         }
     }
 
+    public string? ResolveRegisteredPath(Uri uri)
+    {
+        var prefix = $"{_publicBaseUrl}/video/";
+        if (!uri.AbsoluteUri.StartsWith(prefix, StringComparison.Ordinal)) return null;
+
+        var resource = uri.AbsoluteUri.AsSpan(prefix.Length);
+        var separator = resource.IndexOf('/');
+        if (separator < 0 || !_files.TryGetValue(resource[..separator].ToString(), out var file)
+            || DateTimeOffset.UtcNow - file.RegisteredAt > RegisteredFileTtl)
+            return null;
+
+        return file.Path;
+    }
+
     private async Task ListenLoopAsync()
     {
         while (!_cts.IsCancellationRequested)

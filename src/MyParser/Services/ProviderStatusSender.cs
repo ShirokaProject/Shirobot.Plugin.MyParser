@@ -50,7 +50,7 @@ internal sealed class ProviderStatusSender(ProviderMessageSender messageSender, 
                 ? [new QuoteSegment(message.MessageId), image]
                 : [image];
             var sent = await messageSender.SendSegmentsAsync(message, segments).ConfigureAwait(false);
-            if (sent.IsSuccess) return true;
+            if (sent.IsSuccess && !string.IsNullOrWhiteSpace(sent.MessageId)) return true;
             BotLog.Warning($"MyParser {status.ProviderName} status card rejected; falling back to text.");
         }
         catch (Exception ex)

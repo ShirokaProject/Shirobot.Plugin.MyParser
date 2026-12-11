@@ -6,16 +6,17 @@ using MyParser.Provider.BiliBili.Views;
 using ShiroBot.AvaloniaSdk;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser.Parsing;
+using Shirobot.Plugin.MyParser.Views;
 
 namespace MyParser.Provider.BiliBili;
 
-internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext context) : IProviderMediaCardRenderer
+internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext context) : IProviderMediaCardRenderer, IArticleCardRenderer
 {
     public async Task<string?> RenderAsync(ParsedMedia media, ProviderCardPurpose purpose, CancellationToken cancellationToken = default)
     {
         if (purpose == ProviderCardPurpose.Article && media.Kind == ParsedMediaKind.Article)
         {
-            return await RenderArticleAsync(media, cancellationToken).ConfigureAwait(false);
+            return (await RenderArticleAsync(media, paginate: false, cancellationToken).ConfigureAwait(false))[0];
         }
 
         if (purpose == ProviderCardPurpose.Comments)
@@ -341,9 +342,10 @@ internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext contex
         }
     }
 
-    private async Task<string> RenderArticleAsync(ParsedMedia media, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<string>> RenderArticleAsync(ParsedMedia media, bool paginate, CancellationToken cancellationToken)
     {
-        if (Value(media, "is_dynamic") == "true") return await RenderDynamicAsync(media, cancellationToken).ConfigureAwait(false);
+        if (Value(media, "is_dynamic") == "true")
+            return [await RenderDynamicAsync(media, cancellationToken).ConfigureAwait(false)];
 
         var bitmaps = new ConcurrentBag<Bitmap>();
         using var slots = new SemaphoreSlim(4);
@@ -414,7 +416,8 @@ internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext contex
                 ],
                 Blocks = (await blocksTask.ConfigureAwait(false)).OfType<BiliArticleBlockViewModel>().ToArray(),
             };
-            return await context.HostServices.RenderCardUriAsync<BiliArticleDocument>(model, media.ProviderId, media.MediaId, cancellationToken).ConfigureAwait(false);
+            return await ArticlePreview<BiliArticleDocument>.RenderAsync(
+                context.HostServices, model, media, paginate, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
