@@ -55,7 +55,7 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
             || media.Kind == ParsedMediaKind.Gallery && presentation.Gallery is { } gallery
                 && media.Assets.Count(asset => asset.Kind == MediaAssetKind.Image) > gallery.LivePhotos.Count;
         // 按目标会话的语音策略提前编码；其他会话直接发送原音频。
-        var recordPreparation = prepareVoice && audioDownload is not null && _audio.NeedsSilk(message)
+        var recordPreparation = prepareVoice && audioDownload is not null && _audio.NeedsSilk(message, presentation.PreferAudioFileInQqGroups)
             ? Task.Run(async () => await _audio.PrepareTrackSegmentsAsync(message, media,
                 await audioDownload.ConfigureAwait(false), preparationCts.Token).ConfigureAwait(false), preparationCts.Token)
             : null;
@@ -133,7 +133,8 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
                     break;
                 case ParsedMediaKind.Track:
                     succeeded = await _audio.SendTrackAsync(message, media, presentation.AudioReply, cancellationToken,
-                        preparedDownload: audioDownload, preparedRecords: recordPreparation).ConfigureAwait(false);
+                        preparedDownload: audioDownload, preparedRecords: recordPreparation,
+                        preferFileInQqGroups: presentation.PreferAudioFileInQqGroups).ConfigureAwait(false);
                     break;
                 case ParsedMediaKind.Article when presentation.ForwardArticleTitle is { } articleTitle:
                     succeeded = await _visual.SendArticleForwardAsync(message, media, articleTitle, cancellationToken).ConfigureAwait(false);

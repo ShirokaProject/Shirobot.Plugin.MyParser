@@ -96,7 +96,18 @@ Check(subscriptionsDisposed == 1, "Unload must dispose subscriptions.");
 await callbacks[0](Message("dl"));
 Check(notices.Count == 1, "Disposed subscriptions must not upload.");
 
-Console.WriteLine("PASS: voice reply registration, original MP3 upload with Silk enabled, repeat dl / mp3, scene isolation, missing cache and unload.");
+config.PreferNetEaseCloudMusicGroupVoice = false;
+failUpload = false;
+uploads.Clear();
+using var fileHandler = (IDisposable)Activator.CreateInstance(type, context)!;
+foreach (var platform in new[] { "qq", "qq-official" })
+    await (Task)present.Invoke(fileHandler, [source with { Platform = platform }, media, false, CancellationToken.None])!;
+Check(uploads.SequenceEqual([path, path]) && voiceSends == 1 && silkBuilds == 1,
+    "Turning off group voice must upload the original file directly in both QQ group adapters.");
+await (Task)present.Invoke(fileHandler,
+    [source with { Channel = new Channel("user", ChannelType.Direct) }, media, false, CancellationToken.None])!;
+Check(voiceSends == 2 && silkBuilds == 2 && uploads.Count == 2, "The group option must not affect direct messages.");
+Console.WriteLine("PASS: NetEase group voice preference, original MP3 replies, scene isolation, missing cache and unload.");
 
 static MessageEvent Message(string text, string group = "g", string instance = "one") => new()
 {

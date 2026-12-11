@@ -25,6 +25,7 @@ internal sealed record MediaPresentation
     public bool SuppressCollectionLinks { get; init; }
     public SelectionPresentation? Selection { get; init; }
     public GalleryPresentation? Gallery { get; init; }
+    public bool PreferAudioFileInQqGroups { get; init; }
     public AudioReplyPresentation? AudioReply { get; init; }
     public Func<ProviderLiveReplayStream, int>? LiveReplayRank { get; init; }
 }

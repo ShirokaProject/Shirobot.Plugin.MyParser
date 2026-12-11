@@ -59,7 +59,7 @@ internal static class VoiceFallbackVerification
             Platform = platform, InstanceId = "one", SelfId = "bot", MessageId = "source",
             Channel = new Channel("g", ChannelType.Group), Sender = new User("user"), Segments = [],
         };
-        var task = (Task)senderType.GetMethod("SendAsync")!.Invoke(sender, [message, package, CancellationToken.None])!;
+        var task = (Task)senderType.GetMethod("SendAsync")!.Invoke(sender, [message, package, CancellationToken.None, false])!;
         await task;
         return (task.GetType().GetProperty("Result")!.GetValue(task)!.ToString()!, (VoiceHost)(object)host);
     }

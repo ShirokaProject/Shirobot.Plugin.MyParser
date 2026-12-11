@@ -40,18 +40,20 @@ internal sealed class VoiceFallbackSender(IMessageContext? messages, IProviderHo
     internal const int OfficialQqSegmentSeconds = 300;
 
     /// <summary>官方 QQ 使用分段 Silk；其他 QQ 会话遵循编码开关。</summary>
-    public bool NeedsSilk(MessageEvent message) =>
-        (IsOfficialQq(message) || config.EnableSilkEncoding && IsQq(message)) && SupportsVoice(message);
+    public bool NeedsSilk(MessageEvent message, bool preferFileInQqGroups = false) =>
+        !PrefersGroupFile(message, preferFileInQqGroups)
+        && (IsOfficialQq(message) || config.EnableSilkEncoding && IsQq(message)) && SupportsVoice(message);
 
     public bool SupportsVoice(MessageEvent message) =>
         MessageCapabilityProbe.Get(messages, message) is not { } capabilities
         || capabilities.NativeFeatures.HasFlag(MessageFeatures.Audio);
 
     /// <summary>按三级兜底发送；全部失败时抛出最后一次的异常，由调用方上报。</summary>
-    public async Task<VoiceDeliveryLevel> SendAsync(MessageEvent message, VoicePackage package, CancellationToken cancellationToken)
+    public async Task<VoiceDeliveryLevel> SendAsync(MessageEvent message, VoicePackage package, CancellationToken cancellationToken,
+        bool preferFileInQqGroups = false)
     {
         Exception? lastError = null;
-        if (SupportsVoice(message))
+        if (!PrefersGroupFile(message, preferFileInQqGroups) && SupportsVoice(message))
         {
             VoiceDeliveryLevel[] levels = IsOfficialQq(message)
                 ? [VoiceDeliveryLevel.Silk]
@@ -149,6 +151,9 @@ internal sealed class VoiceFallbackSender(IMessageContext? messages, IProviderHo
 
     private static bool IsOfficialQq(MessageEvent message) =>
         string.Equals(message.Platform, "qq-official", StringComparison.OrdinalIgnoreCase);
+
+    private static bool PrefersGroupFile(MessageEvent message, bool preferFileInQqGroups) =>
+        preferFileInQqGroups && message.Channel.Type == ChannelType.Group && IsQq(message);
 
     private static bool IsQq(MessageEvent message) =>
         IsOfficialQq(message) || string.Equals(message.Platform, "qq", StringComparison.OrdinalIgnoreCase);

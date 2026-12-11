@@ -151,6 +151,9 @@ public sealed class PluginConfig
     [ConfigField(Label = "【网易云音乐】发送歌曲卡片")]
     public bool SendNetEaseCloudMusicIntroCard { get; set; } = true;
 
+    [ConfigField("开启时优先发送群语音；关闭时直接上传歌曲文件。", Label = "【网易云音乐】优先发送 QQ 群语音")]
+    public bool PreferNetEaseCloudMusicGroupVoice { get; set; } = true;
+
     // 微信视频号
     [ConfigField("识别聊天中的链接。", Label = "【微信视频号】自动解析")]
     public bool AutoParseWeixinChannelsLinks { get; set; } = true;

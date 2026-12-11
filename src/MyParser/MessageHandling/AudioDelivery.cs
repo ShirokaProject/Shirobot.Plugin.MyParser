@@ -16,7 +16,8 @@ internal sealed class AudioDelivery(ProviderMessageHandlerContext context, Media
     private VoiceFallbackSender? _voiceSender;
     private VoiceFallbackSender VoiceSender => _voiceSender ??= new VoiceFallbackSender(context.BotContext?.Message, context.HostServices, context.Config);
 
-    public bool NeedsSilk(MessageEvent message) => VoiceSender.NeedsSilk(message);
+    public bool NeedsSilk(MessageEvent message, bool preferFileInQqGroups = false) =>
+        VoiceSender.NeedsSilk(message, preferFileInQqGroups);
 
     public void Dispose() => _audioDownloads.Dispose();
 
@@ -157,7 +158,7 @@ internal sealed class AudioDelivery(ProviderMessageHandlerContext context, Media
     /// <summary>按会话支持的格式发送语音，失败后上传原音频文件。</summary>
     public async Task<bool> SendTrackAsync(MessageEvent message, ParsedMedia media, AudioReplyPresentation? audioReply, CancellationToken cancellationToken,
         string? existingPath = null, Task<string?>? preparedDownload = null,
-        Task<IReadOnlyList<RecordOutgoingSegment>>? preparedRecords = null)
+        Task<IReadOnlyList<RecordOutgoingSegment>>? preparedRecords = null, bool preferFileInQqGroups = false)
     {
         var audio = media.Assets.FirstOrDefault(asset => asset.Kind == MediaAssetKind.Audio);
         if (audio is null) return true;
@@ -171,7 +172,7 @@ internal sealed class AudioDelivery(ProviderMessageHandlerContext context, Media
                 : messageId => RegisterAudioReply(message, messageId, media, audioReply, Task.FromResult<string?>(localAudioPath));
             stage = MediaDeliveryStage.AudioDelivery;
             var level = await VoiceSender.SendAsync(message, CreateVoicePackage(media, localAudioPath, preparedRecords, onVoiceSent),
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken, preferFileInQqGroups).ConfigureAwait(false);
             if (level == VoiceDeliveryLevel.File) await delivery.ReactAsync(message, "426").ConfigureAwait(false);
             return true;
         }
