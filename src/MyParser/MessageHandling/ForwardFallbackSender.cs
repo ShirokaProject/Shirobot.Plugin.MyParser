@@ -176,7 +176,8 @@ internal sealed class ForwardFallbackSender(
             try
             {
                 var sent = await host.SendSegmentsAsync(message, segments).ConfigureAwait(false);
-                if (string.IsNullOrWhiteSpace(sent.MessageId)) throw new InvalidOperationException("没有返回消息 ID。");
+                if (!sent.IsSuccess || string.IsNullOrWhiteSpace(sent.MessageId))
+                    throw new InvalidOperationException(sent.ErrorMessage ?? "没有返回消息 ID。");
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

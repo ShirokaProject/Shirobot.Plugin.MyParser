@@ -1,4 +1,6 @@
 using System.Net.Http;
+using ShiroBot.SDK.Models;
+using Shirobot.Plugin.MyParser.Parsing;
 
 namespace Shirobot.Plugin.MyParser.Services;
 
@@ -10,12 +12,25 @@ internal enum MediaDeliveryStage
     Send,
     Unconfirmed,
     AudioDelivery,
+    ImageDelivery,
     Upload,
 }
 
 internal sealed class MediaDeliveryFailure(
-    MediaDeliveryStage stage, Exception cause, bool fallbackUploadFailed = false) : Exception(cause.Message, cause)
+    MediaDeliveryStage stage, Exception cause, bool fallbackUploadFailed = false) : Exception(cause.Message, cause),
+    IProviderClassifiedException
 {
+    public ProviderFailureKind FailureKind => ProviderFailureKind.MediaDelivery;
+
+    public static MediaDeliveryFailure Image(string? error = null) =>
+        new(MediaDeliveryStage.ImageDelivery, new IOException(error ?? "图片发送未返回有效的消息 ID。"));
+
+    public static string EnsureImageSent(SentMessage sent)
+    {
+        if (!sent.IsSuccess || string.IsNullOrWhiteSpace(sent.MessageId)) throw Image(sent.ErrorMessage);
+        return sent.MessageId;
+    }
+
     public (string Title, string Description, string Hint) Describe(string platform)
     {
         var target = platform.StartsWith("qq", StringComparison.OrdinalIgnoreCase)
@@ -32,6 +47,7 @@ internal sealed class MediaDeliveryFailure(
             MediaDeliveryStage.Send => ($"视频发送到{target}失败", "视频已准备好，但消息发送失败。", "MEDIA-SEND"),
             MediaDeliveryStage.Unconfirmed => ($"未确认{target}收到视频", "发送没有返回消息 ID，无法确认是否送达。", "MEDIA-NO-ACK"),
             MediaDeliveryStage.AudioDelivery => ("音频投递失败", $"音频已下载，但未能完成编码或发往{target}。", "MEDIA-AUDIO"),
+            MediaDeliveryStage.ImageDelivery => ($"图片发送到{target}失败", "作品已解析，但图片处理或上传未完成。", "IMAGE-SEND"),
             _ => ($"文件上传到{target}失败", "已取得媒体文件，但文件上传未完成。", "MEDIA-UPLOAD"),
         };
         if (fallbackUploadFailed) description += "备用文件上传也失败。";

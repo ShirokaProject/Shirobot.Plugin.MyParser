@@ -658,14 +658,15 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                 $"📺 播放地址: https://live.bilibili.com/blackboard/activity-player-v3.html?cid={Uri.EscapeDataString(media.MediaId)}&danmaku=0&entrance=0&recommend=0")])
                 .ConfigureAwait(false)
             : await SendImageAsync(message, image).ConfigureAwait(false);
+        var messageId = MediaDeliveryFailure.EnsureImageSent(sent);
         if (media.ProviderId is ("bilibili" or "bilibili-bangumi") && int.TryParse(media.Attributes.GetValueOrDefault("pages"), out var pageCount))
             RegisterMediaSelection(message, sent, media, pageCount);
         // 网易云卡片上提示「回复 mp3 获取 MP3 文件」：回复卡片和回复语音一样能拿到下载好的原音频。
-        if (media.ProviderId == "neteasecloudmusic" && sent.IsSuccess && audioDownload is not null)
-            RegisterAudioFileReply(message, sent.MessageId, media, () => audioDownload);
-        if (sent.IsSuccess && CanRequestDouyinSoundFile(message, media))
-            RegisterDouyinSoundReply(message, sent.MessageId, media, audioDownload);
-        return sent.IsSuccess && !string.IsNullOrWhiteSpace(sent.MessageId) ? sent.MessageId : null;
+        if (media.ProviderId == "neteasecloudmusic" && audioDownload is not null)
+            RegisterAudioFileReply(message, messageId, media, () => audioDownload);
+        if (CanRequestDouyinSoundFile(message, media))
+            RegisterDouyinSoundReply(message, messageId, media, audioDownload);
+        return messageId;
     }
 
     private bool CanRequestDouyinSoundFile(MessageEvent message, ParsedMedia media) =>
@@ -1272,13 +1273,16 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
         if (galleryMessages.Count == 1)
         {
             var sent = await HostServices.SendSegmentsAsync(message, galleryMessages[0].Segments).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(sent.MessageId)) throw new InvalidOperationException("图文媒体发送未返回消息 ID。");
+            if (hasStaticImages)
+                MediaDeliveryFailure.EnsureImageSent(sent);
+            else if (!sent.IsSuccess || string.IsNullOrWhiteSpace(sent.MessageId))
+                throw new MediaDeliveryFailure(MediaDeliveryStage.Send, new IOException(sent.ErrorMessage));
         }
         else if (galleryMessages.Count > 1)
         {
             var title = string.IsNullOrWhiteSpace(media.Title) ? media.ProviderName : TextPreviewFormatter.TrimLine(media.Title, 48);
             var preview = images.Take(4).Select((_, index) => $"图片 {index + 1}").ToArray();
-            await ForwardSender.SendAsync(message, new ForwardPackage(galleryMessages, title)
+            var delivery = await ForwardSender.SendAsync(message, new ForwardPackage(galleryMessages, title)
             {
                 Preview = preview, Summary = $"共 {galleryMessages.Count} 张", Prompt = media.ProviderName,
                 ProviderId = media.ProviderId, MediaId = media.MediaId,
@@ -1286,6 +1290,11 @@ internal sealed class UnifiedMediaMessageHandler(ProviderMessageHandlerContext c
                 // 图集是主内容：合并转发 → 单条多图 → 长图，不做回复获取。
                 ReplyOnDemand = false,
             }, cancellationToken).ConfigureAwait(false);
+            if (delivery == ForwardDeliveryLevel.Nothing)
+            {
+                if (hasStaticImages) throw MediaDeliveryFailure.Image();
+                throw new MediaDeliveryFailure(MediaDeliveryStage.Send, new IOException("图文视频发送失败。"));
+            }
         }
 
         global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 图文媒体发送完成: media_id={media.MediaId}, elapsed_ms={gallerySendTimer.ElapsedMilliseconds}");
