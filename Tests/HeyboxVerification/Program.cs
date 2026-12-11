@@ -1,4 +1,5 @@
 using System.Net;
+using System.IO.Compression;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -42,6 +43,32 @@ static void VerifyDeviceRequest()
     var request = HeyboxDeviceToken.CreateRequest();
     Equal(128, Convert.FromBase64String((string)request["ep"]).Length);
     Equal(0, Convert.FromHexString((string)request["data"]).Length % 16);
+    using var rsa = RSA.Create(2048);
+    var encoded = HeyboxDeviceToken.CreateRequest(rsa);
+    var uid = rsa.Decrypt(Convert.FromBase64String((string)encoded["ep"]), RSAEncryptionPadding.Pkcs1);
+    using var aes = Aes.Create();
+    aes.Key = Encoding.ASCII.GetBytes(Convert.ToHexString(MD5.HashData(uid)).ToLowerInvariant()[..16]);
+    var envelope = aes.DecryptCbc(Convert.FromHexString((string)encoded["data"]), "0102030405060708"u8, PaddingMode.None);
+    using var compressed = new MemoryStream(Convert.FromBase64String(Encoding.ASCII.GetString(envelope).TrimEnd('\0')));
+    using var gzip = new GZipStream(compressed, CompressionMode.Decompress);
+    using var payload = JsonDocument.Parse(gzip);
+    string Field(string name, string key)
+    {
+        using var des = DES.Create();
+        des.Key = Encoding.ASCII.GetBytes(key);
+        return Encoding.UTF8.GetString(des.DecryptEcb(
+            Convert.FromBase64String(payload.RootElement.GetProperty(name).GetString()!), PaddingMode.None)).TrimEnd('\0');
+    }
+    Equal(HeyboxBrowserProfile.UserAgent, Field("bj", "k92crp1t"));
+    Equal(HeyboxDeviceToken.UserAgent, Field("bj", "k92crp1t"));
+    Equal("965cd663", Field("yk", "snrn887t"));
+    Equal("-480", Field("as", "1uv05lj5"));
+    Equal("Win32", Field("gm", "pakxhcd2"));
+    Equal("https://www.xiaoheihe.cn/", Field("cf", "y95hjkoo"));
+    Equal("", Field("ab", "y7bmrjlc"));
+    Equal("1920_1080_24_1", Field("hf", "whxqm2a7"));
+    Equal("523_203_1280_1584_1920_1080_1920_1032", Field("zx", "cpmjjgsu"));
+    Equal(HeyboxBrowserProfile.Plugins, Field("kq", "v51m3pzl"));
     foreach (var value in new[] { "", "12345678", "123456789", "中文" })
     {
         using var des = DES.Create();

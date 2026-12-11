@@ -9,7 +9,7 @@ namespace MyParser.Provider.Heybox.Parsing;
 
 internal static class HeyboxDeviceToken
 {
-    internal const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36 Edg/129.0.0.0";
+    internal const string UserAgent = HeyboxBrowserProfile.UserAgent;
     private const string Organization = "0yD85BjYvGFAvHaSQ1mc";
     private const string AppId = "heybox_website";
     private const string PublicKey =
@@ -82,15 +82,15 @@ internal static class HeyboxDeviceToken
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var payload = new Dictionary<string, object>
         {
-            ["plugins"] = "MicrosoftEdgePDFPluginPortableDocumentFormatinternal-pdf-viewer1,MicrosoftEdgePDFViewermhjfbmdgcfjbbpaeojofohoefgiehjai1",
+            ["plugins"] = HeyboxBrowserProfile.Plugins,
             ["ua"] = UserAgent,
-            ["canvas"] = "259ffe69",
-            ["timezone"] = -480,
-            ["platform"] = "Win32",
-            ["url"] = "https://www.skland.com/",
-            ["referer"] = "",
-            ["res"] = "1920_1080_24_1.25",
-            ["clientSize"] = "0_0_1080_1920_1920_1080_1920_1080",
+            ["canvas"] = HeyboxBrowserProfile.Canvas,
+            ["timezone"] = HeyboxBrowserProfile.Timezone,
+            ["platform"] = HeyboxBrowserProfile.Platform,
+            ["url"] = HeyboxBrowserProfile.Url,
+            ["referer"] = HeyboxBrowserProfile.Referer,
+            ["res"] = HeyboxBrowserProfile.Resolution,
+            ["clientSize"] = HeyboxBrowserProfile.ClientSize,
             ["status"] = "0011",
             ["vpw"] = Guid.NewGuid().ToString(),
             ["svm"] = now,
