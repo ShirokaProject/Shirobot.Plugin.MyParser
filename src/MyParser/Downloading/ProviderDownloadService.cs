@@ -15,7 +15,7 @@ internal sealed class ProviderDownloadService
         ProviderVideoDownloadRequest request,
         CancellationToken cancellationToken = default)
     {
-        return MyParserRuntime.GetOrAddVideoDownloadAsync(request.CacheKey, async () =>
+        return MyParserRuntime.GetOrAddVideoDownloadAsync(request.CacheKey, async downloadToken =>
         {
             var candidates = request.CandidateUrls.Where(i => !string.IsNullOrWhiteSpace(i)).Distinct().ToArray();
             if (candidates.Length == 0)
@@ -28,7 +28,7 @@ internal sealed class ProviderDownloadService
             {
                 try
                 {
-                    return await DownloadProviderVideoCandidateAsync(config, request, url, cancellationToken);
+                    return await DownloadProviderVideoCandidateAsync(config, request, url, downloadToken);
                 }
                 catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or InvalidOperationException)
                 {
@@ -37,7 +37,7 @@ internal sealed class ProviderDownloadService
             }
 
             throw new InvalidOperationException($"{request.PlatformDisplayName} 视频下载失败：{lastError?.Message ?? "无可用地址"}", lastError);
-        });
+        }, cancellationToken);
     }
 
     public Task<ProviderLiveReplayClipDownloadResult> DownloadLiveReplayClipAsync(
@@ -54,7 +54,8 @@ internal sealed class ProviderDownloadService
         ProviderAudioDownloadRequest request,
         CancellationToken cancellationToken = default)
     {
-        return MyParserRuntime.GetOrAddVideoDownloadAsync(request.CacheKey, () => DownloadProviderAudioCoreAsync(config, request, cancellationToken));
+        return MyParserRuntime.GetOrAddVideoDownloadAsync(request.CacheKey,
+            token => DownloadProviderAudioCoreAsync(config, request, token), cancellationToken);
     }
 
     public async Task<string> BuildLivePhotoVideoAsync(
@@ -375,7 +376,7 @@ internal sealed class ProviderDownloadService
             await DecodeSilkPcmAsync(config, request.LocalAudioPath, pcm, cancellationToken).ConfigureAwait(false);
             await pcm.FlushAsync(cancellationToken).ConfigureAwait(false);
             var variants = await SilkRecordEncoder.EncodeAsync(
-                pcm, directory, safeBaseName, request.MaxSegmentSeconds, request.IncludeMobileBest, cancellationToken).ConfigureAwait(false);
+                pcm, directory, safeBaseName, request.MaxSegmentSeconds, cancellationToken).ConfigureAwait(false);
             global::Shirobot.Plugin.MyParser.DiagnosticLog.Info(
                 $"MyParser {request.PlatformDisplayName} SILK 编码完成: segments={variants.Count}, max_seconds={request.MaxSegmentSeconds}");
             return variants;
@@ -405,7 +406,8 @@ internal sealed class ProviderDownloadService
         }
 
         var cacheKey = $"{request.CacheKeyPrefix}:v{video.Stream.QualityId}:{video.Stream.CodecName}:a{audio.Stream.StreamId}";
-        return await MyParserRuntime.GetOrAddVideoDownloadAsync(cacheKey, () => DownloadMuxedProviderVideoCoreAsync(config, request, video.Stream with { Url = video.Url, BackupUrls = [] }, audio.Stream with { Url = audio.Url, BackupUrls = [] }, cancellationToken));
+        return await MyParserRuntime.GetOrAddVideoDownloadAsync(cacheKey, token => DownloadMuxedProviderVideoCoreAsync(config, request,
+            video.Stream with { Url = video.Url, BackupUrls = [] }, audio.Stream with { Url = audio.Url, BackupUrls = [] }, token), cancellationToken);
     }
 
     public Task<long> DownloadAsync(

@@ -24,8 +24,8 @@ internal static class ArticleForwardVerification
             ((GalleryBot)bot).Messages = messages;
             var media = new ParsedMedia
             {
-                ProviderId = "heybox", ProviderName = "小黑盒", MediaId = "article", Title = "测试文章",
-                AuthorName = "作者", Kind = ParsedMediaKind.Article,
+                ProviderId = "douyin", ProviderName = "抖音", MediaId = "article", Title = "测试文章",
+                AuthorName = "作者", Kind = ParsedMediaKind.Article, CoverUrl = "https://example.com/cover.jpg",
                 Assets = [new() { Kind = MediaAssetKind.Video, Url = "https://example.com/video.mp4" }],
                 Content = single ? [new() { Kind = MediaContentKind.Text, Text = "只有正文" }]
                     : [new() { Kind = MediaContentKind.Heading, Text = "标题" },
@@ -47,7 +47,7 @@ internal static class ArticleForwardVerification
             var card = new ArticleCard();
             var handler = Activator.CreateInstance(type, [new ProviderMessageHandlerContext(bot,
                  new PluginConfig { SendCoverImages = true, SendVideoSegment = videoEnabled }, new GalleryProvider(), services, card)
-                 { Module = new MyParser.Provider.Heybox.HeyboxProviderModule() }])!;
+                 { Module = new MyParser.Provider.Douyin.DouyinProviderModule() }])!;
             var source = new MessageEvent
             {
                 Platform = scenario == "non-qq" ? "telegram" : "qq", InstanceId = "test", Channel = new Channel("group", ChannelType.Group),
@@ -99,7 +99,87 @@ internal static class ArticleForwardVerification
                 throw new Exception("Expected a summary card followed by one merged forward.");
             if (captured.VideoBuilds != (videoEnabled ? 1 : 0)) throw new Exception("Article video delivery setting was ignored.");
         }
-        Console.WriteLine("Heybox articles: summary before a QQ forward, and previews for long text, many blocks, or many images.");
+        Console.WriteLine("Douyin articles: summary before a QQ forward, and previews for long text, many blocks, or many images.");
+        await VerifyHeyboxArticleAsync();
+        await VerifyDouyinArticleMusicAsync();
+    }
+
+    private static async Task VerifyHeyboxArticleAsync()
+    {
+        var services = DispatchProxy.Create<IProviderHostServices, GalleryHost>();
+        var host = (GalleryHost)services;
+        var messages = DispatchProxy.Create<IMessageContext, ArticleMessages>();
+        var bot = DispatchProxy.Create<IBotContext, GalleryBot>();
+        ((GalleryBot)bot).Messages = messages;
+        var media = new ParsedMedia
+        {
+            ProviderId = "heybox", ProviderName = "小黑盒", MediaId = "article", Kind = ParsedMediaKind.Article,
+            Title = "文章", Content = [new() { Kind = MediaContentKind.Text, Text = "正文" }],
+        };
+        var type = typeof(MyParser.Provider.Douyin.Parsing.DouyinParser).Assembly
+            .GetType("Shirobot.Plugin.MyParser.MessageHandling.UnifiedMediaMessageHandler", true)!;
+        var card = new ArticleCard();
+        using var handler = (IProviderMessageHandler)Activator.CreateInstance(type, [new ProviderMessageHandlerContext(bot,
+            new PluginConfig { SendCoverImages = true }, new GalleryProvider(), services, card)
+            { Module = new MyParser.Provider.Heybox.HeyboxProviderModule() }])!;
+        var source = new MessageEvent { Platform = "qq", InstanceId = "test", Channel = Channel.Group("group"),
+            MessageId = "source", Sender = new User("tester"), Segments = [] };
+        await ((Task)type.GetMethod("PresentAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(handler, [source, media, false, CancellationToken.None])!).WaitAsync(TimeSpan.FromSeconds(5));
+        if (card.ArticleRenders != 1 || !host.Sends.SequenceEqual(["base64://article"])
+            || host.ForwardAttempts != 0 || host.StandaloneSegmentSends != 0 || host.AudioDownloads != 0)
+            throw new Exception("Heybox articles must retain the v0.8.0 article card presentation without duplicate forwards or audio.");
+        Console.WriteLine("Heybox articles retain their v0.8.0 article card presentation.");
+    }
+
+    private static async Task VerifyDouyinArticleMusicAsync()
+    {
+        foreach (var (platform, silk, withMusic, fallback) in new[]
+        {
+            ("qq", false, true, false), ("qq", true, true, false), ("telegram", false, true, false),
+            ("telegram", true, true, false), ("qq", true, false, false), ("qq", true, true, true),
+        })
+        {
+            var services = DispatchProxy.Create<IProviderHostServices, GalleryHost>();
+            var host = (GalleryHost)services;
+            host.RejectForward = fallback;
+            var messages = DispatchProxy.Create<IMessageContext, ArticleMessages>();
+            var bot = DispatchProxy.Create<IBotContext, GalleryBot>();
+            ((GalleryBot)bot).Messages = messages;
+            var media = new ParsedMedia
+            {
+                ProviderId = "douyin", ProviderName = "抖音", MediaId = "article-music", Kind = ParsedMediaKind.Article,
+                Title = "文章", AuthorName = "作者", CoverUrl = "https://example.com/image.jpg",
+                Assets = withMusic ? [new() { Kind = MediaAssetKind.Audio, Url = "https://example.com/music.mp3" }] : [],
+                Content = [new() { Kind = MediaContentKind.Text, Text = "正文" }],
+            };
+            var type = typeof(MyParser.Provider.Douyin.Parsing.DouyinParser).Assembly
+                .GetType("Shirobot.Plugin.MyParser.MessageHandling.UnifiedMediaMessageHandler", true)!;
+            var card = new ArticleCard();
+            using var handler = (IProviderMessageHandler)Activator.CreateInstance(type, [new ProviderMessageHandlerContext(bot,
+                new PluginConfig { SendCoverImages = true, EnableSilkEncoding = silk }, new GalleryProvider(), services, card)
+                { Module = new MyParser.Provider.Douyin.DouyinProviderModule() }])!;
+            var source = new MessageEvent { Platform = platform, InstanceId = "test", Channel = new Channel("group", ChannelType.Group),
+                MessageId = "source", Sender = new User("tester"), Segments = [] };
+            await ((Task)type.GetMethod("PresentAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .Invoke(handler, [source, media, false, CancellationToken.None])!).WaitAsync(TimeSpan.FromSeconds(5));
+            if (host.AudioDownloads != (withMusic ? 1 : 0) || host.Voices != (withMusic ? 1 : 0)
+                || host.SilkBuilds != (withMusic && silk && platform == "qq" ? 1 : 0))
+                throw new Exception($"Article music must download and send exactly once with the selected voice policy: {platform}/{silk}/{withMusic}.");
+            if (platform == "qq" && !fallback && host.Forward is not
+                    { Messages: [{ Segments: [QOutgoingText { Text: "正文" }] }] }
+                || (platform == "telegram" || fallback) && card.ArticleRenders != 1)
+                throw new Exception("Article music displaced the article body or its long-image fallback.");
+            string[] bodySends = platform == "telegram" ? ["base64://article"]
+                : fallback ? ["base64://cover", "forward", "base64://article"]
+                : ["base64://cover", "forward"];
+            if (!host.Sends.SequenceEqual(withMusic ? [.. bodySends, "audio"] : bodySends))
+                throw new Exception("Article music must follow the article body exactly once.");
+            var expectedAudioPath = silk && platform == "qq" ? Path.ChangeExtension(GalleryHost.MusicPath, ".silk") : GalleryHost.MusicPath;
+            if (withMusic && host.AudioUris.Single() != new Uri(expectedAudioPath).AbsoluteUri)
+                throw new Exception("Article music used the wrong original/Silk audio file.");
+        }
+        Console.WriteLine("Douyin articles preserve their body and deliver background music once as original audio or Silk; articles without music remain silent.");
     }
 }
 
@@ -111,7 +191,7 @@ public class ArticleMessages : DispatchProxy
         if (method!.Name == "GetMessageCapabilities")
             return new MessageCapabilities
             {
-                NativeFeatures = MessageFeatures.Text | MessageFeatures.Image | MessageFeatures.Video
+                NativeFeatures = MessageFeatures.Text | MessageFeatures.Image | MessageFeatures.Video | MessageFeatures.Audio
                     | (SupportsRaw ? MessageFeatures.Raw : MessageFeatures.None),
                 MaxMediaSegments = 10,
             };

@@ -189,7 +189,8 @@ public class FailureNotificationMessages : DispatchProxy
 
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
-        if (method!.Name == "ReplyAsync" && args![1] is string text)
+        if (method!.Name == "ReplyAsync" && args![1] is IReadOnlyList<MessageSegment> segments
+            && segments is [TextSegment { Text: var text }])
         {
             Replies.Add(text);
             return Task.FromResult(new SentMessage("notice"));

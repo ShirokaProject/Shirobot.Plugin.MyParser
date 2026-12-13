@@ -21,6 +21,7 @@ internal sealed record MediaPresentation
     public bool UseMainCard { get; init; }
     public string? CoverCaption { get; init; }
     public string? ForwardArticleTitle { get; init; }
+    public bool SendArticleMusic { get; init; }
     public OriginalImagesPresentation? OriginalImages { get; init; }
     public bool SuppressCollectionLinks { get; init; }
     public SelectionPresentation? Selection { get; init; }

@@ -52,6 +52,7 @@ public sealed class DouyinArticleWorkParser : IDouyinWorkParser
             coverUrl = ExtractFirstUrl(video, "cover") ?? ExtractFirstUrl(video, "origin_cover");
         }
         TryGetProperty(aweme, "author", out var author);
+        TryGetProperty(aweme, "music", out var music);
 
         return new DouyinParseResult
         {
@@ -66,6 +67,10 @@ public sealed class DouyinArticleWorkParser : IDouyinWorkParser
             AuthorRegion = GetString(author, "region") ?? GetString(author, "ip_location"),
             CreateTimeUnixSeconds = GetFirstLong(aweme, "create_time", "createTime"),
             CoverUrl = coverUrl,
+            MusicUrl = ExtractFirstUrl(music, "play_url"),
+            MusicTitle = GetString(music, "title"),
+            MusicAuthor = GetString(music, "author"),
+            DurationMilliseconds = GetLong(music, "duration") * 1000,
             LikeCount = GetStatisticLong(aweme, "digg_count", "diggCount"),
             CommentCount = GetStatisticLong(aweme, "comment_count", "commentCount"),
             CollectCount = GetStatisticLong(aweme, "collect_count", "collectCount"),

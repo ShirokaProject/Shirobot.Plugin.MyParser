@@ -78,7 +78,8 @@ try
         && base64Image.LocalPath is not null && File.Exists(base64Image.LocalPath), "Base64 image or persisted fallback changed.");
     var records = await (Task<IReadOnlyList<ProviderRecordVariant>>)service.GetType().GetMethod("BuildSilkRecordVariantsAsync")!.Invoke(service,
         [config,new ProviderRecordBuildRequest("neteasecloudmusic","网易云音乐","test",renewed.LocalPath,"test"),CancellationToken.None])!;
-    Check(records.Count == 1 && records[0].SilkRate == 48000 && records.All(record => File.Exists(record.Path) && record.Path.StartsWith(root + Path.DirectorySeparatorChar)), "Silk escaped host temporary storage.");
+    Check(records.Count == 1 && records[0].SilkRate == 35000, "Default voice must use a single 35 kbps SILK rendition.");
+    Check(File.Exists(records[0].Path) && records[0].Path.StartsWith(root + Path.DirectorySeparatorChar), "Silk escaped host temporary storage.");
     var aacRecords = await (Task<IReadOnlyList<ProviderRecordVariant>>)service.GetType().GetMethod("BuildSilkRecordVariantsAsync")!.Invoke(service,
         [config,new ProviderRecordBuildRequest("douyin","抖音","aac-test",aacPath,"aac-test"),CancellationToken.None])!;
     Check(aacRecords.Count == 1 && (await File.ReadAllBytesAsync(aacRecords[0].Path)).AsSpan().StartsWith(new byte[] { 2, (byte)'#', (byte)'!' }), "AAC did not produce Tencent Silk.");
@@ -108,10 +109,25 @@ try
     var combined = await (Task<string>)service.GetType().GetMethod("CreateStillImageVideoWithAudioAsync")!.Invoke(service,
         [config,image.LocalPath,renewed.LocalPath,CancellationToken.None])!;
     Check(File.Exists(combined) && combined.StartsWith(root + Path.DirectorySeparatorChar), "Gallery synthesis escaped host temporary storage.");
+    // The sample store deletes its file on close. Inspect the live stream, then verify cleanup.
+    var storageFactory = Activator.CreateInstance(pluginAssembly.GetType("Shirobot.Plugin.MyParser.Downloading.HostTemporaryStorageFactory", true)!)!;
+    string samplePath;
+    using (var storage = (IDisposable)storageFactory.GetType().GetMethod("Create")!.Invoke(storageFactory, [null])!)
+    {
+        var stream = (FileStream)storage.GetType().GetProperty("Stream")!.GetValue(storage)!;
+        samplePath = stream.Name;
+        Check(samplePath == Path.Combine(context.Allocated[^1].Path, "mp4-storage.bin") && stream.CanWrite,
+            "SharpMP4 sample storage must use a writable file in the host temporary directory.");
+    }
+    Check(!File.Exists(samplePath), "Disposing sample storage left its temporary file behind.");
+    var beforeLooping = context.Allocated.Count;
     var looping = await (Task<string>)service.GetType().GetMethod("MuxLoopingVideoWithAudioAsync")!.Invoke(service,
         [config,video.LocalPath,aacPath,CancellationToken.None,3])!;
-    Check(File.Exists(looping) && Directory.GetFiles(root,"mp4-storage.bin",SearchOption.AllDirectories).Length > 0,
-        "SharpMP4 did not use host temporary storage for intermediate samples.");
+    var muxDirectories = context.Allocated.Skip(beforeLooping).Select(item => item.Path).ToArray();
+    Check(File.Exists(looping) && muxDirectories.Contains(Path.GetDirectoryName(looping)) && muxDirectories.Length > 1,
+        "SharpMP4 did not allocate host storage for the output and intermediate samples.");
+    Check(muxDirectories.All(path => !File.Exists(Path.Combine(path, "mp4-storage.bin"))),
+        "SharpMP4 left intermediate samples after muxing.");
     using var canceled = new CancellationTokenSource();
     canceled.Cancel();
     try

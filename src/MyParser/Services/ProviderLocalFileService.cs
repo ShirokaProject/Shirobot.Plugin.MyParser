@@ -43,6 +43,8 @@ internal sealed class ProviderLocalFileService(IBotContext context, ProviderMess
         string mediaId,
         bool preferBase64 = false)
     {
+        var cancellationToken = ParseResponseTracker.GetCancellationToken(message);
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(localFilePath) || !File.Exists(localFilePath))
             throw new InvalidOperationException("本地文件不存在。");
 
@@ -62,7 +64,7 @@ internal sealed class ProviderLocalFileService(IBotContext context, ProviderMess
         var fileSize = new FileInfo(localPath).Length;
         var uploadMode = preferBase64 ? "base64" : "file";
         var fileUri = preferBase64
-            ? "base64://" + Convert.ToBase64String(await File.ReadAllBytesAsync(localPath).ConfigureAwait(false))
+            ? "base64://" + Convert.ToBase64String(await File.ReadAllBytesAsync(localPath, cancellationToken).ConfigureAwait(false))
             : new Uri(localPath).AbsoluteUri;
         var fileName = Path.GetFileName(localPath);
         var stopwatch = Stopwatch.StartNew();
@@ -80,8 +82,8 @@ internal sealed class ProviderLocalFileService(IBotContext context, ProviderMess
 
         var isGroup = message.Channel.Type == ChannelType.Group;
         var fileId = isGroup
-            ? await fileApi.UploadGroupFileAsync(peerId, fileUri, fileName).ConfigureAwait(false)
-            : await fileApi.UploadPrivateFileAsync(peerId, fileUri, fileName).ConfigureAwait(false);
+            ? await fileApi.UploadGroupFileAsync(peerId, fileUri, fileName, cancellationToken: cancellationToken).ConfigureAwait(false)
+            : await fileApi.UploadPrivateFileAsync(peerId, fileUri, fileName, cancellationToken: cancellationToken).ConfigureAwait(false);
         var scene = isGroup ? "group" : "friend";
         if (string.IsNullOrWhiteSpace(fileId))
             BotLog.Warning($"MyParser 文件上传返回空 FileId；不再按失败处理。scene={scene}, mode={uploadMode}");

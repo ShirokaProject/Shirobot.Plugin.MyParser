@@ -92,12 +92,68 @@ internal static class MyParserRuntime
         WeixinChannelsYuanbaoCookie = string.Empty;
     }
 
-    private sealed class DownloadCacheEntry(Func<Task<(string FileUri, string LocalPath)>> factory)
+    private sealed class DownloadCacheEntry(Func<CancellationToken, Task<(string FileUri, string LocalPath)>> factory)
     {
-        private readonly Lazy<Task<(string FileUri, string LocalPath)>> _download = new(factory, LazyThreadSafetyMode.ExecutionAndPublication);
+        private readonly Lock _gate = new();
+        private Task<(string FileUri, string LocalPath)>? _download;
+        private CancellationTokenSource? _cancellation;
+        private int _waiters;
+        private bool _abandoned;
         public DateTimeOffset CreatedAt { get; } = DateTimeOffset.UtcNow;
-        public bool IsValueCreated => _download.IsValueCreated;
-        public Task<(string FileUri, string LocalPath)> Value => _download.Value;
+        public Task<(string FileUri, string LocalPath)>? Download { get { lock (_gate) return _download; } }
+
+        public bool TryJoin(out Task<(string FileUri, string LocalPath)> download)
+        {
+            var backgroundToken = BackgroundCancellationToken;
+            lock (_gate)
+            {
+                if (_abandoned) { download = null!; return false; }
+                _waiters++;
+                if (_download is null)
+                {
+                    _cancellation = CancellationTokenSource.CreateLinkedTokenSource(backgroundToken);
+                    _download = RunAsync(_cancellation.Token);
+                }
+                download = _download;
+                return true;
+            }
+        }
+
+        private async Task<(string FileUri, string LocalPath)> RunAsync(CancellationToken token)
+        {
+            try { return await factory(token).ConfigureAwait(false); }
+            finally
+            {
+                lock (_gate)
+                {
+                    _cancellation?.Dispose();
+                    _cancellation = null;
+                }
+            }
+        }
+
+        public async ValueTask<bool> ReleaseAsync()
+        {
+            CancellationTokenSource? cancellation = null;
+            bool abandoned;
+            lock (_gate)
+            {
+                // A withdrawal stops this request's wait immediately. Other requests can still need the same file.
+                if (--_waiters == 0 && _download is { IsCompleted: false })
+                {
+                    _abandoned = true;
+                    cancellation = _cancellation;
+                    _cancellation = null;
+                }
+                abandoned = _abandoned;
+            }
+            if (cancellation is not null)
+            {
+                try { await cancellation.CancelAsync().ConfigureAwait(false); }
+                finally { cancellation.Dispose(); }
+            }
+            return abandoned;
+        }
     }
 
     private static void PruneCaches()
@@ -105,10 +161,10 @@ internal static class MyParserRuntime
         var now = DateTimeOffset.UtcNow;
         foreach (var entry in TemporaryDirectories)
             if (entry.Value <= now) TemporaryDirectories.TryRemove(entry);
-        var completed = VideoDownloadCache.Where(entry => entry.Value.IsValueCreated && entry.Value.Value.IsCompleted).ToArray();
+        var completed = VideoDownloadCache.Where(entry => entry.Value.Download is { IsCompleted: true }).ToArray();
         foreach (var entry in completed.OrderBy(entry => entry.Value.CreatedAt))
         {
-            var task = entry.Value.Value;
+            var task = entry.Value.Download!;
             if (!task.IsCompletedSuccessfully || !File.Exists(task.Result.LocalPath)
                 || entry.Value.CreatedAt <= now.AddHours(-6)
                 || VideoDownloadCache.Count > 512)
@@ -120,17 +176,25 @@ internal static class MyParserRuntime
 
     public static async Task<(string FileUri, string LocalPath)> GetOrAddVideoDownloadAsync(
         string cacheKey,
-        Func<Task<(string FileUri, string LocalPath)>> factory)
+        Func<CancellationToken, Task<(string FileUri, string LocalPath)>> factory,
+        CancellationToken cancellationToken = default)
     {
         while (true)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var lazy = VideoDownloadCache.GetOrAdd(
                 cacheKey,
                 _ => new DownloadCacheEntry(factory));
 
+            if (!lazy.TryJoin(out var download))
+            {
+                VideoDownloadCache.TryRemove(new KeyValuePair<string, DownloadCacheEntry>(cacheKey, lazy));
+                continue;
+            }
             try
             {
-                var result = await lazy.Value.ConfigureAwait(false);
+                var result = await download.WaitAsync(cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
                 if (File.Exists(result.LocalPath))
                 {
                     if (VideoDownloadCache.Count > 512) PruneCaches();
@@ -141,8 +205,19 @@ internal static class MyParserRuntime
             }
             catch
             {
-                VideoDownloadCache.TryRemove(new KeyValuePair<string, DownloadCacheEntry>(cacheKey, lazy));
+                if (download.IsCanceled || download.IsFaulted)
+                    VideoDownloadCache.TryRemove(new KeyValuePair<string, DownloadCacheEntry>(cacheKey, lazy));
                 throw;
+            }
+            finally
+            {
+                if (await lazy.ReleaseAsync().ConfigureAwait(false))
+                {
+                    VideoDownloadCache.TryRemove(new KeyValuePair<string, DownloadCacheEntry>(cacheKey, lazy));
+                    // The final request owns shutdown too: do not leave download work behind when unloading the plugin.
+                    try { await download.ConfigureAwait(false); }
+                    catch (Exception) { /* Preserve the withdrawing request's cancellation or original failure. */ }
+                }
             }
         }
     }

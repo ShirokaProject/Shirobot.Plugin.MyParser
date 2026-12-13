@@ -55,10 +55,10 @@ internal sealed class VoiceFallbackSender(IMessageContext? messages, IProviderHo
         Exception? lastError = null;
         if (!PrefersGroupFile(message, preferFileInQqGroups) && SupportsVoice(message))
         {
-            VoiceDeliveryLevel[] levels = IsOfficialQq(message)
+            // QQ 可能接受原音频但无法播放。启用 Silk 时，失败后直接上传文件。
+            VoiceDeliveryLevel[] levels = IsOfficialQq(message) || IsQq(message) && config.EnableSilkEncoding
                 ? [VoiceDeliveryLevel.Silk]
                 : !IsQq(message) ? [VoiceDeliveryLevel.Original]
-                : config.EnableSilkEncoding ? [VoiceDeliveryLevel.Silk, VoiceDeliveryLevel.Original]
                 : [VoiceDeliveryLevel.Original, VoiceDeliveryLevel.Silk];
             foreach (var level in levels)
             {
@@ -106,15 +106,14 @@ internal sealed class VoiceFallbackSender(IMessageContext? messages, IProviderHo
             new ProviderRecordBuildRequest(package.ProviderId, package.ProviderName, package.MediaId, package.LocalPath, package.FileNamePrefix)
             {
                 MaxSegmentSeconds = IsOfficialQq(message) ? OfficialQqSegmentSeconds : null,
-                IncludeMobileBest = config.SendMobileBestVoice,
             },
             cancellationToken).ConfigureAwait(false);
         var records = new List<RecordOutgoingSegment>();
         foreach (var variant in variants)
-            records.Add(new RecordOutgoingSegment(await host.BuildRecordUriAsync(variant.Path, cancellationToken).ConfigureAwait(false))
-            {
-                FileName = variant.DisplayName + ".silk",
-            });
+        {
+            var record = new RecordOutgoingSegment(await host.BuildRecordUriAsync(variant.Path, cancellationToken).ConfigureAwait(false));
+            records.Add(IsOfficialQq(message) ? record with { FileName = variant.DisplayName + ".silk" } : record);
+        }
         BotLog.Info($"MyParser {package.ProviderName} 语音编码完成: media_id={package.MediaId}, segments={records.Count}");
         return records;
     }
@@ -131,12 +130,12 @@ internal sealed class VoiceFallbackSender(IMessageContext? messages, IProviderHo
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                BotLog.Info($"MyParser {package.ProviderName} 语音上传并发送中: media_id={package.MediaId}, variant={record.FileName ?? "原音频"}, segment={delivered + 1}/{records.Count}");
+                BotLog.Info($"MyParser {package.ProviderName} 语音上传并发送中: media_id={package.MediaId}, segment={delivered + 1}/{records.Count}");
                 var sent = await host.SendSegmentsAsync(message, [record]).ConfigureAwait(false);
                 if (!sent.IsSuccess)
                     throw new InvalidOperationException(sent.ErrorMessage ?? "适配器拒绝发送语音。");
                 if (string.IsNullOrWhiteSpace(sent.MessageId)) throw MediaDeliveryFailure.Unconfirmed();
-                BotLog.Info($"MyParser {package.ProviderName} 语音已发送: media_id={package.MediaId}, variant={record.FileName ?? "原音频"}, segment={delivered + 1}/{records.Count}");
+                BotLog.Info($"MyParser {package.ProviderName} 语音已发送: media_id={package.MediaId}, segment={delivered + 1}/{records.Count}");
                 package.OnVoiceSent?.Invoke(sent.MessageId);
                 delivered++;
             }

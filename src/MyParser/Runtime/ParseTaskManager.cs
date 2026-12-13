@@ -7,7 +7,11 @@ namespace Shirobot.Plugin.MyParser;
 internal sealed class ParseTaskManager
 {
     private static readonly TimeSpan ProviderWorkCooldown = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan RecallRetention = TimeSpan.FromHours(6);
+    private const int RecallCapacity = 4096;
     private readonly ConcurrentDictionary<ParseTaskKey, ParseTaskState> _parseTasks = new();
+    private readonly ConcurrentDictionary<ParseTaskKey, CompletedParse> _completedParses = new();
+    private readonly ConcurrentDictionary<ParseTaskKey, DateTimeOffset> _deletedMessages = new();
     private readonly ConcurrentDictionary<ChannelTaskKey, DateTimeOffset> _mutedChannels = new();
     private readonly ConcurrentDictionary<ChannelTaskKey, byte> _wholeMutedChannels = new();
     private readonly ConcurrentDictionary<MemberTaskKey, DateTimeOffset> _mutedMembers = new();
@@ -30,6 +34,13 @@ internal sealed class ParseTaskManager
         Prune(_providerCooldowns, now);
         Prune(_mutedChannels, now);
         Prune(_mutedMembers, now);
+        Prune(_deletedMessages, now);
+        foreach (var entry in _completedParses)
+            if (entry.Value.ExpiresAt <= now) _completedParses.TryRemove(entry);
+        foreach (var entry in _completedParses.OrderBy(entry => entry.Value.ExpiresAt).Take(Math.Max(0, _completedParses.Count - RecallCapacity)))
+            _completedParses.TryRemove(entry);
+        foreach (var entry in _deletedMessages.OrderBy(entry => entry.Value).Take(Math.Max(0, _deletedMessages.Count - RecallCapacity)))
+            _deletedMessages.TryRemove(entry);
     }
 
     private static void Prune<TKey>(ConcurrentDictionary<TKey, DateTimeOffset> entries, DateTimeOffset now) where TKey : notnull
@@ -99,13 +110,14 @@ internal sealed class ParseTaskManager
         lock (_backgroundTasksLock)
         {
             if (_isStopping) return Task.CompletedTask;
+            if (_deletedMessages.ContainsKey(key) || _completedParses.ContainsKey(key)) return Task.CompletedTask;
             if (_backgroundTasks.Count >= Math.Clamp(MaxPendingTasks, 1, 4096))
             {
                 BotLog.Warning("MyParser 待处理解析任务已达上限，跳过本条消息。");
                 return Task.CompletedTask;
             }
             var cancellation = CancellationTokenSource.CreateLinkedTokenSource(MyParserRuntime.BackgroundCancellationToken);
-            state = new ParseTaskState(message.Sender.Id, cancellation);
+            state = new ParseTaskState(message.Sender.Id, new ParseResponseTracker(message, cancellation));
             if (!_parseTasks.TryAdd(key, state))
             {
                 cancellation.Dispose();
@@ -136,8 +148,16 @@ internal sealed class ParseTaskManager
     public Task HandleMessageDeletedAsync(MessageDeletedEvent evt)
     {
         var key = ParseTaskKey.From(evt);
-        CancelTasks(pair => pair.Key == key, "message-deleted");
-        return Task.CompletedTask;
+        ParseResponseTracker? responses;
+        lock (_backgroundTasksLock)
+        {
+            if (_isStopping) return Task.CompletedTask;
+            _deletedMessages[key] = DateTimeOffset.UtcNow.Add(RecallRetention);
+            responses = _parseTasks.TryGetValue(key, out var state) ? state.Responses
+                : _completedParses.TryGetValue(key, out var completed) ? completed.Responses : null;
+        }
+        if (_deletedMessages.Count > RecallCapacity) PruneExpiredEntries();
+        return responses?.RecallAsync() ?? Task.CompletedTask;
     }
 
     public Task HandleGroupMuteAsync(PlatformEvent evt)
@@ -200,25 +220,30 @@ internal sealed class ParseTaskManager
         _wholeMutedChannels.Clear();
         _mutedMembers.Clear();
         _providerCooldowns.Clear();
+        _completedParses.Clear();
+        _deletedMessages.Clear();
     }
 
     private async Task ExecuteAsync(ParseTaskKey key, ParseTaskState state, Func<CancellationToken, Task> action)
     {
         try
         {
-            await action(state.Cancellation.Token).ConfigureAwait(false);
+            using var scope = state.Responses.Enter();
+            state.Responses.Token.ThrowIfCancellationRequested();
+            await action(state.Responses.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (state.Cancellation.IsCancellationRequested)
+        catch (OperationCanceledException) when (state.Responses.Token.IsCancellationRequested)
         {
             // Task cancellation is expected on deletion, mute, or plugin unload.
         }
         finally
         {
+            await state.Responses.CompleteAsync().ConfigureAwait(false);
             lock (_backgroundTasksLock)
             {
                 if (_parseTasks.TryGetValue(key, out var current) && ReferenceEquals(current, state))
                     _parseTasks.TryRemove(key, out _);
-                state.Cancellation.Dispose();
+                if (!_isStopping) _completedParses[key] = new(state.Responses, DateTimeOffset.UtcNow.Add(RecallRetention));
             }
         }
     }
@@ -229,21 +254,19 @@ internal sealed class ParseTaskManager
         {
             foreach (var pair in _parseTasks.Where(predicate).ToArray())
             {
-                if (_parseTasks.TryRemove(pair.Key, out var state))
-                {
-                    state.Cancellation.Cancel();
-                    global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 清除解析任务: reason={reason}, channel={pair.Key.ChannelId}, message_id={pair.Key.MessageId}");
-                }
+                pair.Value.Responses.Cancel();
+                global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 清除解析任务: reason={reason}, channel={pair.Key.ChannelId}, message_id={pair.Key.MessageId}");
             }
         }
     }
 
-    private sealed record ParseTaskState(string SenderId, CancellationTokenSource Cancellation);
+    private sealed record ParseTaskState(string SenderId, ParseResponseTracker Responses);
+    private sealed record CompletedParse(ParseResponseTracker Responses, DateTimeOffset ExpiresAt);
 
-    private readonly record struct ParseTaskKey(string Platform, ChannelType ChannelType, string ChannelId, string MessageId)
+    private readonly record struct ParseTaskKey(string Platform, string InstanceId, ChannelType ChannelType, string ChannelId, string MessageId)
     {
-        public static ParseTaskKey From(MessageEvent message) => new(message.Platform, message.Channel.Type, message.Channel.Id, message.MessageId);
-        public static ParseTaskKey From(MessageDeletedEvent evt) => new(evt.Platform, evt.Channel.Type, evt.Channel.Id, evt.MessageId);
+        public static ParseTaskKey From(MessageEvent message) => new(message.Platform.ToLowerInvariant(), message.InstanceId ?? message.SelfId ?? "", message.Channel.Type, message.Channel.Id, message.MessageId);
+        public static ParseTaskKey From(MessageDeletedEvent evt) => new(evt.Platform.ToLowerInvariant(), evt.InstanceId ?? evt.SelfId ?? "", evt.Channel.Type, evt.Channel.Id, evt.MessageId);
         public static bool IsSameChannel(ParseTaskKey key, string platform, Channel channel) =>
             string.Equals(key.Platform, platform, StringComparison.OrdinalIgnoreCase)
             && key.ChannelType == channel.Type

@@ -31,6 +31,7 @@ internal static partial class DouyinArticleMarkdownParser
         }
 
         var normalized = markdown.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        normalized = HtmlBreakRegex().Replace(normalized, "\n");
         foreach (var rawLine in normalized.Split('\n'))
         {
             var line = rawLine.Trim();
@@ -129,6 +130,9 @@ internal static partial class DouyinArticleMarkdownParser
 
     [GeneratedRegex(@"^(?<hashes>#{1,6})\s+(?<text>.+)$")]
     private static partial Regex HeadingRegex();
+
+    [GeneratedRegex(@"<br\s*/?\s*>", RegexOptions.IgnoreCase)]
+    private static partial Regex HtmlBreakRegex();
 
     [GeneratedRegex(@"^!\[(?<alt>[^\]]*)\]\((?<url>https?://[^\s)]+)\)$", RegexOptions.IgnoreCase)]
     private static partial Regex ImageRegex();

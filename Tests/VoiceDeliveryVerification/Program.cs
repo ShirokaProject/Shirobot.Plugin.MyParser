@@ -25,7 +25,6 @@ foreach (var platform in new[] { "qq-official", "QQ-OFFICIAL", "qq", "telegram" 
     var result = await Send(message, CancellationToken.None);
     Check(result == (official ? "Silk" : "Original"), "Unexpected delivery level.");
     Check(probe.Request?.MaxSegmentSeconds == (official ? 300 : null), "Missing official QQ segment bound.");
-    Check(!official || probe.Request is { IncludeMobileBest: false }, "Default voice delivery must only use the PC rendition.");
     Check(probe.OriginalUris == (official ? 0 : 1), "Official QQ attempted to upload the full track.");
     Check(probe.Sends == (official ? 2 : 1) && callbacks.Count == probe.Sends, "Segment callbacks were lost.");
 }
@@ -33,13 +32,6 @@ probe.Reset();
 probe.FailEncoding = true;
 var officialMessage = new MessageEvent { Platform = "qq-official", MessageId = "source", Sender = new User("user"),
     Channel = Channel.Group("group"), Segments = [] };
-config.SendMobileBestVoice = true;
-probe.FailEncoding = false;
-await Send(officialMessage, CancellationToken.None);
-Check(probe.Request is { IncludeMobileBest: true }, "Mobile voice setting was ignored.");
-config.SendMobileBestVoice = false;
-probe.Reset();
-probe.FailEncoding = true;
 Check(await Send(officialMessage, CancellationToken.None) == "File" && probe.Uploads == 1,
     "Encoding failure must fall back to the original file.");
 probe.Reset();
@@ -57,23 +49,18 @@ Directory.CreateDirectory(directory);
 try
 {
     var encoder = assembly.GetType("Shirobot.Plugin.MyParser.Downloading.SilkRecordEncoder", true)!.GetMethod("EncodeAsync")!;
-    foreach (var includeMobileBest in new[] { false, true })
     foreach (var seconds in new[] { 1, 300, 301, 601 })
     {
         var input = Path.Combine(directory, $"source-{seconds}.pcm");
         WritePcm(input, seconds);
         await using var pcm = File.OpenRead(input);
         var variants = await (Task<IReadOnlyList<ProviderRecordVariant>>)encoder
-            .Invoke(null, [pcm, directory, $"voice-{seconds}", (int?)300, includeMobileBest, CancellationToken.None])!;
-        var renditionCount = includeMobileBest ? 2 : 1;
-        var segmentsPerRendition = (seconds + 299) / 300;
-        Check(variants.Count == segmentsPerRendition * renditionCount, "Wrong encoded segment count.");
-        Check(variants.Take(segmentsPerRendition).All(variant => variant.SilkRate == 48000), "Wrong PC SILK bitrate.");
-        Check(!includeMobileBest || variants.Skip(segmentsPerRendition).All(variant => variant.SilkRate == 96000),
-            "Wrong mobile SILK bitrate.");
+            .Invoke(null, [pcm, directory, $"voice-{seconds}", (int?)300, CancellationToken.None])!;
+        Check(variants.Count == (seconds + 299) / 300, "Expected one SILK file per segment.");
+        Check(variants.All(variant => variant.SilkRate == 35000), "Expected the 35 kbps Tencent SILK profile.");
         var packets = variants.Select(variant => CountPackets(variant.Path)).ToArray();
         Check(packets.All(count => count is > 0 and <= 15000), "A segment exceeds 300 seconds.");
-        Check(packets.Sum() == seconds * 50 * renditionCount, "Encoded audio was lost or duplicated at segment boundaries.");
+        Check(packets.Sum() == seconds * 50, "Encoded audio was lost or duplicated at segment boundaries.");
     }
     Console.WriteLine("PASS: real PCM-to-SILK encoding at 1/300/301/601 seconds; every segment <=300s with complete audio.");
 }

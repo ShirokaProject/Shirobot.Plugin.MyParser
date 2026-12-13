@@ -117,8 +117,8 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IIncomingMessageP
             MusicUrl = result.MusicUrl,
             Tags = result.Tags,
             Kind = result.IsArticle ? ParsedMediaKind.Article : result.IsGallery ? ParsedMediaKind.Gallery : result.IsVideo ? ParsedMediaKind.Video : ParsedMediaKind.Other,
-            Assets = result.IsArticle
-                ? articleAssets.ToArray()
+            Assets = (result.IsArticle
+                ? articleAssets
                 : result.Qualities.Select(quality => new MediaAsset
                     { Kind = MediaAssetKind.Video, Url = quality.Url, Label = quality.Label, Referer = result.SourceUrl, CacheKey = $"douyin:{result.AwemeId}:{quality.GearName}:{quality.Ratio}:{quality.Codec}", QualityId = quality.BitRate, Width = quality.Width, Height = quality.Height, FrameRate = quality.Fps, Codec = quality.Codec, FileNamePrefix = "douyin", RequestHeaders = CreateMediaHeaders(result.SourceUrl) })
                     .Concat(result.Images.Select(image => new MediaAsset
@@ -127,16 +127,16 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IIncomingMessageP
                         Url = image.Url,
                         Referer = result.SourceUrl,
                         RequestHeaders = CreateMediaHeaders(result.SourceUrl),
-                    }))
-                    .Concat(result.IsGallery && !string.IsNullOrWhiteSpace(result.MusicUrl)
+                    })))
+                    .Concat((result.IsGallery || result.IsArticle) && !string.IsNullOrWhiteSpace(result.MusicUrl)
                         ? [new MediaAsset
                         {
                             Kind = MediaAssetKind.Audio,
                             Url = result.MusicUrl,
                             Label = result.MusicTitle,
                             FileExtension = "mp3",
-                            CacheKey = $"douyin:{result.AwemeId}:gallery-music",
-                            FileNamePrefix = "douyin-gallery-music",
+                            CacheKey = $"douyin:{result.AwemeId}:{(result.IsArticle ? "article" : "gallery")}-music",
+                            FileNamePrefix = result.IsArticle ? "douyin-article-music" : "douyin-gallery-music",
 
                             RequestHeaders = CreateMediaHeaders(result.SourceUrl),
                         }]

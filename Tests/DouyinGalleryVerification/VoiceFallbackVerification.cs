@@ -16,16 +16,17 @@ internal static class VoiceFallbackVerification
 
         // QQ 开启 Silk：直接发 Silk，不先试原音频。
         (level, host) = await SendAsync("qq", MessageFeatures.Audio, silk: true);
-        Check(level == "Silk" && host.Records.Single() == "file:///tmp/song.silk" && host.SilkBuilds == 1, "QQ with Silk enabled did not send Silk.");
+        Check(level == "Silk" && host.Records.Single() == "file:///tmp/song.silk" && host.SilkBuilds == 1
+            && host.RecordFileName is null, "QQ must send the original URI-only Silk segment.");
 
         // QQ 没开 Silk、原音频被拒：再编码 Silk 试一次。
         (level, host) = await SendAsync("qq", MessageFeatures.Audio, silk: false, rejectOriginal: true);
         Check(level == "Silk" && host.SilkBuilds == 1 && host.Uploads == 0, "Rejected original audio on QQ did not retry with Silk.");
 
-        // 网易云在普通 QQ 群的 Silk 语音被拒时，尝试发送原音频语音。
+        // 启用 Silk 后，普通 QQ 拒绝 Silk 时只上传文件，避免发出无法播放的原音频语音。
         (level, host) = await SendAsync("qq", MessageFeatures.Audio, silk: true, rejectSilk: true);
-        Check(level == "Original" && host.Records.Single() == "file:///tmp/song.mp3" && host.SilkBuilds == 1 && host.Uploads == 0,
-            "Rejected Silk on QQ fell back to a file instead of original voice.");
+        Check(level == "File" && host.Records.Count == 0 && host.SilkBuilds == 1 && host.Uploads == 1,
+            "Rejected Silk on QQ must upload the file without sending MP3 as a voice message.");
 
         (level, host) = await SendAsync("qq-official", MessageFeatures.Audio, silk: false);
         Check(level == "Silk" && host.Records.Single() == "file:///tmp/song.silk" && host.Uploads == 0,
@@ -36,10 +37,10 @@ internal static class VoiceFallbackVerification
         Check(level == "File" && host.Records.Count == 0 && host.Uploads == 1 && host.SilkBuilds == 0, "Platform without voice did not get the MP3 file.");
 
         // 语音全部失败：上传原 MP3 文件。
-        (level, host) = await SendAsync("qq", MessageFeatures.Audio, silk: true, rejectAll: true);
+        (level, host) = await SendAsync("qq", MessageFeatures.Audio, silk: false, rejectAll: true);
         Check(level == "File" && host.Uploads == 1, "Failed voice did not fall back to the MP3 file.");
 
-        Console.WriteLine("Voice fallback: QQ voice retries in both orders, QQ Official Silk, and MP3 file fallback verified.");
+        Console.WriteLine("Voice fallback: QQ Silk compatibility, original-to-Silk retry, QQ Official Silk, and file fallback verified.");
     }
 
     private static async Task<(string Level, VoiceHost Host)> SendAsync(string platform, MessageFeatures features, bool silk,
@@ -75,6 +76,7 @@ public class VoiceHost : DispatchProxy
     public bool RejectOriginal { get; set; }
     public bool RejectSilk { get; set; }
     public List<string> Records { get; } = [];
+    public string? RecordFileName { get; private set; }
     public int SilkBuilds { get; private set; }
     public int Uploads { get; private set; }
     protected override object? Invoke(MethodInfo? method, object?[]? args)
@@ -86,7 +88,9 @@ public class VoiceHost : DispatchProxy
                 SilkBuilds++;
                 return Task.FromResult<IReadOnlyList<ProviderRecordVariant>>([new ProviderRecordVariant("silk", "Silk", "test", "/tmp/song.silk", 24000)]);
             case "SendSegmentsAsync":
-                var uri = ((AudioSegment)((IReadOnlyList<MessageSegment>)args![1]!)[0]).Uri;
+                var audio = (AudioSegment)((IReadOnlyList<MessageSegment>)args![1]!)[0];
+                RecordFileName = audio.FileName;
+                var uri = audio.Uri;
                 if (uri.EndsWith(".mp3") && RejectOriginal || uri.EndsWith(".silk") && RejectSilk)
                     return Task.FromException<SentMessage>(new InvalidOperationException("rejected"));
                 Records.Add(uri);

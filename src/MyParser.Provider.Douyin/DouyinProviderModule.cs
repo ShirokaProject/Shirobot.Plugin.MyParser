@@ -38,6 +38,7 @@ public sealed class DouyinProviderModule : MyParserProviderModuleBase, ICookieVa
                 _ => CoverMode.Default,
             },
             ForwardArticleTitle = media.Kind == ParsedMediaKind.Article ? "抖音文章" : null,
+            SendArticleMusic = media.Kind == ParsedMediaKind.Article && media.Assets.Any(asset => asset.Kind == MediaAssetKind.Audio),
             Gallery = new GalleryPresentation("抖音图文", MediaCardPlatform.Douyin, livePhotos),
             AudioReply = !config.DevelopmentMode && media.Kind == ParsedMediaKind.Track
                 ? new AudioReplyPresentation(RefreshMissingAudio: true, AllowCoverVideo: true)

@@ -14,7 +14,9 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
 #endif
 
     public Task<SentMessage> ReplyTextAsync(PluginConfig config, MessageEvent message, string text) =>
-        config.QuoteReply ? context.Message.QuoteReplyAsync(message, text) : context.Message.ReplyAsync(message, text);
+        ParseResponseTracker.SendAsync(context.Message, message, token => config.QuoteReply
+            ? context.Message.QuoteReplyAsync(message, (IReadOnlyList<MessageSegment>)[new TextSegment(text)], token)
+            : context.Message.ReplyAsync(message, (IReadOnlyList<MessageSegment>)[new TextSegment(text)], token));
 
     public Task<SentMessage> SendImageAsync(MessageEvent message, ImageSegment segment) => SendSegmentsAsync(message, [segment]);
 
@@ -86,7 +88,8 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
             || context.GetAdapterExtension<IQOfficialMessageApi>() is not { } officialApi
             || message.Channel.Type is not (ChannelType.Direct or ChannelType.Group))
         {
-            return await context.Message.ReplyAsync(message, segments).ConfigureAwait(false);
+            return await ParseResponseTracker.SendAsync(context.Message, message,
+                token => context.Message.ReplyAsync(message, segments, token)).ConfigureAwait(false);
         }
 
         var resources = segments.OfType<ResourceSegment>().Take(2).ToArray();
@@ -94,7 +97,8 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
         if (segments.Any(segment => segment is not (ResourceSegment or TextSegment or QuoteSegment
                 or MentionSegment or MentionAllSegment or EmojiSegment)))
         {
-            return await context.Message.ReplyAsync(message, segments).ConfigureAwait(false);
+            return await ParseResponseTracker.SendAsync(context.Message, message,
+                token => context.Message.ReplyAsync(message, segments, token)).ConfigureAwait(false);
         }
 
         var target = new QOfficialMessageTarget(
@@ -111,18 +115,21 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
         }));
 
         var resource = resources[0];
-        var (openedStream, response) = await OpenResourceStreamAsync(resource, CancellationToken.None).ConfigureAwait(false);
+        var token = ParseResponseTracker.GetCancellationToken(message);
+        token.ThrowIfCancellationRequested();
+        var (openedStream, response) = await OpenResourceStreamAsync(resource, token).ConfigureAwait(false);
         using (response)
         {
             await using var stream = openedStream;
             var officialMessage = QOfficialMessage.Media(GetOfficialMediaType(resource), stream,
                 GetResourceFileName(resource), string.IsNullOrWhiteSpace(caption) ? null : caption);
-            var messageId = await officialApi.SendAsync(target, officialMessage,
-                new QOfficialMessageReply { MessageId = replyMessageId }).ConfigureAwait(false);
-            return new SentMessage(messageId ?? string.Empty);
+            return await ParseResponseTracker.SendAsync(context.Message, message, async cancellationToken =>
+                new SentMessage(await officialApi.SendAsync(target, officialMessage,
+                    new QOfficialMessageReply { MessageId = replyMessageId }, cancellationToken).ConfigureAwait(false) ?? string.Empty)).ConfigureAwait(false);
         }
 #else
-        return await context.Message.ReplyAsync(message, segments).ConfigureAwait(false);
+        return await ParseResponseTracker.SendAsync(context.Message, message,
+            token => context.Message.ReplyAsync(message, segments, token)).ConfigureAwait(false);
 #endif
     }
 

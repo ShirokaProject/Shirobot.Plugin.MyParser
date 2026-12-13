@@ -76,9 +76,8 @@ public static class MyParserMessageContextExtensions
     {
         if (string.Equals(message.Platform, "qq", StringComparison.OrdinalIgnoreCase))
         {
-            return context.SendMessageAsync(
-                message.Channel,
-                [Shirobot.Plugin.MyParser.Sdk.ForwardMessageMapper.ToRawSegment(forward)]);
+            return Shirobot.Plugin.MyParser.ParseResponseTracker.SendAsync(context, message, token =>
+                SendAsync([Shirobot.Plugin.MyParser.Sdk.ForwardMessageMapper.ToRawSegment(forward)], token));
         }
 
         // Platforms without QQ's native forward format receive the same nodes as ordinary messages.
@@ -99,7 +98,12 @@ public static class MyParserMessageContextExtensions
             segments.Add(new TextSegment("\n"));
         }
 
-        return context.SendMessageAsync(message.Channel, segments);
+        return Shirobot.Plugin.MyParser.ParseResponseTracker.SendAsync(context, message, token => SendAsync(segments, token));
+
+        Task<SentMessage> SendAsync(IReadOnlyList<MessageSegment> content, CancellationToken token) =>
+            string.IsNullOrWhiteSpace(message.InstanceId)
+                ? context.SendMessageAsync(message.Channel, content, token)
+                : context.SendMessageAsync(new ChannelReference(message.InstanceId, message.Channel), content, token);
     }
 }
 }

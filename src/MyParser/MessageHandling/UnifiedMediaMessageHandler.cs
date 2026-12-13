@@ -40,10 +40,11 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
         var presentation = _presentation?.Describe(media, Config) ?? MediaPresentation.Default;
         var deliverVideo = Config.IsVideoDeliveryEnabled() && !presentation.PreviewOnly;
         using var preparationCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var hasArticleMusic = media.Kind == ParsedMediaKind.Article && presentation.SendArticleMusic;
         var videoDownload = media.Kind == ParsedMediaKind.Video && deliverVideo
             ? _video.DownloadVideoAsync(media, preparationCts.Token)
             : null;
-        var audioDownload = media.Kind == ParsedMediaKind.Track
+        var audioDownload = media.Kind == ParsedMediaKind.Track || hasArticleMusic
             ? _audio.DownloadTrackAsync(media, preparationCts.Token)
             : media.Kind == ParsedMediaKind.Gallery && presentation.Gallery is not null
                 ? _visual.DownloadGalleryMusicAsync(media, preparationCts.Token)
@@ -52,6 +53,7 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
             ? _visual.PrepareGalleryAsync(media, presentation.Gallery, preparationCts.Token)
             : null;
         var prepareVoice = media.Kind == ParsedMediaKind.Track
+            || hasArticleMusic
             || media.Kind == ParsedMediaKind.Gallery && presentation.Gallery is { } gallery
                 && media.Assets.Count(asset => asset.Kind == MediaAssetKind.Image) > gallery.LivePhotos.Count;
         // 按目标会话的语音策略提前编码；其他会话直接发送原音频。
@@ -157,6 +159,11 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
             }
 
             if (!succeeded) return;
+            if (media.Kind == ParsedMediaKind.Article && presentation.SendArticleMusic
+                && !await _audio.SendTrackAsync(message, media, presentation.AudioReply, cancellationToken,
+                    preparedDownload: audioDownload, preparedRecords: recordPreparation,
+                    preferFileInQqGroups: presentation.PreferAudioFileInQqGroups).ConfigureAwait(false))
+                return;
             cancellationToken.ThrowIfCancellationRequested();
             await ReactAsync(message, "426", ReactionPlatformName).ConfigureAwait(false);
             BotLog.Info($"MyParser {ReactionPlatformName} 媒体发送完成。");

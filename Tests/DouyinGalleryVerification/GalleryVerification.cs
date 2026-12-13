@@ -80,11 +80,14 @@ public class GalleryHost : DispatchProxy
     public int LiveDownloads { get; private set; }
     public int VideoBuilds { get; private set; }
     public int Voices { get; private set; }
+    public int AudioDownloads { get; private set; }
+    public int SilkBuilds { get; private set; }
     public int ImagesSent { get; private set; }
     public int ImageBuilds { get; private set; }
     public int ForwardAttempts { get; private set; }
     public int StandaloneSegmentSends { get; private set; }
     public List<string> Sends { get; } = [];
+    public List<string> AudioUris { get; } = [];
     public bool RejectForward { get; set; }
     public QOutgoingForward? Forward { get; private set; }
     public string? BuiltVideoPath { get; private set; }
@@ -95,8 +98,13 @@ public class GalleryHost : DispatchProxy
             case "BuildProviderImageAsync":
                 ImageBuilds++;
                 return Task.FromResult(new ProviderImageBuildResult(MissingThumbnail ? "" : "base64://image", MissingThumbnail ? null : ImagePath));
-            case "DownloadProviderAudioAsync": return Task.FromResult((new Uri(MusicPath).AbsoluteUri, MusicPath));
+            case "DownloadProviderAudioAsync":
+                AudioDownloads++;
+                return Task.FromResult((new Uri(MusicPath).AbsoluteUri, MusicPath));
             case "DownloadProviderVideoAsync": LiveDownloads++; return Task.FromResult((new Uri(LivePath).AbsoluteUri, LivePath));
+            case "BuildSilkRecordVariantsAsync":
+                SilkBuilds++;
+                return Task.FromResult<IReadOnlyList<ProviderRecordVariant>>([new("silk", "Silk", "test", Path.ChangeExtension(MusicPath, ".silk"), 24000)]);
             case "BuildLivePhotoVideoAsync":
                 LivePhotoRequest = (ProviderLivePhotoVideoRequest)args![1]!;
                 return FailMux ? Task.FromException<string>(new IOException("mux-failed")) : Task.FromResult(Path.Combine(Path.GetTempPath(), "merged.mp4"));
@@ -104,7 +112,7 @@ public class GalleryHost : DispatchProxy
             case "BuildLocalVideoSegmentAsync":
                 VideoBuilds++; BuiltVideoPath = ((ProviderLocalVideoSegmentRequest)args![1]!).LocalPath;
                 return Task.FromResult(new ProviderLocalVideoSegmentResult(new VideoSegment("file:///tmp/live.mp4"), "file", "file:///tmp/live.mp4", 1, false));
-            case "BuildRecordUriAsync": return Task.FromResult("file:///tmp/music.mp3");
+            case "BuildRecordUriAsync": return Task.FromResult(new Uri((string)args![0]!).AbsoluteUri);
             case "SendImageAsync":
                 ImagesSent++;
                 Sends.Add(((ImageSegment)args![1]!).Uri);
@@ -119,6 +127,11 @@ public class GalleryHost : DispatchProxy
                     Forward = forward;
                 }
                 else StandaloneSegmentSends++;
+                foreach (var audio in segments.OfType<AudioSegment>())
+                {
+                    AudioUris.Add(audio.Uri);
+                    Sends.Add("audio");
+                }
                 Voices += segments.OfType<AudioSegment>().Count(); ImagesSent += segments.OfType<ImageSegment>().Count();
                 return Task.FromResult(new SentMessage("sent"));
         }

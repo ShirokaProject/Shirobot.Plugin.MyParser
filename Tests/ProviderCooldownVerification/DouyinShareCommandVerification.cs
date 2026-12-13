@@ -18,6 +18,7 @@ internal static class DouyinShareCommandVerification
     public static async Task VerifyAsync()
     {
         await ParseShare_WithoutSign_ResolvesArticleAsync();
+        await Article_MusicAndHtmlBreaks_ArePreservedAsync();
         await UpstreamRules_AllFormats_UseCoreWithOfficialCarrierAsync();
         await ParseSharePage_ArticleContent_IsRecognizedAsync();
         await DirectArticle_LowVersionFilter_FetchesBodyAsync();
@@ -95,6 +96,36 @@ internal static class DouyinShareCommandVerification
             Check(media.Assets.Single() is { Kind: MediaAssetKind.Image, Url: "https://example.com/article.jpg" }
                   && media.CoverUrl == "https://example.com/article.jpg"
                   && media.Attributes["likes"] == "42", "Article images or statistics were lost.");
+        }
+    }
+
+    private static async Task Article_MusicAndHtmlBreaks_ArePreservedAsync()
+    {
+        const string share = "3:/ D@h.bn :7pm 09/25 【教你怎么变萌0v0】长按复制打开抖音，即可阅读文章 ※※zypbBB1VPZb9➝➝";
+        foreach (var withMusic in new[] { true, false })
+        {
+            using var http = new HttpClient(new StubHandler(request => Reply(request,
+                request.RequestUri!.Host == "aweme.snssdk.com"
+                    ? CarrierResponse($"aweme://article/detail?item_id={ArticleId}")
+                    : ArticleResponse(withMusic, withMusic, "<br/>\n\n# 第一节\n\n第一行<br>第二行<BR />第三行\n\n![配图](https://example.com/article.jpg)\n\n> 引用<br />续行"))));
+            using var provider = new DouyinParseProvider(new DouyinParser(new PluginConfig { SignServerBaseUrl = "" }, http));
+            var media = await provider.ParseAsync(share);
+            Check(media.Kind == ParsedMediaKind.Article && media.Content[0] is { Kind: MediaContentKind.Heading, Text: "第一节" }
+                  && media.Content[1].Text.Replace("\r\n", "\n") == "第一行\n第二行\n第三行"
+                  && media.Content.All(block => !block.Text.Contains("<br", StringComparison.OrdinalIgnoreCase))
+                  && !media.Description!.Contains("<br", StringComparison.OrdinalIgnoreCase),
+                "HTML break tags must become line breaks without creating a leading text block or losing article content.");
+            Check(media.Assets.Count(asset => asset.Kind == MediaAssetKind.Image) == 1
+                  && media.Assets.Count(asset => asset.Kind == MediaAssetKind.Audio) == (withMusic ? 1 : 0),
+                "Article audio must coexist with its images, and an article without music must remain silent.");
+            if (withMusic)
+            {
+                var audio = media.Assets.Single(asset => asset.Kind == MediaAssetKind.Audio);
+                Check(media.MusicUrl == "https://example.com/music.mp3" && audio.Url == media.MusicUrl
+                      && audio.Label == "cute robot" && audio.CacheKey == $"douyin:{ArticleId}:article-music"
+                      && audio.RequestHeaders!["Referer"] == ShareUrl && media.Attributes["music_author"] == "音乐作者"
+                      && media.Attributes["duration_ms"] == "60000", "Article background music metadata or download headers were lost.");
+            }
         }
     }
 
@@ -298,23 +329,25 @@ internal static class DouyinShareCommandVerification
         }
     }
 
-    private static object ArticleData(bool stringContent)
+    private static object ArticleData(bool stringContent, bool withMusic = false, string? markdown = null)
     {
-        object content = new { markdown = Markdown };
+        object content = new { markdown = markdown ?? Markdown };
         if (stringContent) content = JsonSerializer.Serialize(content);
         return new
         {
             aweme_id = ArticleId, desc = "作品描述", create_time = 1700000000,
             author = new { nickname = "文章作者", uid = "123", follower_count = 100 },
             statistics = new { digg_count = 42, comment_count = 3, collect_count = 4, share_count = 5 },
+            music = withMusic ? new { title = "cute robot", author = "音乐作者", duration = 60,
+                play_url = new { url_list = new[] { "https://example.com/music.mp3" } } } : null,
             article_info = new { article_id = ArticleId, article_title = "文章标题", article_content = content },
         };
     }
 
-    private static string ArticleResponse(bool stringContent) => JsonSerializer.Serialize(new
+    private static string ArticleResponse(bool stringContent, bool withMusic = false, string? markdown = null) => JsonSerializer.Serialize(new
     {
         status_code = 0,
-        business_config = new { extra = new { long_article_aweme = ArticleData(stringContent) } },
+        business_config = new { extra = new { long_article_aweme = ArticleData(stringContent, withMusic, markdown) } },
     });
 
     private static string ArticlePage(bool stringContent)

@@ -5,6 +5,12 @@ using ShiroBot.SDK.Models;
 using Shirobot.Plugin.MyParser;
 using Shirobot.Plugin.MyParser.Parsing;
 
+if (args is ["--message-recall"])
+{
+    await MessageRecallVerification.VerifyAsync();
+    return;
+}
+
 if (args is ["--youtube"])
 {
     await YouTubeVerification.VerifyAsync();
