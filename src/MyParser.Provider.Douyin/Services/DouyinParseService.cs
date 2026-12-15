@@ -61,12 +61,11 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
         else
         {
             sourceUrl = inputUrl;
-            if (DouyinUrlMatcher.ExtractMusicId(new Uri(sourceUrl)) is { } musicId)
+            var inputUri = new Uri(sourceUrl);
+            if (DouyinUrlMatcher.ExtractMusicId(inputUri) is { } musicId)
                 return await FetchMusicAsync(musicId, cancellationToken);
-            if (IsLiveUrl(sourceUrl))
-            {
-                return DouyinParseResult.IgnoredLive(sourceUrl);
-            }
+            if (ExtractLiveLink(inputUri) is { } live)
+                return await DouyinLiveService.FetchAsync(http, live, cancellationToken);
 
             awemeId = ExtractAwemeId(sourceUrl);
         }
@@ -79,6 +78,8 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
             sourceUrl = landingPage.FinalUrl;
             if (landingPage.MusicId is { } redirectedMusicId)
                 return await FetchMusicAsync(redirectedMusicId, cancellationToken);
+            if (ExtractLiveLink(new Uri(sourceUrl)) is { } redirectedLive)
+                return await DouyinLiveService.FetchAsync(http, redirectedLive, cancellationToken);
             awemeId = landingPage.AwemeId;
         }
         global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音入口解析完成: endpoint={SafeEndpoint(sourceUrl)}, elapsed_ms={entryStopwatch.ElapsedMilliseconds}");
@@ -95,7 +96,7 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
         {
             global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 抖音入口详情获取完成: aweme_id={awemeId}, phases={string.Join(",", phases)}, elapsed_ms={entryStopwatch.ElapsedMilliseconds}");
             var result = ParseAwemeDetail(detail, awemeId, sourceUrl);
-            if (result.IsArticle || result.IsStory) return result;
+            if (result.IsArticle || result.IsStory || result.LiveRoom is not null) return result;
             result = await TryApplyGalleryMediaDetailAsync(result, cancellationToken);
             result = await TryApplyUserProfileAsync(result, cancellationToken);
             result = await TryApplyPublishCoverAsync(result, cancellationToken);
@@ -319,21 +320,6 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
             startCursor: cursor);
     }
 
-    private static bool IsLiveUrl(string url)
-    {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
-        {
-            return false;
-        }
-
-        return string.Equals(uri.Host, "live.douyin.com", StringComparison.OrdinalIgnoreCase)
-               || string.Equals(uri.Host, "webcast.amemv.com", StringComparison.OrdinalIgnoreCase)
-               || uri.AbsolutePath.Contains("/webcast/", StringComparison.OrdinalIgnoreCase)
-               || uri.AbsolutePath.Contains("/douyin/webcast/", StringComparison.OrdinalIgnoreCase)
-               || uri.Query.Contains("enter_from=live", StringComparison.OrdinalIgnoreCase)
-               || uri.Query.Contains("share_previous_page=live", StringComparison.OrdinalIgnoreCase);
-    }
-
     private async Task<(string FinalUrl, string? AwemeId, string? MusicId)> InspectLandingPageAsync(string url, CancellationToken cancellationToken)
     {
         var current = new Uri(url);
@@ -356,6 +342,7 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
                     throw new DouyinParseException("抖音短链跳转到了无效的作品地址。");
             }
             var finalUrl = finalUri.ToString();
+            if (ExtractLiveLink(finalUri) is not null) return (finalUrl, null, null);
             if (DouyinUrlMatcher.ExtractMusicId(finalUri) is { } musicId)
                 return (finalUrl, null, musicId);
             var awemeId = ExtractAwemeId(finalUrl);

@@ -17,29 +17,27 @@ public sealed class DouyinProviderModule : MyParserProviderModuleBase, ICookieVa
 
     MediaPresentation IProviderMediaPresentation.Describe(ParsedMedia media, PluginConfig config)
     {
-        var imageCount = media.Assets.Count(asset => asset.Kind == MediaAssetKind.Image);
-        var livePhotos = new Dictionary<int, LivePhotoPresentation>();
-        if (config.IsVideoDeliveryEnabled())
-        {
-            for (var index = 0; index < imageCount; index++)
+        if (media.Kind == ParsedMediaKind.Live)
+            return new MediaPresentation
             {
-                var url = media.Attributes.GetValueOrDefault($"gallery_live_photo_{index}");
-                if (!string.IsNullOrWhiteSpace(url))
-                    livePhotos[index] = new LivePhotoPresentation(url, media.Attributes.GetValueOrDefault($"gallery_clip_type_{index}") == "4" ? 1 : 3);
-            }
-        }
+                CoverCaption = $"📺 播放地址: {media.SourceUrl}",
+                LiveReplayRank = config.IsDouyinLiveReplayEnabled() && media.Attributes.GetValueOrDefault("live_status") == "1"
+                    ? static stream => -stream.CurrentQn : null,
+            };
+
+        var gallery = GalleryPresentation.FromMedia(media, config, "抖音图文", MediaCardPlatform.Douyin);
 
         return new MediaPresentation
         {
             CoverMode = media.Kind switch
             {
                 ParsedMediaKind.Track => CoverMode.RenderWithoutImage,
-                ParsedMediaKind.Gallery when imageCount == 1 && livePhotos.Count == 0 => CoverMode.Skip,
+                ParsedMediaKind.Gallery when gallery.ImageCount == 1 && gallery.LivePhotos.Count == 0 => CoverMode.Skip,
                 _ => CoverMode.Default,
             },
             ForwardArticleTitle = media.Kind == ParsedMediaKind.Article ? "抖音文章" : null,
             SendArticleMusic = media.Kind == ParsedMediaKind.Article && media.Assets.Any(asset => asset.Kind == MediaAssetKind.Audio),
-            Gallery = new GalleryPresentation("抖音图文", MediaCardPlatform.Douyin, livePhotos),
+            Gallery = gallery,
             AudioReply = !config.DevelopmentMode && media.Kind == ParsedMediaKind.Track
                 ? new AudioReplyPresentation(RefreshMissingAudio: true, AllowCoverVideo: true)
                 : null,
@@ -88,6 +86,8 @@ public sealed class DouyinProviderModule : MyParserProviderModuleBase, ICookieVa
     public bool IsPluginResultMessage(string text)
     {
         return text.StartsWith("Douyin 解析", StringComparison.OrdinalIgnoreCase)
+               || text.StartsWith("📺 播放地址: https://live.douyin.com/", StringComparison.OrdinalIgnoreCase)
+               || text.StartsWith("📺 播放地址: https://webcast.amemv.com/", StringComparison.OrdinalIgnoreCase)
                || text.StartsWith("抖音解析", StringComparison.OrdinalIgnoreCase);
     }
 

@@ -7,14 +7,17 @@ using ShiroBot.SDK.Abstractions;
 
 namespace Shirobot.Plugin.MyParser.Downloading;
 
-internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDownloadService hostServices)
+internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDownloadService hostServices,
+    int targetSeconds, int maxMegabytes)
 {
     private const int MaxPlaylistBytes = 2 * 1024 * 1024;
+    private readonly long _maxBytes = maxMegabytes <= 0 ? long.MaxValue : maxMegabytes * 1024L * 1024L;
 
     private static readonly HttpClient PlaylistHttp = new(SafeHttpTransport.CreateHandler());
 
     public async Task<ProviderLiveReplayClipDownloadResult> DownloadAsync(ProviderLiveReplayClipDownloadRequest request, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         Exception? lastError = null;
         foreach (var stream in request.Streams.OrderBy(request.StreamRank))
         {
@@ -39,15 +42,15 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
         var dir = MyParserRuntime.CreateTempDirectory();
         Directory.CreateDirectory(dir);
         var outputPath = Path.Combine(dir, $"live_{SanitizeFileName(request.MediaId, 40)}_{DateTimeOffset.UtcNow:yyyyMMddHHmmss}.mp4");
-        var durationSeconds = Math.Clamp(config.BilibiliLiveReplayClipSeconds, 3, 3000);
+        var durationSeconds = Math.Clamp(targetSeconds, 3, 3000);
         var playlist = await BuildStaticReplayPlaylistAsync(request, stream.Url, dir, durationSeconds, cancellationToken);
         var timeoutSeconds = Math.Max(30, durationSeconds * 2 + 60);
 
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         linkedCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-        if (!await TryBuildFmp4ClipAsync(request, stream, playlist.Path, outputPath, linkedCts.Token))
+        if (!await TryBuildSharpMp4ClipAsync(request, stream, playlist.Path, outputPath, linkedCts.Token))
         {
-        var ffmpeg = ProviderDownloadService.ResolveFfmpegPath(config)
+            var ffmpeg = ProviderDownloadService.ResolveFfmpegPath(config)
                          ?? throw new InvalidOperationException("当前直播流无法由 SharpMP4 直接处理，且未找到 ffmpeg 回退程序。请配置 FfmpegPath 或将 ffmpeg 加入 PATH。");
             await CutStaticLiveClipAsync(ffmpeg, playlist.Path, outputPath, timeoutSeconds, linkedCts.Token);
         }
@@ -61,10 +64,7 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
     {
         var segmentDir = Path.Combine(dir, $"segments_{DateTimeOffset.UtcNow:yyyyMMddHHmmssfff}");
         Directory.CreateDirectory(segmentDir);
-        var maxBytes = config.BilibiliLiveReplayClipMaxMegabytes <= 0
-            ? long.MaxValue
-            : config.BilibiliLiveReplayClipMaxMegabytes * 1024L * 1024L;
-        var (parsed, downloadedSegments, totalSeconds, resolvedPlaylistUrl) = await WaitForEnoughReplaySegmentsAsync(request, playlistUrl, durationSeconds, segmentDir, maxBytes, cancellationToken);
+        var (parsed, downloadedSegments, totalSeconds, resolvedPlaylistUrl) = await WaitForEnoughReplaySegmentsAsync(request, playlistUrl, durationSeconds, segmentDir, _maxBytes, cancellationToken);
         playlistUrl = resolvedPlaylistUrl;
         var selected = downloadedSegments.Select(i => i.Segment).ToList();
 
@@ -168,6 +168,9 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
             }
 
             var waitSeconds = Math.Clamp(durationSeconds - totalSeconds, 2, 5);
+            // 单分片窗口会直接替换上一片，刷新间隔应短于分片时长。
+            if (parsed.Segments.Count == 1)
+                waitSeconds = Math.Min(waitSeconds, Math.Max(0.5, parsed.Segments[0].DurationSeconds / 2));
             global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser {request.PlatformDisplayName} 直播回溯分片不足，等待更多分片: requested={durationSeconds}s, available={totalSeconds:F1}s, collected={collectedSegments.Count}, latest_window={parsed.Segments.Count}, new={newSegments}, wait={waitSeconds:F1}s");
             await Task.Delay(TimeSpan.FromSeconds(waitSeconds), cancellationToken);
         }
@@ -273,14 +276,15 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
         }
     }
 
-    private async Task<bool> TryBuildFmp4ClipAsync(
+    private async Task<bool> TryBuildSharpMp4ClipAsync(
         ProviderLiveReplayClipDownloadRequest request,
         ProviderLiveReplayStream stream,
         string playlistPath,
         string outputPath,
         CancellationToken cancellationToken)
     {
-        if (!string.Equals(stream.Format, "fmp4", StringComparison.OrdinalIgnoreCase))
+        var isTs = string.Equals(stream.Format, "ts", StringComparison.OrdinalIgnoreCase);
+        if (!isTs && !string.Equals(stream.Format, "fmp4", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -301,20 +305,24 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
             .Select(line => line.Trim())
             .Where(line => line.Length > 0 && !line.StartsWith('#'))
             .ToArray();
-        if (string.IsNullOrWhiteSpace(mapUri) || segmentPaths.Length == 0 || segmentPaths.Any(path => !File.Exists(path)))
+        if (segmentPaths.Length == 0 || segmentPaths.Any(path => !File.Exists(path)))
         {
             return false;
         }
 
-        var initPath = outputPath + ".init.m4s";
         try
         {
-            var maxBytes = config.BilibiliLiveReplayClipMaxMegabytes <= 0
-                ? long.MaxValue
-                : config.BilibiliLiveReplayClipMaxMegabytes * 1024L * 1024L;
-            await DownloadSegmentAsync(request, mapUri, initPath, maxBytes, cancellationToken);
-            await using (var output = new BufferedStream(new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.Read)))
+            if (isTs)
             {
+                if (mapLine is not null) return false;
+                await Task.Run(() => SharpMp4MediaService.MuxTransportStream(segmentPaths, outputPath, cancellationToken), cancellationToken);
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(mapUri)) return false;
+                var initPath = outputPath + ".init.m4s";
+                await DownloadSegmentAsync(request, mapUri, initPath, _maxBytes, cancellationToken);
+                await using var output = new BufferedStream(new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.Read));
                 foreach (var path in new[] { initPath }.Concat(segmentPaths))
                 {
                     await using var input = new BufferedStream(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read));
@@ -323,7 +331,7 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
             }
 
             await Task.Run(() => SharpMp4MediaService.Validate(outputPath), cancellationToken);
-            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser {request.PlatformDisplayName} SharpMP4 fMP4 直播片段拼接完成: segments={segmentPaths.Length}, output={outputPath}");
+            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser {request.PlatformDisplayName} SharpMP4 {stream.Format} 直播片段合成完成: segments={segmentPaths.Length}, output={outputPath}");
             return true;
         }
         catch (OperationCanceledException)
@@ -332,7 +340,7 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
         }
         catch (Exception ex)
         {
-            BotLog.Warning($"MyParser {request.PlatformDisplayName} SharpMP4 fMP4 直播片段处理失败，回退 ffmpeg: error={ex.Message}");
+            BotLog.Warning($"MyParser {request.PlatformDisplayName} SharpMP4 {stream.Format} 直播片段处理失败，回退 ffmpeg: error={ex.Message}");
             return false;
         }
     }
@@ -341,7 +349,7 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
     {
         if (remainingBytes <= 0)
         {
-            throw new InvalidOperationException($"直播片段超过大小限制：{config.BilibiliLiveReplayClipMaxMegabytes}MB。");
+            throw new InvalidOperationException($"直播片段超过大小限制：{maxMegabytes}MB。");
         }
 
         var downloadRequest = new HttpRangeDownloadRequest(
@@ -354,8 +362,8 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
             4,
             (method, range) => request.CreateSegmentRequest(method, url, range),
             statusCode => new InvalidOperationException($"直播分片下载 HTTP {(int)statusCode}"),
-            _ => new InvalidOperationException($"直播片段超过大小限制：{config.BilibiliLiveReplayClipMaxMegabytes}MB。"),
-            () => new InvalidOperationException($"直播片段超过大小限制：{config.BilibiliLiveReplayClipMaxMegabytes}MB。"),
+            _ => new InvalidOperationException($"直播片段超过大小限制：{maxMegabytes}MB。"),
+            () => new InvalidOperationException($"直播片段超过大小限制：{maxMegabytes}MB。"),
             (index, statusCode) => new InvalidOperationException($"直播分片 {index} 不支持 Range：HTTP {(int)statusCode}"),
             (index, contentRange) => new InvalidOperationException($"直播分片 {index} Content-Range 不匹配：{contentRange}"),
             (index, copied, expected) => new InvalidOperationException($"直播分片 {index} 大小不匹配：{copied} != {expected}"),
@@ -469,7 +477,10 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
 
             if (line.StartsWith('#'))
             {
-                if (pendingDuration is not null && IsSegmentScopedTag(line))
+                // 时间线中断和缺片标记也可能出现在 EXTINF 之前。
+                if (line.Equals("#EXT-X-DISCONTINUITY", StringComparison.OrdinalIgnoreCase)
+                    || line.Equals("#EXT-X-GAP", StringComparison.OrdinalIgnoreCase)
+                    || pendingDuration is not null && IsSegmentScopedTag(line))
                 {
                     pendingTags.Add(RewriteUriAttributeLine(line, playlistUrl));
                 }
@@ -492,10 +503,8 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
     private static bool IsSegmentScopedTag(string line)
     {
         return line.StartsWith("#EXT-X-BYTERANGE", StringComparison.OrdinalIgnoreCase)
-               || line.StartsWith("#EXT-X-DISCONTINUITY", StringComparison.OrdinalIgnoreCase)
                || line.StartsWith("#EXT-X-PROGRAM-DATE-TIME", StringComparison.OrdinalIgnoreCase)
                || line.StartsWith("#EXT-X-DATERANGE", StringComparison.OrdinalIgnoreCase)
-               || line.StartsWith("#EXT-X-GAP", StringComparison.OrdinalIgnoreCase)
                || line.StartsWith("#EXT-X-PART", StringComparison.OrdinalIgnoreCase)
                || line.StartsWith("#EXT-X-PRELOAD-HINT", StringComparison.OrdinalIgnoreCase);
     }
@@ -550,12 +559,9 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
             throw new InvalidDataException("直播片段输出为空或过小。");
         }
 
-        var maxBytes = config.BilibiliLiveReplayClipMaxMegabytes <= 0
-            ? long.MaxValue
-            : config.BilibiliLiveReplayClipMaxMegabytes * 1024L * 1024L;
-        if (info.Length > maxBytes)
+        if (info.Length > _maxBytes)
         {
-            throw new InvalidOperationException($"直播片段过大：{info.Length / 1024 / 1024}MB > {config.BilibiliLiveReplayClipMaxMegabytes}MB。");
+            throw new InvalidOperationException($"直播片段过大：{info.Length / 1024 / 1024}MB > {maxMegabytes}MB。");
         }
 
         await using var file = File.OpenRead(path);

@@ -16,6 +16,7 @@ internal static partial class HeyboxPostReader
 
         var blocks = new List<HeyboxArticleBlock>();
         var images = new List<string>();
+        var livePhotos = new Dictionary<int, string>();
         var videos = new List<string>();
         var isVideo = Flag(link, "has_video");
         if (isVideo)
@@ -26,7 +27,7 @@ internal static partial class HeyboxPostReader
         }
         else
         {
-            ReadBody(Text(link, "text"), blocks, images, videos);
+            ReadBody(Text(link, "text"), blocks, images, videos, livePhotos);
         }
         var plainText = string.Join("\n\n", blocks.Where(block => block.Type == HeyboxArticleBlockType.Text)
             .Select(block => block.Text));
@@ -55,6 +56,7 @@ internal static partial class HeyboxPostReader
             CoverUrl = isVideo ? MediaUrl(Text(link, "video_thumb")) : images.FirstOrDefault(),
             Blocks = blocks,
             ImageUrls = images,
+            LivePhotoUrls = livePhotos,
             VideoUrls = videos,
             ViewCount = Number(link, "click") is { } views && views > 0 ? views : null,
             LikeCount = Number(link, "link_award_num"),
@@ -70,7 +72,8 @@ internal static partial class HeyboxPostReader
         };
     }
 
-    private static void ReadBody(string? body, List<HeyboxArticleBlock> blocks, List<string> images, List<string> videos)
+    private static void ReadBody(string? body, List<HeyboxArticleBlock> blocks, List<string> images, List<string> videos,
+        Dictionary<int, string> livePhotos)
     {
         if (string.IsNullOrWhiteSpace(body)) return;
         if (!body.TrimStart().StartsWith('['))
@@ -91,9 +94,17 @@ internal static partial class HeyboxPostReader
                     AddText(blocks, Text(item, "text") ?? "");
                     break;
                 case "img":
-                    var image = MediaUrl(Text(item, "url"));
-                    if (image is not null && !images.Any(existing => ImageIdentity(existing) == ImageIdentity(OriginalImageUrl(image))))
+                    if (MediaUrl(Text(item, "url")) is not { } image) break;
+                    var identity = ImageIdentity(OriginalImageUrl(image));
+                    var index = images.FindIndex(existing => ImageIdentity(existing) == identity);
+                    if (index < 0)
+                    {
+                        index = images.Count;
                         AddMedia(blocks, images, HeyboxArticleBlockType.Image, image, Text(item, "desc"));
+                    }
+                    // 正文 HTML 和 img 可能指向同一张图，实况视频跟随去重后的图片位置。
+                    if (MediaUrl(Text(item, "live_url")) is { } liveUrl)
+                        livePhotos.TryAdd(index, liveUrl);
                     break;
                 case "video":
                     AddMedia(blocks, videos, HeyboxArticleBlockType.Video, Text(item, "url") ?? Text(item, "video_url"));

@@ -1,5 +1,4 @@
 using MyParser.Provider.Heybox.Models;
-using MyParser.Provider.Heybox.Parsing;
 using ShiroBot.SDK.Models;
 
 namespace MyParser.Provider.Heybox.Parsing;
@@ -20,9 +19,24 @@ public sealed class HeyboxParseProvider(HeyboxParser parser) : IIncomingMessageP
         return HeyboxLightAppUrlExtractor.ExtractParseText(message);
     }
 
-    public async Task<ParsedMedia> ParseAsync(string text, CancellationToken cancellationToken = default)
+    public async Task<ParsedMedia> ParseAsync(string text, CancellationToken cancellationToken = default) =>
+        MapPost(await Parser.ParseAsync(text, cancellationToken));
+
+    internal ParsedMedia MapPost(HeyboxParseResult result)
     {
-        var result = await Parser.ParseAsync(text, cancellationToken);
+        var attributes = new Dictionary<string, string>
+        {
+            ["views"] = result.ViewCount?.ToString() ?? string.Empty, ["likes"] = result.LikeCount?.ToString() ?? string.Empty,
+            ["comments"] = result.CommentCount?.ToString() ?? string.Empty, ["source_kind"] = result.SourceKind ?? string.Empty,
+            ["favorites"] = result.FavoriteCount?.ToString() ?? string.Empty, ["shares"] = result.ShareCount?.ToString() ?? string.Empty,
+            ["video_count"] = result.VideoUrls.Count.ToString(), ["image_count"] = result.ImageUrls.Count.ToString(),
+            ["author_avatar_url"] = result.AuthorAvatarUrl ?? string.Empty,
+            ["publish_time"] = result.PublishTime?.ToString("O") ?? string.Empty,
+            ["topics"] = string.Join('\n', result.Topics.Where(topic => !string.IsNullOrWhiteSpace(topic))),
+        };
+        foreach (var (index, url) in result.LivePhotoUrls)
+            attributes[$"gallery_live_photo_{index}"] = url;
+
         return new ParsedMedia
         {
             ProviderId = Id,
@@ -51,16 +65,7 @@ public sealed class HeyboxParseProvider(HeyboxParser parser) : IIncomingMessageP
                 },
                 Text = block.Text, Url = block.Url, Caption = block.Caption, Level = block.HeadingLevel,
             }).ToArray(),
-            Attributes = new Dictionary<string, string>
-            {
-                ["views"] = result.ViewCount?.ToString() ?? string.Empty, ["likes"] = result.LikeCount?.ToString() ?? string.Empty,
-                ["comments"] = result.CommentCount?.ToString() ?? string.Empty, ["source_kind"] = result.SourceKind ?? string.Empty,
-                ["favorites"] = result.FavoriteCount?.ToString() ?? string.Empty, ["shares"] = result.ShareCount?.ToString() ?? string.Empty,
-                ["video_count"] = result.VideoUrls.Count.ToString(), ["image_count"] = result.ImageUrls.Count.ToString(),
-                ["author_avatar_url"] = result.AuthorAvatarUrl ?? string.Empty,
-                ["publish_time"] = result.PublishTime?.ToString("O") ?? string.Empty,
-                ["topics"] = string.Join('\n', result.Topics.Where(topic => !string.IsNullOrWhiteSpace(topic))),
-            },
+            Attributes = attributes,
         };
     }
 

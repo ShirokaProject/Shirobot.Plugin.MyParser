@@ -47,8 +47,27 @@ internal sealed record SelectionPresentation(
 
 internal sealed record GalleryPresentation(
     string DefaultSenderName,
-    MediaCardPlatform Platform,
-    IReadOnlyDictionary<int, LivePhotoPresentation> LivePhotos);
+    MediaCardPlatform? Platform,
+    int ImageCount,
+    IReadOnlyDictionary<int, LivePhotoPresentation> LivePhotos)
+{
+    public static GalleryPresentation FromMedia(ParsedMedia media, PluginConfig config,
+        string defaultSenderName, MediaCardPlatform? platform = null)
+    {
+        var imageCount = media.Assets.Count(asset => asset.Kind == MediaAssetKind.Image);
+        var livePhotos = new Dictionary<int, LivePhotoPresentation>();
+        if (config.IsVideoDeliveryEnabled())
+        {
+            for (var index = 0; index < imageCount; index++)
+            {
+                var url = media.Attributes.GetValueOrDefault($"gallery_live_photo_{index}");
+                if (!string.IsNullOrWhiteSpace(url))
+                    livePhotos[index] = new LivePhotoPresentation(url, media.Attributes.GetValueOrDefault($"gallery_clip_type_{index}") == "4" ? 1 : 3);
+            }
+        }
+        return new GalleryPresentation(defaultSenderName, platform, imageCount, livePhotos);
+    }
+}
 
 internal sealed record LivePhotoPresentation(string Url, int LoopCount);
 

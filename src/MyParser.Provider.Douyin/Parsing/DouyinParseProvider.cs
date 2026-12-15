@@ -41,18 +41,7 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IIncomingMessageP
     {
         var result = await Parser.ParseAsync(text, cancellationToken);
         if (result.StandaloneMusic is { } music) return MapMusic(result, music);
-        if (result.IsIgnored)
-        {
-            return new ParsedMedia
-            {
-                ProviderId = Id,
-                ProviderName = Name,
-                MediaId = result.AwemeId,
-                Kind = ParsedMediaKind.Other,
-                SourceUrl = result.SourceUrl,
-                Title = result.Title,
-            };
-        }
+        if (result.LiveRoom is { } room) return MapLive(result, room);
 
         var attributes = new Dictionary<string, string>
         {
@@ -147,6 +136,37 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IIncomingMessageP
                 .Concat(result.Comments.Select(comment => ToCommentBlock(comment, "comment")))
                 .Concat(result.OverflowComments.Select(comment => ToCommentBlock(comment, "comment_overflow")))
                 .ToArray(),
+        };
+    }
+
+    private ParsedMedia MapLive(DouyinParseResult result, DouyinLiveRoom room)
+    {
+        var headers = new Dictionary<string, string>
+        {
+            ["User-Agent"] = DouyinConstants.UserAgent, ["Referer"] = "https://live.douyin.com/",
+            ["Origin"] = "https://live.douyin.com", ["Accept"] = "*/*",
+        };
+        var start = room.IsLive && result.CreateTimeUnixSeconds is > 0 and <= 253402300799
+            ? DateTimeOffset.FromUnixTimeSeconds(result.CreateTimeUnixSeconds) : (DateTimeOffset?)null;
+        return new ParsedMedia
+        {
+            ProviderId = Id, ProviderName = Name, MediaId = result.AwemeId, Kind = ParsedMediaKind.Live,
+            SourceUrl = result.SourceUrl, Title = result.Title, CoverUrl = result.CoverUrl, Tags = result.Tags,
+            AuthorName = result.AuthorName, AuthorId = result.AuthorId,
+            Assets = room.Streams.Select((stream, index) => new MediaAsset
+            {
+                Kind = MediaAssetKind.LiveStream, Url = stream.Url, Protocol = "http_hls", Format = "ts",
+                QualityId = stream.Quality, CdnIndex = index, RequestHeaders = headers,
+            }).ToArray(),
+            Attributes = new Dictionary<string, string>
+            {
+                ["room_id"] = room.WebRid ?? result.AwemeId,
+                ["live_status"] = room.IsLive ? "1" : "0",
+                ["live_start"] = start?.ToString("O", CultureInfo.InvariantCulture) ?? string.Empty,
+                ["author_avatar_url"] = result.AuthorAvatarUrl ?? string.Empty,
+                ["author_followers"] = result.AuthorFollowerCount.ToString(CultureInfo.InvariantCulture),
+                ["audience_count"] = room.AudienceCount ?? string.Empty,
+            },
         };
     }
 

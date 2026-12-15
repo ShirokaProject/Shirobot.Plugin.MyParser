@@ -14,6 +14,7 @@ public sealed class HeyboxParseResult
     public string? PlainText { get; init; }
     public IReadOnlyList<HeyboxArticleBlock> Blocks { get; init; } = [];
     public IReadOnlyList<string> ImageUrls { get; init; } = [];
+    public IReadOnlyDictionary<int, string> LivePhotoUrls { get; init; } = new Dictionary<int, string>();
     public IReadOnlyList<string> VideoUrls { get; init; } = [];
     public long? ViewCount { get; init; }
     public long? LikeCount { get; init; }

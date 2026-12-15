@@ -3,7 +3,7 @@ namespace MyParser.Provider.Douyin.Models;
 public sealed record DouyinParseResult
 {
     public required string AwemeId { get; init; }
-    public bool IsIgnored { get; init; }
+    public DouyinLiveRoom? LiveRoom { get; init; }
     public bool IsStory { get; init; }
     public bool Is25Story { get; init; }
     public string? SourceUrl { get; init; }
@@ -42,15 +42,12 @@ public sealed record DouyinParseResult
     public bool IsArticle => ArticleBlocks.Count > 0;
     public bool IsGallery => !IsArticle && Images.Count > 0;
     public bool IsVideo => !IsArticle && !string.IsNullOrWhiteSpace(VideoUrl);
-
-    public static DouyinParseResult IgnoredLive(string sourceUrl) => new()
-    {
-        AwemeId = "live",
-        SourceUrl = sourceUrl,
-        Title = "抖音直播",
-        IsIgnored = true,
-    };
 }
+
+public sealed record DouyinLiveRoom(string? WebRid, bool IsLive, string? AudienceCount,
+    IReadOnlyList<DouyinLiveStream> Streams);
+
+public sealed record DouyinLiveStream(string Url, int Quality);
 
 public sealed record DouyinStandaloneMusic(
     bool IsOriginalSound,

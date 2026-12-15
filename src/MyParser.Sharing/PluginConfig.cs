@@ -81,9 +81,6 @@ public sealed class PluginConfig
     [ConfigField("留空自动查找。部分处理需要 ffprobe。", Label = "【媒体】FFmpeg 路径", Placeholder = "ffmpeg")]
     public string FfmpegPath { get; set; } = string.Empty;
 
-    [ConfigField("用 FFmpeg 定格原图；关闭则定格视频末帧。", Label = "【媒体】实况照片定格原图")]
-    public bool UseFfmpegLivePhotoKeyFrame { get; set; }
-
     // Bilibili
     [ConfigField("识别聊天中的链接。", Label = "【Bilibili】自动解析")]
     public bool AutoParseBilibiliLinks { get; set; } = true;
@@ -116,8 +113,17 @@ public sealed class PluginConfig
     [ConfigField("识别聊天中的链接。", Label = "【抖音】自动解析")]
     public bool AutoParseDouyinLinks { get; set; } = true;
 
-    [ConfigField("发送作品封面卡片。", Label = "【抖音】发送封面")]
+    [ConfigField("发送作品和直播间封面卡片。", Label = "【抖音】发送封面")]
     public bool SendDouyinCover { get; set; } = true;
+
+    [ConfigField("尝试发送直播回溯片段。", Label = "【抖音】直播回溯")]
+    public bool SendDouyinLiveReplayClip { get; set; } = true;
+
+    [ConfigField("回溯片段的目标时长。", Label = "【抖音】回溯时长（秒）", Min = 3, Max = 3000)]
+    public int DouyinLiveReplayClipSeconds { get; set; } = 30;
+
+    [ConfigField("回溯片段的下载大小上限。", Label = "【抖音】回溯上限（MB）", Min = 1, Max = 2048)]
+    public int DouyinLiveReplayClipMaxMegabytes { get; set; } = 256;
 
     [ConfigField("发送热门评论。需要有效 Cookie。", Label = "【抖音】发送评论")]
     public bool DouyinFetchComments { get; set; } = true;
@@ -185,6 +191,7 @@ public sealed class PluginConfig
     public bool IsVideoDeliveryEnabled() => !DevelopmentMode && SendVideoSegment;
     public bool IsVideoFileUploadEnabled() => !DevelopmentMode && UploadVideoAsFile;
     public bool IsBilibiliLiveReplayEnabled() => !DevelopmentMode && SendBilibiliLiveReplayClip;
+    public bool IsDouyinLiveReplayEnabled() => !DevelopmentMode && SendDouyinLiveReplayClip;
 
     public bool IsCoverEnabled(string platform) => SendCoverImages && (platform.ToLowerInvariant() switch
     {

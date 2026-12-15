@@ -35,17 +35,13 @@ internal static partial class DouyinUrlMatcher
 
     private static bool IsSupportedDouyinUrl(Uri uri)
     {
-        var host = uri.Host;
         var path = uri.AbsolutePath;
         if (ShareLinkDomains.IsShortHost(SharePlatform.Douyin, uri.IdnHost))
             return path.Split('/', StringSplitOptions.RemoveEmptyEntries).Length == 1;
         if (!ShareLinkDomains.IsSiteHost(SharePlatform.Douyin, uri.IdnHost)) return false;
 
-        if (string.Equals(host, "live.douyin.com", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(host, "webcast.amemv.com", StringComparison.OrdinalIgnoreCase))
-            return true;
-
-        return ExtractMusicId(uri) is not null
+        return DouyinUrlParser.ExtractLiveLink(uri) is not null
+               || ExtractMusicId(uri) is not null
                || VideoPathRegex().IsMatch(path)
                || NotePathRegex().IsMatch(path)
                || AwemeDetailPathRegex().IsMatch(path)

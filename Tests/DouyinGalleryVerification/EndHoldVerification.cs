@@ -91,10 +91,10 @@ internal static class EndHoldVerification
         await Run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=lime:size=72x96", "-frames:v", "1", keyPhoto);
         var request = new ProviderLivePhotoVideoRequest(motion, keyPhoto, LoopCount: 3);
         var native = await (Task<string>)service.GetMethod("BuildLivePhotoVideoAsync")!.Invoke(Activator.CreateInstance(service),
-            [new PluginConfig(), request, CancellationToken.None])!;
-        Check(Math.Abs(await Duration(native) - 6) < 0.08, "The default path must hold the motion video's last frame.");
+            [new PluginConfig(), request with { KeyPhotoPath = null }, CancellationToken.None])!;
+        Check(Math.Abs(await Duration(native) - 6) < 0.08, "Without a key photo, each loop must hold the last frame.");
         var result = await (Task<string>)service.GetMethod("BuildLivePhotoVideoAsync")!.Invoke(Activator.CreateInstance(service),
-            [new PluginConfig { UseFfmpegLivePhotoKeyFrame = true }, request, CancellationToken.None])!;
+            [new PluginConfig(), request, CancellationToken.None])!;
         var pixels = Path.Combine(directory, "key-photo-cycle.rgb");
         await Run("ffmpeg", "-v", "error", "-i", result, "-vf", "scale=1:1,format=rgb24", "-f", "rawvideo", pixels);
         var rgb = await File.ReadAllBytesAsync(pixels);

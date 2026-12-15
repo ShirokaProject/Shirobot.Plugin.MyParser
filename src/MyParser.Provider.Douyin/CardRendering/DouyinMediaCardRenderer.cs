@@ -25,14 +25,14 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
             return await RenderCommentsAsync(media, cancellationToken).ConfigureAwait(false);
         }
 
-        if (purpose != ProviderCardPurpose.Main || media.Kind is not (ParsedMediaKind.Video or ParsedMediaKind.Gallery or ParsedMediaKind.Article or ParsedMediaKind.Track)) return null;
+        if (purpose != ProviderCardPurpose.Main || media.Kind is not (ParsedMediaKind.Video or ParsedMediaKind.Gallery or ParsedMediaKind.Article or ParsedMediaKind.Track or ParsedMediaKind.Live)) return null;
 
         Bitmap? cover = null;
         Bitmap? avatar = null;
         try
         {
             var avatarUrl = media.Attributes.GetValueOrDefault("author_avatar_url");
-            if (media.Kind == ParsedMediaKind.Track)
+            if (media.Kind is ParsedMediaKind.Track or ParsedMediaKind.Live)
             {
                 cover = await LoadOptionalImageAsync(media.CoverUrl, media, "cover", cancellationToken).ConfigureAwait(false);
                 avatar = await LoadOptionalImageAsync(avatarUrl, media, "avatar", cancellationToken, avatarSize: 32).ConfigureAwait(false);
@@ -57,6 +57,7 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
     internal static MediaCardViewModel CreateViewModel(ParsedMedia media, Bitmap? cover, Bitmap? avatar)
     {
         if (media.Kind == ParsedMediaKind.Track) return CreateMusicViewModel(media, cover, avatar, allowFileReplies: true);
+        if (media.Kind == ParsedMediaKind.Live) return CreateLiveViewModel(media, cover, avatar);
         var isArticle = media.Kind == ParsedMediaKind.Article;
         var isGallery = media.Kind == ParsedMediaKind.Gallery;
         var imageCount = media.Assets.Count(asset => asset.Kind == MediaAssetKind.Image);
@@ -115,6 +116,32 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
             ExtraText = music,
             AuthorName = media.AuthorName ?? "未知用户",
             AuthorMeta = string.Join(" · ", authorMeta),
+        };
+    }
+
+    private static MediaCardViewModel CreateLiveViewModel(ParsedMedia media, Bitmap? cover, Bitmap? avatar)
+    {
+        var live = Value(media, "live_status") == "1";
+        var meta = "房间号 " + Value(media, "room_id");
+        var metrics = new List<MediaCardMetric>();
+        if (live && Value(media, "audience_count") is { Length: > 0 } audience)
+            metrics.Add(new(MediaCardIcons.Fire, "在线观众", MediaCardViewModel.FormatCount(audience)));
+        if (live && DateTimeOffset.TryParse(Value(media, "live_start"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var start))
+        {
+            meta += " · " + start.ToOffset(TimeSpan.FromHours(8)).ToString("MM-dd HH:mm", CultureInfo.InvariantCulture) + " 开播";
+            var elapsed = DateTimeOffset.UtcNow - start;
+            if (elapsed > TimeSpan.Zero)
+                metrics.Add(new(MediaCardIcons.Clock, "已播", $"{(int)elapsed.TotalHours}:{elapsed.Minutes:D2}:{elapsed.Seconds:D2}"));
+        }
+        return new MediaCardViewModel
+        {
+            Platform = MediaCardPlatform.Douyin, Cover = cover, Avatar = avatar,
+            BadgeText = live ? "直播中" : "未开播", BadgeIcon = live ? MediaCardIcons.Waveform : MediaCardIcons.Clock,
+            Title = string.IsNullOrWhiteSpace(media.Title) ? "抖音直播" : media.Title,
+            Meta = meta, Description = string.Empty, Tags = media.Tags, Metrics = metrics,
+            AuthorName = string.IsNullOrWhiteSpace(media.AuthorName) ? "主播" : media.AuthorName,
+            AuthorMeta = long.TryParse(Value(media, "author_followers"), out var followers) && followers > 0
+                ? "粉丝 " + MediaCardViewModel.FormatCount(Value(media, "author_followers")) : "主播",
         };
     }
 

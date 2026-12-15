@@ -41,12 +41,14 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
         var deliverVideo = Config.IsVideoDeliveryEnabled() && !presentation.PreviewOnly;
         using var preparationCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var hasArticleMusic = media.Kind == ParsedMediaKind.Article && presentation.SendArticleMusic;
+        var hasGalleryMusic = media.Kind == ParsedMediaKind.Gallery && presentation.Gallery is not null
+            && media.Assets.Any(asset => asset.Kind == MediaAssetKind.Audio);
         var videoDownload = media.Kind == ParsedMediaKind.Video && deliverVideo
             ? _video.DownloadVideoAsync(media, preparationCts.Token)
             : null;
         var audioDownload = media.Kind == ParsedMediaKind.Track || hasArticleMusic
             ? _audio.DownloadTrackAsync(media, preparationCts.Token)
-            : media.Kind == ParsedMediaKind.Gallery && presentation.Gallery is not null
+            : hasGalleryMusic
                 ? _visual.DownloadGalleryMusicAsync(media, preparationCts.Token)
                 : null;
         var galleryDownload = media.Kind == ParsedMediaKind.Gallery
@@ -54,8 +56,7 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
             : null;
         var prepareVoice = media.Kind == ParsedMediaKind.Track
             || hasArticleMusic
-            || media.Kind == ParsedMediaKind.Gallery && presentation.Gallery is { } gallery
-                && media.Assets.Count(asset => asset.Kind == MediaAssetKind.Image) > gallery.LivePhotos.Count;
+            || hasGalleryMusic && presentation.Gallery is { } gallery && gallery.ImageCount > gallery.LivePhotos.Count;
         // 按目标会话的语音策略提前编码；其他会话直接发送原音频。
         var recordPreparation = prepareVoice && audioDownload is not null && _audio.NeedsSilk(message, presentation.PreferAudioFileInQqGroups)
             ? Task.Run(async () => await _audio.PrepareTrackSegmentsAsync(message, media,

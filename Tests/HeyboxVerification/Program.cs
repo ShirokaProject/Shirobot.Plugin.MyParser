@@ -25,6 +25,7 @@ Equal("-48000001020000web", HeyboxDeviceToken.BuildFingerprint(new Dictionary<st
 }));
 VerifyDeviceRequest();
 VerifyPost();
+VerifyLivePhotoGallery();
 await VerifyCompleteLayout();
 await VerifyArticleRenderer(new ParsedMedia
 {
@@ -117,6 +118,38 @@ static void VerifyPost()
     Throws<HeyboxParseException>(() => HeyboxPostReader.Read(empty.RootElement, "", "1"));
     VerifyArticlePresentation(post);
     VerifyArticleImages();
+}
+
+static void VerifyLivePhotoGallery()
+{
+    var body = JsonSerializer.Serialize(new object[]
+    {
+        new { type = "text", text = "Gallery" },
+        new { type = "img", url = "https://img.test/still.jpg" },
+        new { type = "html", text = "<img src=\"https://imgheybox.max-c.com/live/a.webp\">" },
+        new { type = "img", url = "https://img.test/b.webp?thumbnail/850x1450", live_url = "https://video.test/b.mov" },
+        new { type = "img", url = "https://imgheybox1.max-c.com/live/a.webp?thumbnail/850x1450", live_url = "//video.test/a.mov?x=1&amp;y=2" },
+        new { type = "img", url = "https://img.test/c.jpg", live_url = "file:///invalid.mov" },
+    });
+    using var document = JsonDocument.Parse(JsonSerializer.Serialize(new
+    {
+        result = new { link = new { text = body, has_video = 0, use_concept_type = 1 } },
+    }));
+    var config = new PluginConfig();
+    using var provider = new HeyboxParseProvider(new HeyboxParser(config));
+    var media = provider.MapPost(HeyboxPostReader.Read(document.RootElement, "", "live"));
+    Equal(ParsedMediaKind.Gallery, media.Kind);
+    Equal(4, media.Assets.Count);
+    Equal(true, media.Assets.All(asset => asset.Kind == MediaAssetKind.Image));
+    Equal("https://img.test/b.webp", media.Assets[2].Url);
+
+    IProviderMediaPresentation module = new HeyboxProviderModule();
+    var gallery = module.Describe(media, config).Gallery!;
+    Equal(2, gallery.LivePhotos.Count);
+    Equal(new LivePhotoPresentation("https://video.test/a.mov?x=1&y=2", 3), gallery.LivePhotos[1]);
+    Equal(new LivePhotoPresentation("https://video.test/b.mov", 3), gallery.LivePhotos[2]);
+    config.SendVideoSegment = false;
+    Equal(0, module.Describe(media, config).Gallery?.LivePhotos.Count ?? 0);
 }
 
 static void VerifyArticlePresentation(HeyboxParseResult post)
@@ -318,6 +351,7 @@ static async Task VerifyRequests()
             TextLength = media.Content.Sum(block => block.Text?.Length ?? 0),
             TextBlocks = media.Content.Count(block => !string.IsNullOrEmpty(block.Text)),
             Images = media.Assets.Count(asset => asset.Kind == MediaAssetKind.Image),
+            LivePhotos = ((IProviderMediaPresentation)new HeyboxProviderModule()).Describe(media, new PluginConfig()).Gallery?.LivePhotos.Count ?? 0,
         }));
         if (media.Kind == ParsedMediaKind.Article)
         {

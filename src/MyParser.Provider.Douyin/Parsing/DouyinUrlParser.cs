@@ -3,6 +3,8 @@ using Shirobot.Plugin.MyParser.Parsing;
 
 namespace MyParser.Provider.Douyin.Parsing;
 
+internal readonly record struct DouyinLiveLink(string Id, bool IsWebRoom);
+
 internal static partial class DouyinUrlParser
 {
     public static bool ContainsDouyinUrl(string text) => ExtractDouyinUrl(text) is not null;
@@ -14,6 +16,29 @@ internal static partial class DouyinUrlParser
     {
         return DouyinUrlMatcher.ExtractDouyinUrl(text);
     }
+
+    // 直播网页用固定房间号，移动端分享链接用本场直播 ID。
+    public static DouyinLiveLink? ExtractLiveLink(Uri uri)
+    {
+        if (!ShareLinkDomains.IsSiteHost(SharePlatform.Douyin, uri.IdnHost)) return null;
+        var path = uri.AbsolutePath;
+        var liveHost = uri.IdnHost.Equals("live.douyin.com", StringComparison.OrdinalIgnoreCase);
+        if (LiveSharePathRegex().Match(path) is { Success: true } share)
+            return new(share.Groups[1].Value, false);
+        if (liveHost && IsRoomNumber(path.Trim('/'))) return new(path.Trim('/'), true);
+        if (LiveWebPathRegex().Match(path) is { Success: true } web)
+            return new(web.Groups[1].Value, true);
+        if (!liveHost && !uri.IdnHost.Equals("webcast.amemv.com", StringComparison.OrdinalIgnoreCase)
+            && !path.Contains("/webcast/", StringComparison.OrdinalIgnoreCase) && path is not ("/" or "/live" or "/live/"))
+            return null;
+
+        var webRid = GetQueryValue(uri.Query, "web_rid") ?? GetQueryValue(uri.Query, "webRid");
+        if (IsRoomNumber(webRid)) return new(webRid!, true);
+        var roomId = GetQueryValue(uri.Query, "room_id") ?? GetQueryValue(uri.Query, "room_id_str");
+        return IsRoomNumber(roomId) ? new(roomId!, false) : null;
+    }
+
+    internal static bool IsRoomNumber(string? id) => id is { Length: > 0 and <= 25 } && id.All(char.IsAsciiDigit);
 
     public static string? ExtractAwemeId(string input)
     {
@@ -76,4 +101,10 @@ internal static partial class DouyinUrlParser
 
     [GeneratedRegex(@"^[1-9][0-9]{14,24}$")]
     private static partial Regex BareAwemeIdRegex();
+
+    [GeneratedRegex(@"^/(?:douyin/)?webcast/(?:reflow|room)/([0-9]{1,25})(?:/|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex LiveSharePathRegex();
+
+    [GeneratedRegex(@"^/(?:root/)?live/([0-9]{1,25})/?$", RegexOptions.IgnoreCase)]
+    private static partial Regex LiveWebPathRegex();
 }

@@ -7,6 +7,21 @@ namespace Shirobot.Plugin.MyParser.Downloading;
 
 internal static class SharpMp4MediaService
 {
+    public static void MuxTransportStream(IEnumerable<string> segmentPaths, string outputPath, CancellationToken cancellationToken)
+    {
+        IEnumerable<Stream> OpenSegments()
+        {
+            foreach (var path in segmentPaths)
+            {
+                using var input = OpenRead(path);
+                yield return input;
+            }
+        }
+
+        using var output = new BufferedStream(new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.Read));
+        MpegTsMuxer.Mux(OpenSegments(), output, cancellationToken, new HostTemporaryStorageFactory());
+    }
+
     public static void Mux(string videoPath, string audioPath, string outputPath)
     {
         using var videoStream = OpenRead(videoPath);

@@ -45,7 +45,10 @@ internal sealed class ProviderDownloadService
         ProviderLiveReplayClipDownloadRequest request,
         CancellationToken cancellationToken = default)
     {
-        var downloader = new LiveReplayClipDownloader(config, this);
+        var (seconds, maxMegabytes) = request.PlatformId == "douyin"
+            ? (config.DouyinLiveReplayClipSeconds, config.DouyinLiveReplayClipMaxMegabytes)
+            : (config.BilibiliLiveReplayClipSeconds, config.BilibiliLiveReplayClipMaxMegabytes);
+        var downloader = new LiveReplayClipDownloader(config, this, seconds, maxMegabytes);
         return downloader.DownloadAsync(request, cancellationToken);
     }
 
@@ -65,9 +68,7 @@ internal sealed class ProviderDownloadService
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(request.LoopCount, 1);
         cancellationToken.ThrowIfCancellationRequested();
-        // Frame compositing is optional; do not launch an auto-discovered ffmpeg for the normal Live Photo path.
-        var ffmpeg = config.UseFfmpegLivePhotoKeyFrame ? ResolveFfmpegPath(config) : null;
-        if (!string.IsNullOrWhiteSpace(request.KeyPhotoPath) && ffmpeg is not null)
+        if (File.Exists(request.KeyPhotoPath) && ResolveFfmpegPath(config) is { } ffmpeg)
         {
             var directory = MyParserRuntime.CreateTempDirectory();
             try
