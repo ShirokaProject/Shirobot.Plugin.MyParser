@@ -93,6 +93,7 @@
         <Style Selector="TextBlock.glassText">
             <Setter Property="Foreground" Value="{DynamicResource GlassText}" />
             <Setter Property="FontSize" Value="10" />
+            <Setter Property="LineHeight" Value="14" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
@@ -193,11 +194,13 @@
                         <!-- 平台 | 时长：合并为一个胶囊 -->
                         <Border Width="1" Height="10" Background="{DynamicResource GlassDivider}" VerticalAlignment="Center"
                                 Margin="2,0" IsVisible="{Binding HasBadge}" />
-                        <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding HasBadge}">
+                        <Grid ColumnDefinitions="12,Auto" ColumnSpacing="4" Height="16" VerticalAlignment="Center"
+                              IsVisible="{Binding HasBadge}">
                             <Path Data="{Binding BadgeIcon, Converter={x:Static vm:MediaCardGeometryConverter.Instance}}"
-                                  Fill="{DynamicResource GlassText}" Stretch="Uniform" Width="7.5" Height="7.5" VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding BadgeText}" Classes="glassText" />
-                        </StackPanel>
+                                  Fill="{DynamicResource GlassText}" Stretch="Uniform" Width="8" Height="8"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="{Binding BadgeText}" Classes="glassText" />
+                        </Grid>
                     </StackPanel>
                 </Border>
 
@@ -207,13 +210,13 @@
             <Border Margin="{Binding SheetMargin}" VerticalAlignment="Top" Padding="16,0,16,14">
                 <StackPanel Spacing="12">
                     <!-- 标题 + 元信息 -->
-                    <StackPanel Spacing="5">
+                    <StackPanel Spacing="4">
                         <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextTitle}"
                                    FontSize="16.5" FontWeight="Bold" LineHeight="23" TextWrapping="Wrap"
                                    MaxLines="3" TextTrimming="CharacterEllipsis" />
                         <TextBlock Text="{Binding Meta}" IsVisible="{Binding HasMeta}"
                                    Foreground="{DynamicResource TextMeta}"
-                                   FontSize="10" FontWeight="Medium" TextWrapping="Wrap" />
+                                   FontSize="10" LineHeight="14" FontWeight="Medium" TextWrapping="Wrap" />
                     </StackPanel>
 
                     <!-- 简介 -->
@@ -243,7 +246,7 @@
                     <!-- 数据：图标使用平台渐变 -->
                     <Border IsVisible="{Binding HasMetrics}" Background="{DynamicResource PanelBg}"
                             BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1"
-                            CornerRadius="14" Padding="4,10">
+                            CornerRadius="14" Padding="4,8">
                         <Border.BackdropEffect>
                             <BlurEffect Radius="16" />
                         </Border.BackdropEffect>
@@ -255,16 +258,19 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:MediaCardMetric">
-                                    <StackPanel Spacing="3" HorizontalAlignment="Center">
-                                        <StackPanel Orientation="Horizontal" Spacing="3" HorizontalAlignment="Center">
+                                    <StackPanel Spacing="2" Margin="2,0">
+                                        <Grid ColumnDefinitions="12,*" ColumnSpacing="4" Height="14" HorizontalAlignment="Center">
                                             <Path Data="{Binding Icon, Converter={x:Static vm:MediaCardGeometryConverter.Instance}}"
                                                   Fill="{Binding $parent[UserControl].((vm:MediaCardViewModel)DataContext).AccentGradient}"
-                                                  Stretch="Uniform" Width="10" Height="10" VerticalAlignment="Center" />
-                                            <TextBlock Text="{Binding Label}" Foreground="{DynamicResource MetricLabel}"
-                                                       FontSize="9" FontWeight="Medium" VerticalAlignment="Center" />
-                                        </StackPanel>
+                                                  Stretch="Uniform" Width="10" Height="10"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Label}" Foreground="{DynamicResource MetricLabel}"
+                                                       FontSize="9" LineHeight="14" FontWeight="Medium" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </Grid>
                                         <TextBlock Text="{Binding Value}" Foreground="{DynamicResource MetricNumber}"
-                                                   FontSize="13.5" FontWeight="Bold" LineHeight="18" HorizontalAlignment="Center" />
+                                                   FontSize="13.5" FontWeight="Bold" LineHeight="18" FontFeatures="tnum"
+                                                   TextAlignment="Center" TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
