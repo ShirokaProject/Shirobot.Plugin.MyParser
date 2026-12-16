@@ -87,12 +87,27 @@ internal static partial class DouyinUrlParser
 
     public static Uri MakeAbsolute(Uri location, Uri baseUri) => location.IsAbsoluteUri ? location : new Uri(baseUri, location);
 
+    public static IEnumerable<string> GetSharePageUrls(string awemeId, string originalUrl)
+    {
+        var videoShareUrl = $"https://www.iesdouyin.com/share/video/{awemeId}/";
+        var noteShareUrl = $"https://www.iesdouyin.com/share/note/{awemeId}/";
+        var slidesShareUrl = $"https://www.iesdouyin.com/share/slides/{awemeId}/";
+        var path = new Uri(originalUrl).AbsolutePath;
+        var isGallery = path.Contains("/note/", StringComparison.OrdinalIgnoreCase)
+                        || path.Contains("/slides/", StringComparison.OrdinalIgnoreCase);
+        return (isGallery
+                ? new[] { slidesShareUrl, noteShareUrl, videoShareUrl, originalUrl }
+                : new[] { videoShareUrl, slidesShareUrl, noteShareUrl, originalUrl })
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+    }
+
     private static string[] AwemeIdPatterns() =>
     [
         @"/video/(\d{15,25})",
         @"/note/(\d{15,25})",
         @"/aweme/detail/(\d{15,25})",
         @"/share/video/(\d{15,25})",
+        @"/share/slides/(\d{15,25})(?:/|$)",
         @"modal_id=(\d{15,25})",
         "aweme_id[=\\\"':]+(\\d{15,25})",
         "itemId[\\\"':]+(\\d{15,25})",

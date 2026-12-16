@@ -78,7 +78,7 @@ internal static partial class DouyinUrlMatcher
     [GeneratedRegex(@"^/aweme/detail/(\d{15,25})(?:/|$)", RegexOptions.IgnoreCase)]
     private static partial Regex AwemeDetailPathRegex();
 
-    [GeneratedRegex(@"^/share/(?:video|note)/(\d{15,25})(?:/|$)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^/share/(?:video|note|slides)/(\d{15,25})(?:/|$)", RegexOptions.IgnoreCase)]
     private static partial Regex ShareWorkPathRegex();
 
     [GeneratedRegex(@"^/(?:share/)?music/([0-9]{15,25})/?$", RegexOptions.IgnoreCase)]
