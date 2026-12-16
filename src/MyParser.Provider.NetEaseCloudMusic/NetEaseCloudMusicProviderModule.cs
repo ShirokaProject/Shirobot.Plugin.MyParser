@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
+using MyParser.Provider.NetEaseCloudMusic.Models;
 using MyParser.Provider.NetEaseCloudMusic.Parsing;
+using MyParser.Provider.NetEaseCloudMusic.Views;
+using ShiroBot.SDK.Abstractions;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser.MessageHandling;
@@ -19,10 +22,29 @@ public sealed class NetEaseCloudMusicProviderModule : MyParserProviderModuleBase
     MediaPresentation IProviderMediaPresentation.Describe(ParsedMedia media, PluginConfig config) =>
         new()
         {
+            CoverMode = media.Kind == ParsedMediaKind.Collection ? CoverMode.RenderWithoutImage : CoverMode.Default,
+            SuppressCollectionLinks = media.Kind == ParsedMediaKind.Collection,
+            Selection = media.Kind == ParsedMediaKind.Collection ? CreateAlbumSelection(media) : null,
             PreferAudioFileInQqGroups = !config.PreferNetEaseCloudMusicGroupVoice,
             AudioReply = new AudioReplyPresentation(RefreshMissingAudio: false, AllowCoverVideo: false,
                 MissingAudioHint: "请重新解析歌曲后再回复 mp3。"),
         };
+
+    private static SelectionPresentation CreateAlbumSelection(ParsedMedia media)
+    {
+        var songs = NetEaseParseProvider.GetAlbumTracks(media).ToArray();
+        var songIds = songs.Select(song => long.Parse(song.Attributes["song_id"])).ToArray();
+        var lines = new List<string> { $"网易云音乐专辑：{media.Title} - {media.AuthorName}" };
+        for (var index = 0; index < songs.Length; index++)
+            lines.Add($"{index + 1}. {songs[index].Text} - {songs[index].Caption} [id:{songIds[index]}]");
+        lines.Add(songs.Length == 0 ? "专辑暂无曲目。" : "回复序号即可发送歌曲。");
+        return new SelectionPresentation(string.Join(Environment.NewLine, lines), RegisterOnCover: true,
+            (source, messageId, _, _) =>
+            {
+                if (songIds.Length > 0)
+                    SearchReplySongIds[BuildSearchReplyCacheKey(source, messageId)] = songIds;
+            });
+    }
 
     public IReadOnlyList<ProviderCookieDescriptor> CookieDescriptors =>
     [
@@ -51,7 +73,7 @@ public sealed class NetEaseCloudMusicProviderModule : MyParserProviderModuleBase
     public string? NormalizeParseText(IncomingMessage message)
     {
         var text = GetPlainText(message);
-        if (NetEaseUrlParser.ContainsNetEaseSongUrl(text))
+        if (NetEaseUrlParser.ContainsNetEaseSongUrl(text) || NetEaseUrlParser.ExtractAlbumId(text) is not null)
         {
             return NetEaseUrlParser.NormalizeParseText(text);
         }
@@ -98,7 +120,7 @@ public sealed class NetEaseCloudMusicProviderModule : MyParserProviderModuleBase
     {
         if (!context.Config.EnableNetEaseCloudMusic)
         {
-            await context.BotContext.Message.ReplyAsync(message, "网易云音乐解析已关闭。");
+            await ReplyWithSearchCardAsync(context, message, NetEaseSearchCardViewModel.ForNotice("网易云音乐解析已关闭。"));
             return;
         }
 
@@ -106,38 +128,70 @@ public sealed class NetEaseCloudMusicProviderModule : MyParserProviderModuleBase
         if (keyword.StartsWith("#wyy", StringComparison.OrdinalIgnoreCase)) keyword = keyword[4..].Trim();
         if (string.IsNullOrWhiteSpace(keyword))
         {
-            await context.BotContext.Message.ReplyAsync(message, "用法：#wyy <歌名/歌手>。回复候选序号即可发送歌曲。");
+            await ReplyWithSearchCardAsync(context, message, NetEaseSearchCardViewModel.Usage);
             return;
         }
 
         if (context.PrimaryProvider is not NetEaseParseProvider provider)
         {
-            await context.BotContext.Message.ReplyAsync(message, "网易云音乐解析器尚未初始化。");
+            await ReplyWithSearchCardAsync(context, message, NetEaseSearchCardViewModel.ForNotice("网易云音乐解析器尚未初始化。"));
             return;
         }
 
-        var songs = await provider.Parser.SearchAsync(keyword, 10).ConfigureAwait(false);
-        if (songs.Count == 0)
+        IReadOnlyList<NetEaseSearchSong> songs;
+        try
         {
-            await context.BotContext.Message.ReplyAsync(message, "未搜索到网易云歌曲：" + keyword);
+            songs = await provider.Parser.SearchAsync(keyword, 10).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            BotLog.Warning($"网易云音乐搜索失败：{exception.Message}");
+            await ReplyWithSearchCardAsync(context, message, NetEaseSearchCardViewModel.ForNotice("暂时无法搜索歌曲，请稍后重试。"));
             return;
         }
 
-        var lines = new List<string> { "网易云音乐搜索结果：" };
-        var songIds = new List<long>(songs.Count);
-        var i = 1;
-        foreach (var song in songs)
+        var coverTasks = songs.Select(song => song.CoverUrl).OfType<string>()
+            .Where(url => !string.IsNullOrWhiteSpace(url)).Distinct(StringComparer.Ordinal)
+            .ToDictionary(url => url, url => NetEaseMediaCardRenderer.LoadOptionalCoverAsync(
+                context.HostServices, url, "https://music.163.com/", NetEaseSearchCardRow.CoverSize), StringComparer.Ordinal);
+        try
         {
-            lines.Add($"{i}. {song.Name} - {song.Artists}《{song.Album}》 [id:{song.Id}]");
-            songIds.Add(song.Id);
-            i++;
+            await Task.WhenAll(coverTasks.Values).ConfigureAwait(false);
+            var covers = coverTasks.ToDictionary(pair => pair.Key, pair => pair.Value.Result, StringComparer.Ordinal);
+            var card = NetEaseSearchCardViewModel.ForResults(keyword, songs, covers);
+            var messageId = await ReplyWithSearchCardAsync(context, message, card);
+            if (songs.Count > 0 && !string.IsNullOrWhiteSpace(messageId))
+            {
+                SearchReplySongIds[BuildSearchReplyCacheKey(message, messageId)] = songs.Select(song => song.Id).ToArray();
+            }
         }
-        lines.Add("回复序号即可发送歌曲。");
-        var response = await context.BotContext.Message.ReplyAsync(message, string.Join(Environment.NewLine, lines));
-        if (!string.IsNullOrWhiteSpace(response.MessageId))
+        finally
         {
-            SearchReplySongIds[BuildSearchReplyCacheKey(message, response.MessageId)] = songIds;
+            foreach (var task in coverTasks.Values)
+                if (task.IsCompletedSuccessfully) task.Result?.Dispose();
         }
+    }
+
+    private static async Task<string?> ReplyWithSearchCardAsync(
+        ProviderCommandContext context, IncomingMessage message, NetEaseSearchCardViewModel card)
+    {
+        try
+        {
+            var uri = await context.HostServices.RenderCardUriAsync<NetEaseSearchCard>(
+                card, "neteasecloudmusic", card.IsUsage ? "search_usage" : "search_results",
+                options: NetEaseMediaCardRenderer.ListRenderOptions).ConfigureAwait(false);
+            var sent = await context.HostServices.SendImageAsync(message,
+                new ImageSegment(uri) { Summary = $"网易云音乐 · {card.Title}" }).ConfigureAwait(false);
+            if (sent.IsSuccess) return sent.MessageId;
+
+            BotLog.Warning($"网易云音乐搜索卡发送失败：{sent.ErrorMessage}");
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            BotLog.Warning($"网易云音乐搜索卡发送失败：{exception.Message}");
+        }
+
+        return null;
     }
 
     private static IReadOnlyList<long>? TryGetCachedSearchReplySongIds(IncomingMessage message, string replyMessageId, int index)
@@ -155,7 +209,8 @@ public sealed class NetEaseCloudMusicProviderModule : MyParserProviderModuleBase
 
     private static IReadOnlyList<long>? TryPickDeferredSongIds(string text, int index)
     {
-        if (!text.StartsWith("网易云音乐搜索结果：", StringComparison.OrdinalIgnoreCase)) return null;
+        if (!text.StartsWith("网易云音乐搜索结果：", StringComparison.OrdinalIgnoreCase)
+            && !text.StartsWith("网易云音乐专辑：", StringComparison.OrdinalIgnoreCase)) return null;
         var ids = new List<long>();
         foreach (var line in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
         {

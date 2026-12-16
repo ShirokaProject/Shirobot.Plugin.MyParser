@@ -14,11 +14,17 @@ internal static partial class NetEaseUrlParser
     public static string? NormalizeParseText(string text)
     {
         text = text.Trim();
+        if (NetEaseUrlMatcher.ExtractAlbumIdFromUrl(text) is { } albumId)
+            return BuildAlbumUrl(albumId);
         var id = ExtractSongId(text);
         return id is null ? ExtractSongUrl(text) ?? ExtractShortUrl(text) : BuildSongUrl(id.Value);
     }
 
     public static string BuildSongUrl(long songId) => $"https://music.163.com/song?id={songId}";
+
+    public static string BuildAlbumUrl(long albumId) => $"https://music.163.com/album?id={albumId}";
+
+    public static long? ExtractAlbumId(string text) => NetEaseUrlMatcher.ExtractAlbumIdFromUrl(text);
 
     public static string BuildInternalSongUri(long songId) => $"netease://song?id={songId}";
 

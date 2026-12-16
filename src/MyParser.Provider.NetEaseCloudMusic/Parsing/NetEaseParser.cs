@@ -7,7 +7,7 @@ using MyParser.Provider.NetEaseCloudMusic.Parsing;
 
 namespace MyParser.Provider.NetEaseCloudMusic.Parsing;
 
-public sealed class NetEaseParser : IParserHttpClientAccessor, IDisposable
+public sealed partial class NetEaseParser : IParserHttpClientAccessor, IDisposable
 {
     private const string SongUrlApi = "https://interface3.music.163.com/eapi/song/enhance/player/url/v1";
     // interface3 在部分网络环境下会提前断开连接；歌曲详情走网页版域名更稳定。
@@ -56,7 +56,10 @@ public sealed class NetEaseParser : IParserHttpClientAccessor, IDisposable
                 GetString(song, "name") ?? id.ToString(),
                 JoinNames(song, "ar") ?? JoinNames(song, "artists") ?? "未知歌手",
                 album.ValueKind == JsonValueKind.Object ? GetString(album, "name") ?? "未知专辑" : "未知专辑",
-                album.ValueKind == JsonValueKind.Object ? GetString(album, "picUrl") : null));
+                album.ValueKind == JsonValueKind.Object ? GetString(album, "picUrl") : null)
+            {
+                DurationMs = GetNullableInt64(song, "dt") ?? GetNullableInt64(song, "duration"),
+            });
         }
         return list;
     }

@@ -93,7 +93,8 @@ internal static partial class NetEaseLightAppUrlExtractor
     {
         foreach (var url in urls.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            if (NetEaseUrlParser.ContainsNetEaseSongUrl(url)) return NetEaseUrlParser.NormalizeParseText(url);
+            if (NetEaseUrlParser.ContainsNetEaseSongUrl(url) || NetEaseUrlParser.ExtractAlbumId(url) is not null)
+                return NetEaseUrlParser.NormalizeParseText(url);
         }
 
         return null;
