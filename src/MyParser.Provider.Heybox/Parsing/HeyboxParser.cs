@@ -44,7 +44,7 @@ public sealed class HeyboxParser(PluginConfig config) : IDisposable
         }).AbsoluteUri;
     }
 
-    private static HttpClient CreateHttpClient(PluginConfig config) => new(SafeHttpTransport.CreateHandler())
+    private static HttpClient CreateHttpClient(PluginConfig config) => new(SafeHttpTransport.CreatePlatformHandler(config, "heybox"))
     {
         Timeout = TimeSpan.FromSeconds(Math.Clamp(config.RequestTimeoutSeconds, 5, 60)),
     };

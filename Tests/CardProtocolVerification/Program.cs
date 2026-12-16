@@ -36,7 +36,7 @@ using var http = new HttpClient();
 try
 {
     using var imageFixture = new CardImageFixture();
-    var heyboxConfig = new PluginConfig { FileProtocol = 1, HttpProxy = imageFixture.Url };
+    var heyboxConfig = new PluginConfig { HeyboxUseProxy = true, FileProtocol = 1, HttpProxy = imageFixture.Url };
     using (var lifetime = (IDisposable)Activator.CreateInstance(assembly.GetType("Shirobot.Plugin.MyParser.ProviderHostServices", true)!, [bot, heyboxConfig])!)
     {
         var type = assembly.GetType("MyParser.Provider.Heybox.HeyboxMediaCardRenderer", true)!;

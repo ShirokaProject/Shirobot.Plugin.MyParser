@@ -122,7 +122,7 @@ internal sealed partial class YouTubeParseProvider(PluginConfig config, HttpClie
 
     private static HttpClient CreateHttpClient(PluginConfig config)
     {
-        var proxy = HttpProxySettings.Create(config.HttpProxy);
+        var proxy = HttpProxySettings.Create(config.GetHttpProxy("youtube"));
         return new HttpClient(new HttpClientHandler
         {
             Proxy = proxy, UseProxy = true, AutomaticDecompression = DecompressionMethods.All,

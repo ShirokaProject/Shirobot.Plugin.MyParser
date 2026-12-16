@@ -54,7 +54,7 @@ public sealed class BilibiliParser : IParserHttpClientAccessor, IVideoDownloadGa
         _ownsHttpClient = httpClient is null;
         if (httpClient is null)
         {
-            _handler = BilibiliHttpClientFactory.CreateHandler();
+            _handler = BilibiliHttpClientFactory.CreateHandler(config);
             _http = new HttpClient(_handler) { Timeout = BilibiliHttpClientFactory.GetTimeout(config) };
         }
         else

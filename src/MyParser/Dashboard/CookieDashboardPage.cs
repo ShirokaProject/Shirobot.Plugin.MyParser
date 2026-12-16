@@ -114,7 +114,7 @@ internal sealed class CookieDashboardPage(ProviderSettingsMonitor settings)
 
         try
         {
-            var profile = await CookieAccountVerifier.VerifyAsync(descriptor.ProviderId, cookie, cancellationToken).ConfigureAwait(false);
+            var profile = await CookieAccountVerifier.VerifyAsync(descriptor.ProviderId, cookie, settings.GetHttpProxy(descriptor.ProviderId), cancellationToken).ConfigureAwait(false);
             if (!string.Equals(cookie, settings.ReadCookie(descriptor), StringComparison.Ordinal))
                 return DashboardResult.Error("Cookie 已更新，请重新验证账号。");
             if (profile is null)

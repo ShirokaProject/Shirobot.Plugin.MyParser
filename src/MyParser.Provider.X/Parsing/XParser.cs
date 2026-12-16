@@ -17,12 +17,12 @@ public sealed class XParser : IParserHttpClientAccessor, IDisposable
 
     private readonly HttpClient _http;
     private readonly bool _ownsHttpClient;
-    private readonly bool _usesProxy;
+    private readonly PluginConfig _config;
 
     public XParser(PluginConfig config, HttpClient? httpClient = null)
     {
         _ownsHttpClient = httpClient is null;
-        _usesProxy = !string.IsNullOrWhiteSpace(config.HttpProxy);
+        _config = config;
         _http = httpClient ?? XHttpClientFactory.Create(config);
     }
 
@@ -36,7 +36,8 @@ public sealed class XParser : IParserHttpClientAccessor, IDisposable
         }
 
         Exception? primaryError = null;
-        if (IsPrimaryAvailable())
+        var usesProxy = _config.GetHttpProxy("x") is not null;
+        if (IsPrimaryAvailable(usesProxy))
         {
             try
             {
@@ -49,7 +50,7 @@ public sealed class XParser : IParserHttpClientAccessor, IDisposable
             catch (Exception ex)
             {
                 primaryError = ex;
-                OpenPrimaryCircuit();
+                OpenPrimaryCircuit(usesProxy);
             }
         }
 
@@ -67,18 +68,18 @@ public sealed class XParser : IParserHttpClientAccessor, IDisposable
         }
     }
 
-    private bool IsPrimaryAvailable()
+    private static bool IsPrimaryAvailable(bool usesProxy)
     {
         lock (CircuitLock)
         {
-            if (!PrimaryCooldownUntil.TryGetValue(_usesProxy, out var until))
+            if (!PrimaryCooldownUntil.TryGetValue(usesProxy, out var until))
             {
                 return true;
             }
 
             if (DateTime.UtcNow >= until)
             {
-                PrimaryCooldownUntil.Remove(_usesProxy);
+                PrimaryCooldownUntil.Remove(usesProxy);
                 return true;
             }
 
@@ -86,20 +87,20 @@ public sealed class XParser : IParserHttpClientAccessor, IDisposable
         }
     }
 
-    private void OpenPrimaryCircuit()
+    private static void OpenPrimaryCircuit(bool usesProxy)
     {
         bool opened;
         lock (CircuitLock)
         {
-            var inCooldown = PrimaryCooldownUntil.TryGetValue(_usesProxy, out var until)
+            var inCooldown = PrimaryCooldownUntil.TryGetValue(usesProxy, out var until)
                              && DateTime.UtcNow < until;
             opened = !inCooldown;
-            PrimaryCooldownUntil[_usesProxy] = DateTime.UtcNow.AddMinutes(PrimaryFailureCooldownMinutes);
+            PrimaryCooldownUntil[usesProxy] = DateTime.UtcNow.AddMinutes(PrimaryFailureCooldownMinutes);
         }
 
         if (opened)
         {
-            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser X fxTwitter 主通道失败，{PrimaryFailureCooldownMinutes} 分钟内直接回退官方 Syndication（proxy={_usesProxy}）。");
+            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser X fxTwitter 主通道失败，{PrimaryFailureCooldownMinutes} 分钟内直接回退官方 Syndication（proxy={usesProxy}）。");
         }
     }
 

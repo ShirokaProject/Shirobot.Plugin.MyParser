@@ -1,13 +1,14 @@
 using System.IO;
 using SkiaSharp;
 using Shirobot.Plugin.MyParser.MessageHandling;
+using Shirobot.Plugin.MyParser.Parsing;
 
 namespace Shirobot.Plugin.MyParser.Services;
 
 internal sealed class ImageUploadPreparation(
     Func<Uri, string?> resolveLocalUrl,
     Func<byte[], string, Task<string>> publish,
-    string? httpProxy)
+    PluginConfig? config)
 {
     internal const int MaxBytes = 5 * 1024 * 1024;
     private const long MaxPixels = 64_000_000;
@@ -38,6 +39,8 @@ internal sealed class ImageUploadPreparation(
                 isRemote = registeredPath is null;
                 if (isRemote)
                 {
+                    var platform = ShareLinkDomains.FindPlatform(uri.IdnHost);
+                    var httpProxy = platform is null ? null : config?.GetHttpProxy(platform);
                     var downloaded = await RemoteImageFetchService.BuildRemoteImageAsync("MyParser", source,
                         null, "upload_image", httpProxy: httpProxy, preferFileUri: true).ConfigureAwait(false);
                     registeredPath = downloaded.LocalPath

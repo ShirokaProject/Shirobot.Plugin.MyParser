@@ -5,9 +5,9 @@ namespace MyParser.Provider.BiliBili.Infrastructure;
 
 public static class BilibiliHttpClientFactory
 {
-    public static HttpMessageHandler CreateHandler()
+    public static HttpMessageHandler CreateHandler(PluginConfig config)
     {
-        return SafeHttpTransport.CreateHandler(cookieContainer: new CookieContainer());
+        return SafeHttpTransport.CreatePlatformHandler(config, "bilibili", new CookieContainer());
     }
 
     public static TimeSpan GetTimeout(PluginConfig config)
@@ -18,6 +18,6 @@ public static class BilibiliHttpClientFactory
 
     public static HttpClient Create(PluginConfig config)
     {
-        return new HttpClient(CreateHandler()) { Timeout = GetTimeout(config) };
+        return new HttpClient(CreateHandler(config)) { Timeout = GetTimeout(config) };
     }
 }

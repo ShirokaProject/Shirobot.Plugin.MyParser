@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using Shirobot.Plugin.MyParser.Utility;
 
 namespace Shirobot.Plugin.MyParser.Parsing;
 
@@ -11,6 +12,18 @@ public static class SafeHttpTransport
 
     public const int MaximumBufferedRedirectBodyBytes = 8 * 1024 * 1024;
 
+    public static HttpMessageHandler CreatePlatformHandler(PluginConfig config, string platform, CookieContainer? cookies = null)
+        => CreateRedirectHandler(CreateSocketsHandler(cookieContainer: cookies, proxy: new PlatformProxy(config, platform)));
+
+    // 解析器长期复用 HttpClient。每次选路时读取热更新后的开关与地址，不改进程全局代理。
+    public sealed class PlatformProxy(PluginConfig config, string platform) : IWebProxy
+    {
+        private IWebProxy Current => HttpProxySettings.Create(config.GetHttpProxy(platform)) ?? HttpClient.DefaultProxy;
+        public Uri? GetProxy(Uri destination) => Current.GetProxy(destination);
+        public bool IsBypassed(Uri host) => Current.IsBypassed(host);
+        public ICredentials? Credentials { get; set; }
+    }
+
     public static HttpMessageHandler CreateHandler(
         DecompressionMethods automaticDecompression = DecompressionMethods.All,
         CookieContainer? cookieContainer = null)
@@ -20,9 +33,10 @@ public static class SafeHttpTransport
 
     public static SocketsHttpHandler CreateSocketsHandler(
         DecompressionMethods automaticDecompression = DecompressionMethods.All,
-        CookieContainer? cookieContainer = null)
+        CookieContainer? cookieContainer = null,
+        IWebProxy? proxy = null)
     {
-        var proxy = HttpClient.DefaultProxy;
+        proxy ??= HttpClient.DefaultProxy;
         return Register(new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
@@ -102,10 +116,10 @@ public static class SafeHttpTransport
         return true;
     }
 
-    public static async Task<bool> IsPublicHttpTargetAsync(Uri uri, CancellationToken cancellationToken)
+    public static async Task<bool> IsPublicHttpTargetAsync(Uri uri, CancellationToken cancellationToken, IWebProxy? proxy = null)
     {
         if (!IsAllowedUri(uri)) return false;
-        var addresses = await ResolvePublicAddressesAsync(uri.DnsSafeHost, cancellationToken, GetConfiguredProxy(uri, HttpClient.DefaultProxy) is not null).ConfigureAwait(false);
+        var addresses = await ResolvePublicAddressesAsync(uri.DnsSafeHost, cancellationToken, GetConfiguredProxy(uri, proxy ?? HttpClient.DefaultProxy) is not null).ConfigureAwait(false);
         return addresses.Length > 0;
     }
 
@@ -152,7 +166,7 @@ public static class SafeHttpTransport
             {
                 await socket.ConnectAsync(new IPEndPoint(address, endpoint.Port), cancellationToken).ConfigureAwait(false);
                 context.InitialRequestMessage.Options.Set(ConnectionDescription,
-                    $"route={(viaProxy ? "system-proxy" : "direct")}, connected_ip={address}, port={endpoint.Port}");
+                    $"route={(viaProxy ? "proxy" : "direct")}, connected_ip={address}, port={endpoint.Port}");
                 return new NetworkStream(socket, ownsSocket: true);
             }
             catch (SocketException ex)
@@ -167,7 +181,7 @@ public static class SafeHttpTransport
             }
         }
 
-        throw new HttpRequestException($"无法连接到{(viaProxy ? "系统代理" : "公网目标")}: host={endpoint.Host}, port={endpoint.Port}, ips={string.Join(",", addresses.Select(address => address.ToString()))}。", lastError);
+        throw new HttpRequestException($"无法连接到{(viaProxy ? "代理" : "公网目标")}: host={endpoint.Host}, port={endpoint.Port}, ips={string.Join(",", addresses.Select(address => address.ToString()))}。", lastError);
     }
 
     private static Uri? GetConfiguredProxy(Uri target, IWebProxy proxy)
@@ -293,10 +307,10 @@ public static class SafeHttpTransport
             {
                 while (true)
                 {
-                    var selectedProxy = GetConfiguredProxy(currentRequest.RequestUri!, HttpClient.DefaultProxy);
+                    var selectedProxy = GetConfiguredProxy(currentRequest.RequestUri!, (InnerHandler as SocketsHttpHandler)?.Proxy ?? HttpClient.DefaultProxy);
                     if (selectedProxy is not null)
                         currentRequest.Options.Set(ConnectionDescription,
-                            $"route=system-proxy, proxy_host={selectedProxy.DnsSafeHost}, proxy_port={selectedProxy.Port}");
+                            $"route=proxy, proxy_host={selectedProxy.DnsSafeHost}, proxy_port={selectedProxy.Port}");
                     response = await base.SendAsync(currentRequest, cancellationToken).ConfigureAwait(false);
                     if ((request.Options.TryGetValue(FollowRedirects, out var followRedirects) && !followRedirects)
                         || !RedirectStatusCodes.Contains(response.StatusCode) || response.Headers.Location is null)

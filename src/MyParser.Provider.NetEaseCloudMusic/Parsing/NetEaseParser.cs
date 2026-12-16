@@ -21,7 +21,7 @@ public sealed partial class NetEaseParser : IParserHttpClientAccessor, IDisposab
     public NetEaseParser(PluginConfig config)
     {
         _apiTimeout = TimeSpan.FromSeconds(Math.Clamp(config.RequestTimeoutSeconds, 5, 300));
-        _http = new NetEaseHttp(_apiTimeout);
+        _http = new NetEaseHttp(config, _apiTimeout);
     }
 
     public static bool LooksLikeCookie(string cookie) => !string.IsNullOrWhiteSpace(cookie)
