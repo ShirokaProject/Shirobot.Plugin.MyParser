@@ -534,12 +534,7 @@ public sealed class DouyinParseService(HttpClient http, IReadOnlyList<IDouyinWor
 
     private async Task<(string Html, JsonDocument Doc)> FetchSharePageHtmlAndDataAsync(string awemeId, string originalUrl, CancellationToken cancellationToken)
     {
-        var videoShareUrl = $"https://www.iesdouyin.com/share/video/{awemeId}/";
-        var noteShareUrl = $"https://www.iesdouyin.com/share/note/{awemeId}/";
-        var urls = (originalUrl.Contains("/note/", StringComparison.OrdinalIgnoreCase)
-                ? new[] { noteShareUrl, videoShareUrl, originalUrl }
-                : new[] { videoShareUrl, noteShareUrl, originalUrl })
-            .Distinct(StringComparer.OrdinalIgnoreCase);
+        var urls = DouyinUrlParser.GetSharePageUrls(awemeId, originalUrl);
         Exception? lastNetworkError = null;
         DouyinContentUnavailableException? unavailable = null;
         string? filterReason = null;
