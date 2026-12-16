@@ -5,7 +5,34 @@ public sealed record NetEaseSearchSong(
     string Name,
     string Artists,
     string Album,
-    string? CoverUrl);
+    string? CoverUrl)
+{
+    public long? DurationMs { get; init; }
+}
+
+public sealed record NetEaseAlbumSong(
+    long Id,
+    string Name,
+    string Artists,
+    long? DurationMs,
+    string? CoverUrl,
+    int? TrackNumber,
+    string? Disc);
+
+public sealed record NetEaseAlbumResult
+{
+    public required long AlbumId { get; init; }
+    public required string Title { get; init; }
+    public required string Artists { get; init; }
+    public string? CoverUrl { get; init; }
+    public required string SourceUrl { get; init; }
+    public string? Description { get; init; }
+    public long? PublishTime { get; init; }
+    public string? Company { get; init; }
+    public string? Type { get; init; }
+    public string? SubType { get; init; }
+    public required IReadOnlyList<NetEaseAlbumSong> Songs { get; init; }
+}
 
 public sealed record NetEaseParseResult
 {

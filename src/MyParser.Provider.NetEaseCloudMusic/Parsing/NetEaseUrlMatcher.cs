@@ -22,6 +22,32 @@ internal static partial class NetEaseUrlMatcher
         return null;
     }
 
+    public static long? ExtractAlbumIdFromUrl(string text)
+    {
+        foreach (var uri in ShareLinkDomains.EnumerateLinks(text))
+        {
+            if (!ShareLinkDomains.IsSiteHost(SharePlatform.NetEase, uri.IdnHost)) continue;
+            var path = uri.AbsolutePath.TrimEnd('/');
+            var query = uri.Query;
+            if (uri.Fragment.StartsWith("#/", StringComparison.Ordinal))
+            {
+                var route = uri.Fragment[1..].Split('?', 2);
+                path = route[0].TrimEnd('/');
+                query = route.Length == 2 ? "?" + route[1] : string.Empty;
+            }
+            if (path is not ("/album" or "/m/album")) continue;
+            foreach (var part in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var pair = part.Split('=', 2);
+                if (pair.Length == 2
+                    && string.Equals(Uri.UnescapeDataString(pair[0]), "id", StringComparison.OrdinalIgnoreCase)
+                    && long.TryParse(Uri.UnescapeDataString(pair[1]), out var id) && id > 0)
+                    return id;
+            }
+        }
+        return null;
+    }
+
     public static string? ExtractSongUrl(string text)
     {
         var id = ExtractSongIdFromUrl(text);

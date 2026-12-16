@@ -8,6 +8,8 @@
 // 评论卡页脚预览：--comment-footer [输出目录]
 // 小黑盒文章预览：--heybox-article [输出目录]
 // 小黑盒摘要卡预览：--heybox-cover [输出目录]
+// 网易云 #wyy 用法与候选列表卡预览：--netease-search [输出目录]
+// 网易云专辑卡预览（真实数据）：--netease-album [输出目录] [专辑链接]
 // 默认使用仓库自带的演示图片（src/MyParser/Assets/Demo）。
 using Avalonia;
 using Avalonia.Controls;
@@ -19,8 +21,10 @@ using Avalonia.Styling;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using MyParser.Provider.NetEaseCloudMusic.Views;
+using MyParser.Provider.NetEaseCloudMusic.Parsing;
 using MyParser.Provider.Heybox.Views;
 using Shirobot.Plugin.MyParser.CardRendering;
+using Shirobot.Plugin.MyParser;
 using Shirobot.Plugin.MyParser.Parsing;
 using System.Reflection;
 using MyParser.Provider.BiliBili.Views;
@@ -37,7 +41,8 @@ var preview = args.FirstOrDefault(arg => arg is "--bilibili-failure" or "--bilib
     or "--douyin-failure" or "--douyin-content-unavailable" or "--bilibili-login-required" or "--douyin-login-required"
     or "--bilibili-media-delivery" or "--douyin-media-delivery" or "--generic-media-delivery"
     or "--heybox-failure" or "--weixin-channels-failure" or "--douyin-music"
-    or "--bilibili-live" or "--comments" or "--comment-footer" or "--youtube" or "--heybox-article" or "--heybox-cover");
+    or "--bilibili-live" or "--comments" or "--comment-footer" or "--youtube" or "--heybox-article" or "--heybox-cover"
+    or "--netease-search" or "--netease-album");
 var paths = args.Where(arg => arg != preview).ToArray();
 var output = paths.FirstOrDefault() is { } outputPath
     ? Path.GetFullPath(outputPath)
@@ -45,6 +50,73 @@ var output = paths.FirstOrDefault() is { } outputPath
 Directory.CreateDirectory(output);
 AppBuilder.Configure<App>().UseSkia().UseHarfBuzz().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
 var fontFamily = new FontFamily(OperatingSystem.IsMacOS() ? "PingFang SC" : OperatingSystem.IsWindows() ? "Microsoft YaHei" : "Noto Sans CJK SC");
+
+if (preview == "--netease-album")
+{
+    var url = paths.ElementAtOrDefault(1) ?? "https://music.163.com/album?id=18905";
+    using var provider = new NetEaseParseProvider(new NetEaseParser(new PluginConfig()));
+    var album = provider.ParseAsync(url).GetAwaiter().GetResult();
+    if (album.Kind != ParsedMediaKind.Collection)
+        throw new ArgumentException("请输入网易云音乐专辑链接。");
+
+    using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+    using var cover = DownloadCover(album.CoverUrl);
+    var trackCovers = new Dictionary<string, Bitmap?>(StringComparer.Ordinal);
+    try
+    {
+        var urls = album.Content.Select(track => track.Attributes.GetValueOrDefault("cover_url")).OfType<string>()
+            .Where(trackUrl => trackUrl.Length > 0 && trackUrl != album.CoverUrl).Distinct(StringComparer.Ordinal);
+        foreach (var trackUrl in urls) trackCovers.Add(trackUrl, DownloadCover(trackUrl));
+        var model = NetEaseSearchCardViewModel.ForAlbum(album, cover, trackCovers);
+        RenderSingleCard("netease-album", () => new NetEaseSearchCard { DataContext = model },
+            useHostScaling: true, dpi: NetEaseSearchCard.RenderDpi);
+    }
+    finally
+    {
+        foreach (var trackCover in trackCovers.Values) trackCover?.Dispose();
+    }
+    return;
+
+    Bitmap? DownloadCover(string? coverUrl)
+    {
+        if (string.IsNullOrWhiteSpace(coverUrl)) return null;
+        try
+        {
+            using var image = new MemoryStream(http.GetByteArrayAsync(coverUrl).GetAwaiter().GetResult());
+            return new Bitmap(image);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or ArgumentException)
+        {
+            Console.WriteLine($"跳过不可用封面：{ex.Message}");
+            return null;
+        }
+    }
+}
+
+if (preview == "--netease-search")
+{
+    RenderSingleCard("wyy-usage", () => new NetEaseSearchCard { DataContext = NetEaseSearchCardViewModel.Usage },
+        useHostScaling: true, dpi: NetEaseSearchCard.RenderDpi);
+
+    using var portraitCover = new Bitmap(Path.Combine(assets, "avatar.jpg"));
+    using var landscapeCover = new Bitmap(Path.Combine(assets, "background.png"));
+    var results = NetEaseSearchCardViewModel.ForResults("晴天",
+    [
+        new(1, "晴天", "周杰伦", "叶惠美", "portrait") { DurationMs = 269000 },
+        new(2, "晴天（现场版）", "周杰伦", "现场精选", "landscape") { DurationMs = 265000 },
+        new(3, "晴天（钢琴版）", "示例歌手", "钢琴精选", "portrait") { DurationMs = 203000 },
+        new(4, "晴天（吉他版）", "示例歌手", "午后吉他", "landscape") { DurationMs = 242000 },
+        new(5, "晴天（伴奏）", "示例歌手", "伴奏合集", null) { DurationMs = 269000 },
+        new(6, "等一个晴天", "示例歌手", "关于天气", "landscape") { DurationMs = 229000 },
+        new(7, "下一个晴天", "示例歌手", "夏日漫步", "portrait") { DurationMs = 180000 },
+        new(8, "晴天后的海（夏日音乐节现场版）", "示例歌手 / 海岸线乐队", "夏日漫步 · 现场录音精选", "portrait") { DurationMs = 220000 },
+        new(9, "雨过晴天 (Cover)", "Hello, Happy World!", "アコースティックライブ", "landscape") { DurationMs = 238000 },
+        new(10, "把今天留给晴天", "示例歌手", "周末歌单", "portrait") { DurationMs = 212000 },
+    ], new Dictionary<string, Bitmap?> { ["portrait"] = portraitCover, ["landscape"] = landscapeCover });
+    RenderSingleCard("wyy-results", () => new NetEaseSearchCard { DataContext = results },
+        useHostScaling: true, dpi: NetEaseSearchCard.RenderDpi);
+    return;
+}
 
 if (preview == "--comment-footer")
 {
@@ -197,7 +269,7 @@ ProviderFailureCardViewModel FailureModel(string failurePreview)
     };
 }
 
-if (preview is not null and not ("--comments" or "--youtube" or "--heybox-article" or "--heybox-cover"))
+if (preview is not null && FailurePreviews.Contains(preview))
 {
     var model = FailureModel(preview);
     using (model.Illustration)
@@ -206,7 +278,7 @@ if (preview is not null and not ("--comments" or "--youtube" or "--heybox-articl
 }
 
 void RenderSingleCard(string fileName, Func<UserControl> createCard, bool useHostScaling = false,
-    Action<UserControl>? verifyLayout = null)
+    Action<UserControl>? verifyLayout = null, double dpi = 192)
 {
     foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
     {
@@ -225,7 +297,8 @@ void RenderSingleCard(string fileName, Func<UserControl> createCard, bool useHos
         root.Arrange(new Rect(root.DesiredSize));
         verifyLayout?.Invoke(card);
         var size = root.Bounds.Size;
-        var pixels = new PixelSize((int)Math.Ceiling(size.Width * 2), (int)Math.Ceiling(size.Height * 2));
+        var scale = dpi / 96;
+        var pixels = new PixelSize((int)Math.Ceiling(size.Width * scale), (int)Math.Ceiling(size.Height * scale));
         if (useHostScaling)
         {
             card.Width = host.Width = size.Width;
@@ -244,7 +317,7 @@ void RenderSingleCard(string fileName, Func<UserControl> createCard, bool useHos
             viewbox.Arrange(new Rect(target));
             window.UpdateLayout();
         }
-        using var bitmap = new RenderTargetBitmap(pixels, useHostScaling ? new Vector(96, 96) : new Vector(192, 192));
+        using var bitmap = new RenderTargetBitmap(pixels, useHostScaling ? new Vector(96, 96) : new Vector(dpi, dpi));
         bitmap.Render(useHostScaling ? viewbox : root);
         var file = Path.Combine(output, $"{fileName}-{(theme == ThemeVariant.Light ? "light" : "dark")}.png");
         bitmap.Save(file);

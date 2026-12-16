@@ -1,0 +1,186 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:MyParser.Provider.NetEaseCloudMusic.Views"
+             xmlns:card="using:Shirobot.Plugin.MyParser.CardRendering"
+             x:Class="MyParser.Provider.NetEaseCloudMusic.Views.NetEaseSearchCard"
+             x:DataType="vm:NetEaseSearchCardViewModel"
+             Width="320">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <SolidColorBrush x:Key="BrandRed" Color="#FF344F" />
+            <!-- Material Icons: queue_music, schedule -->
+            <StreamGeometry x:Key="TrackListIcon">M3,6H15V8H3Z M3,10H15V12H3Z M3,14H11V16H3Z M17,6V14.18A3,3 0 1 0 19,17V8H22V6Z</StreamGeometry>
+            <StreamGeometry x:Key="DurationIcon">F0 M12,2A10,10 0 1 0 12,22A10,10 0 1 0 12,2 M12,4A8,8 0 1 0 12,20A8,8 0 1 0 12,4 M11,7H12.5V12.25L17,14.92L16.25,16.15L11,13V7</StreamGeometry>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <LinearGradientBrush x:Key="Surface" StartPoint="0%,0%" EndPoint="0%,100%">
+                        <GradientStop Color="#F4EEDF" Offset="0" />
+                        <GradientStop Color="#F4F4F0" Offset="0.44" />
+                        <GradientStop Color="#F0F6F8" Offset="1" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="Panel" Color="#E8FFFFFF" />
+                    <SolidColorBrush x:Key="Stroke" Color="#DCE1E5" />
+                    <SolidColorBrush x:Key="TitleText" Color="#253047" />
+                    <SolidColorBrush x:Key="MetaText" Color="#596476" />
+                    <SolidColorBrush x:Key="TrackDetailsText" Color="#667183" />
+                    <SolidColorBrush x:Key="AccentText" Color="#BE2843" />
+                    <SolidColorBrush x:Key="AccentBg" Color="#FCE9EB" />
+                    <SolidColorBrush x:Key="TrackNumberBg" Color="#EAF0F4" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <LinearGradientBrush x:Key="Surface" StartPoint="0%,0%" EndPoint="0%,100%">
+                        <GradientStop Color="#292627" Offset="0" />
+                        <GradientStop Color="#212329" Offset="0.46" />
+                        <GradientStop Color="#1C2128" Offset="1" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="Panel" Color="#292E36" />
+                    <SolidColorBrush x:Key="Stroke" Color="#454C56" />
+                    <SolidColorBrush x:Key="TitleText" Color="#F3F5F8" />
+                    <SolidColorBrush x:Key="MetaText" Color="#B7C0CF" />
+                    <SolidColorBrush x:Key="TrackDetailsText" Color="#9EABBD" />
+                    <SolidColorBrush x:Key="AccentText" Color="#FFADB7" />
+                    <SolidColorBrush x:Key="AccentBg" Color="#462B34" />
+                    <SolidColorBrush x:Key="TrackNumberBg" Color="#3A424D" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <UserControl.Styles>
+        <Style Selector="Border.panel">
+            <Setter Property="Background" Value="{DynamicResource Panel}" />
+            <Setter Property="CornerRadius" Value="14" />
+        </Style>
+    </UserControl.Styles>
+
+    <Border CornerRadius="14" ClipToBounds="True" Background="{DynamicResource Surface}">
+        <Grid>
+            <StackPanel Margin="16,12,16,14" Spacing="12">
+                <Border Classes="panel" HorizontalAlignment="Left" Padding="3,3,11,3" Margin="-4,0,0,0">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Border Width="20" Height="20" CornerRadius="10" Background="{StaticResource BrandRed}">
+                            <Path Data="{Binding Source={x:Static card:MediaCardIcons.NetEase}, Converter={x:Static card:MediaCardGeometryConverter.Instance}}"
+                                  Fill="#FFFFFF" Stretch="Uniform" Width="12" Height="12" />
+                        </Border>
+                        <TextBlock Text="网易云音乐" FontSize="10" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TitleText}" VerticalAlignment="Center" />
+                        <Border IsVisible="{Binding IsAlbum}" Width="1" Height="10" VerticalAlignment="Center"
+                                Background="{DynamicResource Stroke}" />
+                        <TextBlock IsVisible="{Binding IsAlbum}" Text="专辑" FontSize="10" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource AccentText}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+
+                <Grid ColumnDefinitions="Auto,*">
+                    <Border IsVisible="{Binding IsAlbum}" Width="{x:Static vm:NetEaseAlbumCardInfo.CoverSize}"
+                            Height="{x:Static vm:NetEaseAlbumCardInfo.CoverSize}" Margin="0,0,12,0"
+                            CornerRadius="10" ClipToBounds="True" Background="{DynamicResource AccentBg}">
+                        <Grid>
+                            <Image Source="{Binding AlbumCover}" Stretch="UniformToFill" IsVisible="{Binding HasAlbumCover}"
+                                   RenderOptions.BitmapInterpolationMode="HighQuality" />
+                            <Path IsVisible="{Binding !HasAlbumCover}"
+                                  Data="{Binding Source={x:Static card:MediaCardIcons.Album}, Converter={x:Static card:MediaCardGeometryConverter.Instance}}"
+                                  Fill="{DynamicResource AccentText}" Stretch="Uniform" Width="26" Height="26" />
+                        </Grid>
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                            <TextBlock Text="{Binding Title}" FontSize="16.5" FontWeight="Bold" LineHeight="23"
+                                       Foreground="{DynamicResource TitleText}" TextWrapping="Wrap" MaxLines="2"
+                                       TextTrimming="CharacterEllipsis" />
+                            <Border Grid.Column="1" IsVisible="{Binding HasSongs}" Background="{DynamicResource AccentBg}"
+                                    CornerRadius="7" Padding="8,3" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding CountText}" FontSize="10" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource AccentText}" />
+                            </Border>
+                        </Grid>
+                        <TextBlock Text="{Binding Subtitle}" FontSize="11" Foreground="{DynamicResource MetaText}"
+                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Grid>
+
+                <TextBlock IsVisible="{Binding HasAlbumDescription}" Text="{Binding AlbumDescription}"
+                           FontSize="11" LineHeight="17" Foreground="{DynamicResource MetaText}"
+                           TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
+
+                <Border Classes="panel" Padding="12,10" IsVisible="{Binding IsUsage}">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="{x:Static vm:NetEaseSearchCardViewModel.CommandUsage}"
+                                   FontSize="13" FontWeight="Bold" Foreground="{DynamicResource TitleText}" />
+                        <TextBlock FontSize="11" Foreground="{DynamicResource MetaText}">
+                            <Run Text="例如：" /><Run Text="{x:Static vm:NetEaseSearchCardViewModel.Example}"
+                                                    Foreground="{DynamicResource AccentText}" FontWeight="SemiBold" />
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="panel" Padding="12,12,12,8" IsVisible="{Binding HasSongs}">
+                    <StackPanel>
+                        <Grid ColumnDefinitions="16,Auto" ColumnSpacing="4" Height="16" HorizontalAlignment="Left">
+                            <Path Data="{StaticResource TrackListIcon}" Fill="{DynamicResource MetaText}"
+                                  Stretch="Uniform" Width="12" Height="12" Margin="0,3,0,0"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="曲目" FontSize="10" LineHeight="14" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TitleText}" VerticalAlignment="Center" />
+                        </Grid>
+                        <ItemsControl ItemsSource="{Binding Songs}" Grid.IsSharedSizeScope="True" Margin="0,4,0,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:NetEaseSearchCardRow">
+                                    <Grid ColumnSpacing="8" MinHeight="44">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="24" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" SharedSizeGroup="TrackDuration" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Width="20" Height="20" CornerRadius="10" Background="{DynamicResource TrackNumberBg}"
+                                                HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Number}" FontSize="9.5" FontWeight="SemiBold"
+                                                       FontFeatures="tnum"
+                                                       Foreground="{DynamicResource MetaText}"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <Border Grid.Column="1"
+                                                Width="{x:Static vm:NetEaseSearchCardRow.CoverSize}"
+                                                Height="{x:Static vm:NetEaseSearchCardRow.CoverSize}" CornerRadius="7"
+                                                ClipToBounds="True" VerticalAlignment="Center" Background="{DynamicResource AccentBg}">
+                                            <Grid>
+                                                <Image Source="{Binding Cover}" Stretch="UniformToFill" IsVisible="{Binding HasCover}"
+                                                       RenderOptions.BitmapInterpolationMode="HighQuality" />
+                                                <Path IsVisible="{Binding !HasCover}"
+                                                      Data="{Binding Source={x:Static card:MediaCardIcons.Music}, Converter={x:Static card:MediaCardGeometryConverter.Instance}}"
+                                                      Fill="{DynamicResource AccentText}" Stretch="Uniform" Width="13" Height="13" />
+                                            </Grid>
+                                        </Border>
+                                        <StackPanel Grid.Column="2" Spacing="2" Margin="0,4" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}" FontSize="12" LineHeight="16" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TitleText}" TextWrapping="Wrap" MaxLines="2"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Details}" FontSize="9.5" LineHeight="13"
+                                                       Foreground="{DynamicResource TrackDetailsText}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <Grid Grid.Column="3" IsVisible="{Binding HasDuration}" VerticalAlignment="Center"
+                                              ColumnDefinitions="12,*" ColumnSpacing="4" Height="14">
+                                            <Path Data="{StaticResource DurationIcon}" Fill="{DynamicResource MetaText}"
+                                                  Stretch="Uniform" Width="12" Height="12" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Duration}" FontSize="10" LineHeight="14"
+                                                       FontFeatures="tnum" TextAlignment="Right"
+                                                       Foreground="{DynamicResource MetaText}" />
+                                        </Grid>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBlock Text="{Binding Hint}" FontSize="10" Foreground="{DynamicResource MetaText}"
+                               TextWrapping="Wrap" VerticalAlignment="Center" />
+                    <card:CardBrandMark Grid.Column="1" TextSize="8" Opacity="0.8"
+                                        TextElement.Foreground="{DynamicResource MetaText}" />
+                </Grid>
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>
