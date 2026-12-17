@@ -1,4 +1,5 @@
 using ShiroBot.SDK.Config;
+using Shirobot.Plugin.MyParser.Parsing;
 
 namespace Shirobot.Plugin.MyParser;
 
@@ -19,7 +20,7 @@ public sealed class PluginConfig
     [ConfigField("支持 {provider} 占位符。", Label = "错误提示模板", Placeholder = "{provider}处理失败，请稍后重试。")]
     public string ProviderFailureMessageTemplate { get; set; } = "{provider}处理失败，请稍后重试。";
 
-    [ConfigField("留空使用系统网络设置。", Label = "HTTP 代理", Placeholder = "http://127.0.0.1:7890")]
+    [ConfigField("供已开启代理的平台共用。留空时使用系统网络设置。", Label = "HTTP 代理", Placeholder = "http://127.0.0.1:7890")]
     public string HttpProxy { get; set; } = string.Empty;
 
     [ConfigField("留空禁用。", Label = "签名服务地址", Placeholder = "http://127.0.0.1:8787",
@@ -82,6 +83,9 @@ public sealed class PluginConfig
     public string FfmpegPath { get; set; } = string.Empty;
 
     // Bilibili
+    [ConfigField("解析和媒体下载使用通用设置中的 HTTP 代理。关闭或未填写地址时使用系统网络设置。", Label = "【Bilibili】使用代理")]
+    public bool BilibiliUseProxy { get; set; }
+
     [ConfigField("识别聊天中的链接。", Label = "【Bilibili】自动解析")]
     public bool AutoParseBilibiliLinks { get; set; } = true;
 
@@ -110,6 +114,9 @@ public sealed class PluginConfig
     public bool BilibiliBlockPcdn { get; set; } = true;
 
     // 抖音
+    [ConfigField("解析和媒体下载使用通用设置中的 HTTP 代理。关闭或未填写地址时使用系统网络设置。", Label = "【抖音】使用代理")]
+    public bool DouyinUseProxy { get; set; }
+
     [ConfigField("识别聊天中的链接。", Label = "【抖音】自动解析")]
     public bool AutoParseDouyinLinks { get; set; } = true;
 
@@ -135,6 +142,9 @@ public sealed class PluginConfig
     public bool DouyinParseShareCommandArticle { get; set; } = true;
 
     // 小黑盒
+    [ConfigField("解析和媒体下载使用通用设置中的 HTTP 代理。关闭或未填写地址时使用系统网络设置。", Label = "【小黑盒】使用代理")]
+    public bool HeyboxUseProxy { get; set; }
+
     [ConfigField(Label = "【小黑盒】启用解析")]
     public bool EnableHeybox { get; set; } = true;
 
@@ -145,6 +155,9 @@ public sealed class PluginConfig
     public bool SendHeyboxCover { get; set; } = true;
 
     // 网易云音乐
+    [ConfigField("解析和媒体下载使用通用设置中的 HTTP 代理。关闭或未填写地址时使用系统网络设置。", Label = "【网易云音乐】使用代理")]
+    public bool NetEaseCloudMusicUseProxy { get; set; }
+
     [ConfigField("控制歌曲解析和 #wyy 搜索。", Label = "【网易云音乐】启用解析")]
     public bool EnableNetEaseCloudMusic { get; set; } = true;
 
@@ -158,6 +171,9 @@ public sealed class PluginConfig
     public bool PreferNetEaseCloudMusicGroupVoice { get; set; } = true;
 
     // 微信视频号
+    [ConfigField("解析和媒体下载使用通用设置中的 HTTP 代理。关闭或未填写地址时使用系统网络设置。", Label = "【微信视频号】使用代理")]
+    public bool WeixinChannelsUseProxy { get; set; }
+
     [ConfigField("识别聊天中的链接。", Label = "【微信视频号】自动解析")]
     public bool AutoParseWeixinChannelsLinks { get; set; } = true;
 
@@ -165,6 +181,9 @@ public sealed class PluginConfig
     public bool SendWeixinChannelsCover { get; set; } = true;
 
     // YouTube
+    [ConfigField("解析和媒体下载使用通用设置中的 HTTP 代理。关闭或未填写地址时使用系统网络设置。", Label = "【YouTube】使用代理")]
+    public bool YouTubeUseProxy { get; set; } = true;
+
     [ConfigField("识别聊天中的视频链接。", Label = "【YouTube】自动解析")]
     public bool AutoParseYouTubeLinks { get; set; } = false;
 
@@ -175,6 +194,9 @@ public sealed class PluginConfig
     public bool SendYouTubeCover { get; set; } = true;
 
     // X
+    [ConfigField("解析和媒体下载使用通用设置中的 HTTP 代理。关闭或未填写地址时使用系统网络设置。", Label = "【X】使用代理")]
+    public bool XUseProxy { get; set; } = true;
+
     [ConfigField("识别聊天中的帖子链接。", Label = "【X】自动解析")]
     public bool AutoParseXLinks { get; set; } = false;
 
@@ -193,15 +215,48 @@ public sealed class PluginConfig
     public bool IsBilibiliLiveReplayEnabled() => !DevelopmentMode && SendBilibiliLiveReplayClip;
     public bool IsDouyinLiveReplayEnabled() => !DevelopmentMode && SendDouyinLiveReplayClip;
 
-    public bool IsCoverEnabled(string platform) => SendCoverImages && (platform.ToLowerInvariant() switch
+    public string? GetHttpProxy(string platform) => GetHttpProxy(PlatformId(platform));
+
+    internal string? GetHttpProxy(SharePlatform? platform)
     {
-        var p when p.StartsWith("抖音") || p == "douyin" => SendDouyinCover,
-        var p when p.StartsWith("bilibili") => SendBilibiliVideoCover,
-        var p when p.StartsWith("小黑盒") || p == "heybox" => SendHeyboxCover,
-        var p when p.StartsWith("网易云音乐") || p is "netease" or "neteasecloudmusic" => SendNetEaseCloudMusicIntroCard,
-        var p when p.StartsWith("微信视频号") || p == "weixinchannels" => SendWeixinChannelsCover,
-        var p when p.StartsWith("youtube") => SendYouTubeCover,
-        var p when p == "x" || p.StartsWith("x (") || p.StartsWith("twitter") => SendXCover,
+        var address = HttpProxy;
+        if (string.IsNullOrWhiteSpace(address)) return null;
+        var enabled = platform switch
+        {
+            SharePlatform.Bilibili => BilibiliUseProxy,
+            SharePlatform.Douyin => DouyinUseProxy,
+            SharePlatform.NetEase => NetEaseCloudMusicUseProxy,
+            SharePlatform.Heybox => HeyboxUseProxy,
+            SharePlatform.Weixin => WeixinChannelsUseProxy,
+            SharePlatform.YouTube => YouTubeUseProxy,
+            SharePlatform.X => XUseProxy,
+            _ => true, // 外部平台沿用原有全局代理。
+        };
+        return enabled ? address : null;
+    }
+
+    // 下载请求用平台 ID，卡片和图片请求用平台显示名。
+    private static SharePlatform? PlatformId(string platform) => platform.ToLowerInvariant() switch
+    {
+        var p when p.StartsWith("抖音") || p == "douyin" => SharePlatform.Douyin,
+        var p when p.StartsWith("bilibili") => SharePlatform.Bilibili,
+        var p when p.StartsWith("小黑盒") || p == "heybox" => SharePlatform.Heybox,
+        var p when p.StartsWith("网易云音乐") || p is "netease" or "neteasecloudmusic" => SharePlatform.NetEase,
+        var p when p.StartsWith("微信视频号") || p == "weixinchannels" => SharePlatform.Weixin,
+        var p when p.StartsWith("youtube") => SharePlatform.YouTube,
+        var p when p == "x" || p.StartsWith("x (") || p.StartsWith("twitter") => SharePlatform.X,
+        _ => null,
+    };
+
+    public bool IsCoverEnabled(string platform) => SendCoverImages && (PlatformId(platform) switch
+    {
+        SharePlatform.Douyin => SendDouyinCover,
+        SharePlatform.Bilibili => SendBilibiliVideoCover,
+        SharePlatform.Heybox => SendHeyboxCover,
+        SharePlatform.NetEase => SendNetEaseCloudMusicIntroCard,
+        SharePlatform.Weixin => SendWeixinChannelsCover,
+        SharePlatform.YouTube => SendYouTubeCover,
+        SharePlatform.X => SendXCover,
         _ => true,
     });
 }

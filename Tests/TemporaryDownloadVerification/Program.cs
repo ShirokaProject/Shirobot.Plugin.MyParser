@@ -29,6 +29,7 @@ try
     await Ffmpeg("-f", "lavfi", "-i", "color=c=blue:s=32x32:d=0.3", "-c:v", "libx264", "-pix_fmt", "yuv420p", videoPath);
     await Ffmpeg("-f", "lavfi", "-i", "color=c=blue:s=32x32", "-frames:v", "1", imagePath);
     using var server = new FixtureServer(await File.ReadAllBytesAsync(audioPath), await File.ReadAllBytesAsync(videoPath), await File.ReadAllBytesAsync(imagePath));
+    config.BilibiliUseProxy = config.NetEaseCloudMusicUseProxy = true;
     config.HttpProxy = server.Url; // Use the proxy transport for local HTTP fixtures.
     Func<HttpMethod,string,string?,HttpRequestMessage> requests = (method,url,range) => new(method,url);
     var audioRequest = new ProviderAudioDownloadRequest("neteasecloudmusic", "网易云音乐", "test", "audio-test", server.Url + "audio", "/ignored/legacy/path", "test", "mp3", requests);

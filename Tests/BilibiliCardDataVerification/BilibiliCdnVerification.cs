@@ -198,6 +198,7 @@ internal static class BilibiliCdnVerification
         {
             var config = new PluginConfig
             {
+                BilibiliUseProxy = true,
                 HttpProxy = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}",
                 LogDownloadProgress = false,
             };

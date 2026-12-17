@@ -11,6 +11,8 @@ internal sealed class ProviderSettingsMonitor(IBotContext context, PluginConfig 
 
     public IReadOnlyList<ProviderCookieDescriptor> CookieDescriptors => _cookieDescriptors;
 
+    public string? GetHttpProxy(string providerId) => config.GetHttpProxy(providerId);
+
     public string PluginDirectory => string.IsNullOrWhiteSpace(context.PluginDirectory)
         ? Path.GetDirectoryName(context.Config.ConfigPath) ?? AppContext.BaseDirectory
         : context.PluginDirectory;

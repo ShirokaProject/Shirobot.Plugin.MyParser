@@ -40,7 +40,7 @@ internal sealed class ProviderDownloadService
         }, cancellationToken);
     }
 
-    public Task<ProviderLiveReplayClipDownloadResult> DownloadLiveReplayClipAsync(
+    public async Task<ProviderLiveReplayClipDownloadResult> DownloadLiveReplayClipAsync(
         PluginConfig config,
         ProviderLiveReplayClipDownloadRequest request,
         CancellationToken cancellationToken = default)
@@ -48,8 +48,9 @@ internal sealed class ProviderDownloadService
         var (seconds, maxMegabytes) = request.PlatformId == "douyin"
             ? (config.DouyinLiveReplayClipSeconds, config.DouyinLiveReplayClipMaxMegabytes)
             : (config.BilibiliLiveReplayClipSeconds, config.BilibiliLiveReplayClipMaxMegabytes);
-        var downloader = new LiveReplayClipDownloader(config, this, seconds, maxMegabytes);
-        return downloader.DownloadAsync(request, cancellationToken);
+        using var playlistHttp = new HttpClient(SafeHttpTransport.CreatePlatformHandler(config, request.PlatformId));
+        var downloader = new LiveReplayClipDownloader(config, this, seconds, maxMegabytes, playlistHttp);
+        return await downloader.DownloadAsync(request, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<(string FileUri, string LocalPath)> DownloadProviderAudioAsync(
@@ -671,7 +672,7 @@ internal sealed class ProviderDownloadService
             (index, copied, expected) => new InvalidOperationException($"{request.PlatformDisplayName} {label}分片 {index} 大小不匹配：{copied} != {expected}"),
             (total, expected) => new InvalidOperationException($"{request.PlatformDisplayName} {label}分片合并大小不一致：{total} != {expected}"),
             ex => global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser {request.PlatformDisplayName} {label}并发下载失败，回退普通下载: {request.IdentifierName}={request.MediaId}, quality={stream.QualityName}, error={ex.Message}"),
-            config.HttpProxy,
+            config.GetHttpProxy(request.PlatformId),
             request.PlatformId.Equals("youtube", StringComparison.OrdinalIgnoreCase));
     }
 
@@ -706,7 +707,7 @@ internal sealed class ProviderDownloadService
             (index, contentRange) => new InvalidOperationException($"{request.PlatformDisplayName} 音频分片 {index} Content-Range 不匹配：{contentRange}"),
             (index, copied, expected) => new InvalidOperationException($"{request.PlatformDisplayName} 音频分片 {index} 大小不匹配：{copied} != {expected}"),
             (total, expected) => new InvalidOperationException($"{request.PlatformDisplayName} 音频分片合并大小不一致：{total} != {expected}"),
-            HttpProxy: config.HttpProxy);
+            HttpProxy: config.GetHttpProxy(request.PlatformId));
 
         var total = await DownloadAsync(downloadRequest, config.LogDownloadProgress, 2, $"MyParser {request.PlatformDisplayName}", request.IdentifierName, cancellationToken).ConfigureAwait(false);
         if (total <= 0)
@@ -849,7 +850,7 @@ internal sealed class ProviderDownloadService
             (index, copied, expected) => new InvalidOperationException($"分片 {index} 大小不匹配：{copied} != {expected}"),
             (total, expected) => new InvalidOperationException($"分片合并大小不一致：{total} != {expected}"),
             ex => global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser {request.PlatformDisplayName} 下载进度: {request.IdentifierName}={request.MediaId}, 并发下载失败，回退普通下载：{ex.Message}"),
-            config.HttpProxy);
+            config.GetHttpProxy(request.PlatformId));
 
         var total = await DownloadAsync(downloadRequest, config.LogDownloadProgress, 2, "MyParser", request.IdentifierName, cancellationToken);
         if (total == 0)

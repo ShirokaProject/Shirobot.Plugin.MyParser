@@ -21,7 +21,7 @@ public sealed class WeixinChannelsParser : IDisposable
     public WeixinChannelsParser(PluginConfig config)
     {
         _config = config;
-        _http = new HttpClient(SafeHttpTransport.CreateHandler())
+        _http = new HttpClient(SafeHttpTransport.CreatePlatformHandler(config, WeixinChannelsConstants.ProviderId))
         {
             Timeout = TimeSpan.FromSeconds(Math.Max(5, config.RequestTimeoutSeconds)),
         };

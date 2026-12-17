@@ -7,6 +7,7 @@ using MyParser.Provider.NetEaseCloudMusic.Infrastructure;
 using MyParser.Provider.WeixinChannels.Infrastructure;
 using ShiroBot.SDK.Dashboard;
 using Shirobot.Plugin.MyParser.Parsing;
+using Shirobot.Plugin.MyParser.Utility;
 
 namespace Shirobot.Plugin.MyParser.Dashboard;
 
@@ -16,9 +17,10 @@ internal static class CookieAccountVerifier
 {
     private const int AvatarMaxBytes = 512 * 1024;
 
-    public static async Task<CookieAccountProfile?> VerifyAsync(string providerId, string cookie, CancellationToken cancellationToken)
+    public static async Task<CookieAccountProfile?> VerifyAsync(string providerId, string cookie, string? httpProxy, CancellationToken cancellationToken)
     {
-        using var http = new HttpClient(SafeHttpTransport.CreateSocketsHandler())
+        var proxy = HttpProxySettings.Create(httpProxy);
+        using var http = new HttpClient(SafeHttpTransport.CreateSocketsHandler(proxy: proxy))
         {
             Timeout = TimeSpan.FromSeconds(8),
             MaxResponseContentBufferSize = 1024 * 1024,
@@ -34,7 +36,7 @@ internal static class CookieAccountVerifier
         using var json = await JsonDocument.ParseAsync(content, cancellationToken: cancellationToken).ConfigureAwait(false);
         var (name, avatarUrl) = ParseProfile(providerId, json.RootElement);
         if (string.IsNullOrWhiteSpace(name)) return null;
-        return new CookieAccountProfile(name, await TryFetchAvatarAsync(avatarUrl, cancellationToken).ConfigureAwait(false));
+        return new CookieAccountProfile(name, await TryFetchAvatarAsync(avatarUrl, proxy, cancellationToken).ConfigureAwait(false));
     }
 
     private static HttpRequestMessage CreateRequest(string providerId, string cookie)
@@ -109,7 +111,7 @@ internal static class CookieAccountVerifier
         }
     }
 
-    private static async Task<DashboardFile?> TryFetchAvatarAsync(string? url, CancellationToken cancellationToken)
+    private static async Task<DashboardFile?> TryFetchAvatarAsync(string? url, IWebProxy? proxy, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(url)) return null;
         if (url.StartsWith("//", StringComparison.Ordinal)) url = "https:" + url;
@@ -118,7 +120,7 @@ internal static class CookieAccountVerifier
         try
         {
             // Avatar requests carry no account headers and use the shared public-address transport.
-            using var http = new HttpClient(SafeHttpTransport.CreateHandler())
+            using var http = new HttpClient(SafeHttpTransport.CreateRedirectHandler(SafeHttpTransport.CreateSocketsHandler(proxy: proxy)))
             {
                 Timeout = TimeSpan.FromSeconds(5),
                 MaxResponseContentBufferSize = AvatarMaxBytes,

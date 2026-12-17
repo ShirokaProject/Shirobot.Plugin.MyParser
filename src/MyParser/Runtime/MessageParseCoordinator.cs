@@ -230,7 +230,7 @@ internal sealed partial class MessageParseCoordinator(
             return;
         }
 
-        text = await UrlRedirectResolver.ResolveTextAsync(text, cancellationToken).ConfigureAwait(false);
+        text = await UrlRedirectResolver.ResolveTextAsync(text, cancellationToken, config).ConfigureAwait(false);
         text = catalog.NormalizeParseText(text);
         if (catalog.IsDeferredParseText(text)) return;
 

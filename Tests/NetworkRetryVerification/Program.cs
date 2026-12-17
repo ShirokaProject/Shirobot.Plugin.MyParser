@@ -66,6 +66,66 @@ using (var request = new HttpRequestMessage(HttpMethod.Get, "https://media.examp
 }
 Console.WriteLine("A headers-only redirect request stops after the first Location response.");
 
+await VerifyPlatformProxiesAsync();
+
+static async Task VerifyPlatformProxiesAsync()
+{
+    using var system = new TcpListener(IPAddress.Loopback, 0);
+    using var plugin = new TcpListener(IPAddress.Loopback, 0);
+    system.Start();
+    plugin.Start();
+    static string Address(TcpListener server) => $"http://127.0.0.1:{((IPEndPoint)server.LocalEndpoint).Port}";
+    var config = new PluginConfig { HttpProxy = Address(plugin) };
+    foreach (var (id, display, enabled, toggle) in new (string, string, bool, Action<bool>)[]
+    {
+        ("bilibili-live", "Bilibili 番剧", false, v => config.BilibiliUseProxy = v),
+        ("douyin", "抖音 Live Photo", false, v => config.DouyinUseProxy = v),
+        ("neteasecloudmusic", "网易云音乐", false, v => config.NetEaseCloudMusicUseProxy = v),
+        ("heybox", "小黑盒", false, v => config.HeyboxUseProxy = v),
+        ("weixinchannels", "微信视频号", false, v => config.WeixinChannelsUseProxy = v),
+        ("youtube", "YouTube", true, v => config.YouTubeUseProxy = v),
+        ("x", "X (Twitter)", true, v => config.XUseProxy = v),
+    })
+    {
+        foreach (var name in new[] { id, display })
+        {
+            Check(config.GetHttpProxy(name) == (enabled ? Address(plugin) : null), $"Wrong proxy default for {name}");
+            toggle(!enabled);
+            Check(config.GetHttpProxy(name) == (enabled ? null : Address(plugin)), $"Proxy toggle ignored for {name}");
+            toggle(enabled);
+        }
+    }
+
+    var previous = HttpClient.DefaultProxy;
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    try
+    {
+        HttpClient.DefaultProxy = new WebProxy(Address(system));
+        using var bili = new HttpClient(SafeHttpTransport.CreatePlatformHandler(config, "bilibili"));
+        using var x = new HttpClient(SafeHttpTransport.CreatePlatformHandler(config, "x"));
+        async Task ExpectAsync(HttpClient http, TcpListener server)
+        {
+            var response = http.GetStringAsync("http://8.8.8.8/fixture", timeout.Token);
+            using var connection = await server.AcceptTcpClientAsync(timeout.Token);
+            await using var stream = connection.GetStream();
+            using var reader = new StreamReader(stream, leaveOpen: true);
+            Check((await reader.ReadLineAsync(timeout.Token))!.StartsWith("GET http://8.8.8.8/fixture"), "Unexpected proxy request");
+            while (!string.IsNullOrEmpty(await reader.ReadLineAsync(timeout.Token))) { }
+            await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"u8.ToArray(), timeout.Token);
+            Check(await response == "ok", "Missing proxy response");
+        }
+        await Task.WhenAll(ExpectAsync(bili, system), ExpectAsync(x, plugin));
+        config.BilibiliUseProxy = true;
+        config.XUseProxy = false;
+        await Task.WhenAll(ExpectAsync(bili, plugin), ExpectAsync(x, system));
+        config.HttpProxy = "";
+        await ExpectAsync(bili, system);
+        Check(config.GetHttpProxy("youtube") is null, "Empty proxy should use system settings");
+    }
+    finally { HttpClient.DefaultProxy = previous; }
+    Console.WriteLine("All seven platform proxy switches, concurrent isolation and live route changes passed.");
+}
+
 // A trusted local proxy is allowed as a transport endpoint, while private media targets remain blocked.
 var previousProxy = HttpClient.DefaultProxy;
 var listener = new TcpListener(IPAddress.Loopback, 0);

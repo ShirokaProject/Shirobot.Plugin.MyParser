@@ -8,12 +8,10 @@ using ShiroBot.SDK.Abstractions;
 namespace Shirobot.Plugin.MyParser.Downloading;
 
 internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDownloadService hostServices,
-    int targetSeconds, int maxMegabytes)
+    int targetSeconds, int maxMegabytes, HttpClient playlistHttp)
 {
     private const int MaxPlaylistBytes = 2 * 1024 * 1024;
     private readonly long _maxBytes = maxMegabytes <= 0 ? long.MaxValue : maxMegabytes * 1024L * 1024L;
-
-    private static readonly HttpClient PlaylistHttp = new(SafeHttpTransport.CreateHandler());
 
     public async Task<ProviderLiveReplayClipDownloadResult> DownloadAsync(ProviderLiveReplayClipDownloadRequest request, CancellationToken cancellationToken = default)
     {
@@ -196,7 +194,7 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
     private async Task<string> FetchPlaylistTextAsync(ProviderLiveReplayClipDownloadRequest request, string playlistUrl, CancellationToken cancellationToken)
     {
         using var httpRequest = request.CreatePlaylistRequest(HttpMethod.Get, playlistUrl, null);
-        using var response = await PlaylistHttp.SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        using var response = await playlistHttp.SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentLength is > MaxPlaylistBytes)
         {
@@ -368,7 +366,7 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
             (index, contentRange) => new InvalidOperationException($"直播分片 {index} Content-Range 不匹配：{contentRange}"),
             (index, copied, expected) => new InvalidOperationException($"直播分片 {index} 大小不匹配：{copied} != {expected}"),
             (actual, expected) => new InvalidOperationException($"直播分片合并大小不匹配：{actual} != {expected}"),
-            HttpProxy: config.HttpProxy);
+            HttpProxy: config.GetHttpProxy(request.PlatformId));
 
         var total = await hostServices.DownloadAsync(downloadRequest, config.LogDownloadProgress, 2, $"MyParser {request.PlatformDisplayName} 直播", "segment", cancellationToken);
         if (total <= 0)

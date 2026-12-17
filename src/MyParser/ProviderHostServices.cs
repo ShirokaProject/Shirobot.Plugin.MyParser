@@ -33,7 +33,7 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
         _messageSender = new ProviderMessageSender(context, new ImageUploadPreparation(
             uri => _localVideoHttpServer?.ResolveRegisteredPath(uri),
             (bytes, extension) => BuildImageUriAsync(bytes, "upload_image", extension, CancellationToken.None),
-            pluginConfig.HttpProxy));
+            pluginConfig));
         _reactionService = new ProviderReactionService(context);
         _statusSender = new ProviderStatusSender(_messageSender, this);
         _failureReporter = new ProviderFailureReporter(_statusSender);
@@ -163,7 +163,7 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
                 request.ConfigureRequest,
                 request.MaxBytes,
                 request.PersistLocalFile || pluginConfig.FileProtocol is 1 or 2,
-                pluginConfig.HttpProxy,
+                pluginConfig.GetHttpProxy(request.PlatformDisplayName),
                 token,
                 preferFileUri: pluginConfig.FileProtocol is 1 or 2), pluginConfig.NetworkRetryCount, cancellationToken).ConfigureAwait(false);
             if (pluginConfig.FileProtocol == 2 && localPath is not null)

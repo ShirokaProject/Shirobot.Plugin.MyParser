@@ -11,9 +11,9 @@ internal sealed class NetEaseHttp : IDisposable
 
     public HttpClient Client { get; }
 
-    public NetEaseHttp(TimeSpan timeout)
+    public NetEaseHttp(PluginConfig config, TimeSpan timeout)
     {
-        var socketsHandler = SafeHttpTransport.CreateSocketsHandler();
+        var socketsHandler = SafeHttpTransport.CreateSocketsHandler(proxy: new SafeHttpTransport.PlatformProxy(config, "neteasecloudmusic"));
         socketsHandler.UseCookies = false;
         socketsHandler.PooledConnectionLifetime = TimeSpan.FromMinutes(2);
         socketsHandler.PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30);
