@@ -24,6 +24,8 @@ try
     Check(files.Read("douyin.txt") == "", "Cleared credentials must stay cleared after another load.");
     foreach (var name in new[] { "BilibiliCookie", "DouyinCookie", "NetEaseCloudMusicCookie", "HeyboxCookie", "WeixinChannelsYuanbaoCookie" })
         Check(typeof(PluginConfig).GetProperty(name) is null, "Cookie values must be absent from the normal Dashboard schema.");
+    Check(typeof(PluginConfig).GetProperty("SignServerBaseUrl") is null,
+        "The obsolete signature server address must be absent from the Dashboard schema.");
 
     var retry = Path.Combine(root, "retry");
     Directory.CreateDirectory(Path.Combine(retry, "data"));
@@ -46,6 +48,16 @@ try
         var assembly = Assembly.LoadFrom(Path.GetFullPath(args[0]));
         const BindingFlags allInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         var configType = assembly.GetType("Shirobot.Plugin.MyParser.PluginConfig", throwOnError: true)!;
+        var catalogType = assembly.GetType("Shirobot.Plugin.MyParser.ProviderCatalog", throwOnError: true)!;
+        var discover = catalogType.GetMethod("DiscoverProviderModules", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var modules = (Array)discover.Invoke(null, null)!;
+        var moduleIds = modules.Cast<object>().Select(module => (string)module.GetType().GetProperty("Id")!.GetValue(module)!)
+            .Order(StringComparer.Ordinal).ToArray();
+        Check(moduleIds.SequenceEqual(["bilibili", "douyin", "heybox", "neteasecloudmusic", "weixinchannels", "x", "youtube"]),
+            "Metadata-based discovery must find all seven modules inside the merged plugin.");
+        Check(configType.GetProperty("SignServerBaseUrl") is null,
+            "The merged plugin still exposes the obsolete signature server setting.");
+        Console.WriteLine("Merged plugin metadata discovers all seven provider modules; obsolete signature setting is absent.");
         var runningConfig = Activator.CreateInstance(configType)!;
         var editedConfig = Activator.CreateInstance(configType)!;
         var moduleType = assembly.GetType("MyParser.Provider.BiliBili.BilibiliProviderModule", throwOnError: true)!;

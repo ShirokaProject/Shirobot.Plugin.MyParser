@@ -29,6 +29,7 @@ SynchronizationContext.SetSynchronizationContext(null);
 var directory = Path.Combine(Path.GetTempPath(), "myparser-card-protocol-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(directory);
 var runtime = typeof(PluginConfig).Assembly.GetType("Shirobot.Plugin.MyParser.MyParserRuntime", true)!;
+RemoteImageCacheVerification.Run();
 var factory = runtime.GetProperty("TemporaryDirectoryFactory")!;
 var previousFactory = factory.GetValue(null);
 factory.SetValue(null, (Func<TemporaryDirectory>)(() => new TemporaryDirectory(directory, DateTimeOffset.UtcNow.AddHours(1))));
