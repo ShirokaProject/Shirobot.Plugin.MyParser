@@ -1,5 +1,6 @@
 using System.IO;
 using SkiaSharp;
+using Shirobot.Plugin.MyParser.Media;
 using Shirobot.Plugin.MyParser.MessageHandling;
 using Shirobot.Plugin.MyParser.Parsing;
 
@@ -21,7 +22,7 @@ internal sealed class ImageUploadPreparation(
             if (GetBase64ByteCount(source.AsSpan(Base64Prefix.Length)) <= MaxBytes)
                 return (source, null, 0, 0);
 
-            using var input = new MemoryStream(Convert.FromBase64String(source[Base64Prefix.Length..]), writable: false);
+            using var input = new MemoryStream(MediaUriFormatter.DecodeBase64Uri(source), writable: false);
             return await CompressPhotoAsync(input).ConfigureAwait(false) is { } compressed
                 ? compressed
                 : (source, null, 0, 0);

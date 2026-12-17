@@ -72,7 +72,7 @@ internal sealed class VideoDelivery(ProviderMessageHandlerContext context, Media
             cancellationToken.ThrowIfCancellationRequested();
             stage = MediaDeliveryStage.Prepare;
             var video = media.Assets.FirstOrDefault(asset => asset.Kind == MediaAssetKind.Video);
-            var segment = await delivery.HostServices.BuildLocalVideoSegmentAsync(delivery.Config,
+            var segment = await PrepareVideoAsync(message,
                 new ProviderLocalVideoSegmentRequest(media.ProviderName, media.MediaId, localPath, fileUri, media.CoverUrl)
                 {
                     VideoWidth = video?.Width ?? 0,
@@ -82,7 +82,7 @@ internal sealed class VideoDelivery(ProviderMessageHandlerContext context, Media
 
             stage = MediaDeliveryStage.Send;
             cancellationToken.ThrowIfCancellationRequested();
-            var sent = await delivery.HostServices.SendSegmentsAsync(message, [segment.Segment]).ConfigureAwait(false);
+            var sent = await delivery.HostServices.SendSegmentsAsync(message, [segment]).ConfigureAwait(false);
             if (!sent.IsSuccess)
                 throw new InvalidOperationException("适配器报告视频发送失败。");
             if (string.IsNullOrWhiteSpace(sent.MessageId))
@@ -135,6 +135,21 @@ internal sealed class VideoDelivery(ProviderMessageHandlerContext context, Media
         }
     }
 
+    private async Task<VideoSegment> PrepareVideoAsync(MessageEvent message, ProviderLocalVideoSegmentRequest request,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        // A standalone QQ media upload consumes a stream and ignores ThumbnailUri. Forwarded
+        // videos and URI-based adapters still need the configured transport and thumbnail.
+        if (delivery.Config.FileProtocol is 0 or 1 or 2 && context.BotContext is { } bot
+            && ProviderMessageSender.CanStreamLocalMedia(bot, message, request.LocalPath))
+            return new VideoSegment(new Uri(Path.GetFullPath(request.LocalPath)).AbsoluteUri);
+
+        var prepared = await delivery.HostServices.BuildLocalVideoSegmentAsync(delivery.Config, request, cancellationToken)
+            .ConfigureAwait(false);
+        return prepared.Segment;
+    }
+
     public async Task<bool> SendLiveInfoAsync(MessageEvent message, ParsedMedia media, Func<ProviderLiveReplayStream, int> rank,
         CancellationToken cancellationToken)
     {
@@ -158,13 +173,13 @@ internal sealed class VideoDelivery(ProviderMessageHandlerContext context, Media
             var clip = await delivery.HostServices.DownloadLiveReplayClipAsync(delivery.Config, request, cancellationToken).ConfigureAwait(false);
             localPath = clip.LocalPath;
             stage = MediaDeliveryStage.Prepare;
-            var video = await delivery.HostServices.BuildLocalVideoSegmentAsync(delivery.Config,
+            var video = await PrepareVideoAsync(message,
                 new ProviderLocalVideoSegmentRequest(media.ProviderName, media.MediaId, clip.LocalPath, clip.FileUri, media.CoverUrl, "room_id"),
                 cancellationToken).ConfigureAwait(false);
 
             stage = MediaDeliveryStage.Send;
             cancellationToken.ThrowIfCancellationRequested();
-            var sent = await delivery.HostServices.SendSegmentsAsync(message, [video.Segment]).ConfigureAwait(false);
+            var sent = await delivery.HostServices.SendSegmentsAsync(message, [video]).ConfigureAwait(false);
             if (!sent.IsSuccess)
                 throw new InvalidOperationException("适配器报告直播回看片段发送失败。");
             if (string.IsNullOrWhiteSpace(sent.MessageId))

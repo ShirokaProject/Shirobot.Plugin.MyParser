@@ -60,7 +60,7 @@ internal static class DouyinStoryVerification
             }));
             using var provider = new DouyinParseProvider(new DouyinParser(new PluginConfig
             {
-                SignServerBaseUrl = "", DouyinFetchComments = false,
+                DouyinFetchComments = false,
             }, http));
             var media = await provider.ParseAsync(Short);
             Check(requests.Count == (intermediateHop ? 3 : 2)

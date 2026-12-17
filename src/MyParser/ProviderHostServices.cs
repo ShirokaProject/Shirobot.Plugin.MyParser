@@ -30,10 +30,11 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
     {
         this.context = context;
         this.pluginConfig = pluginConfig;
+        string? ResolveLocalUrl(Uri uri) => _localVideoHttpServer?.ResolveRegisteredPath(uri);
         _messageSender = new ProviderMessageSender(context, new ImageUploadPreparation(
-            uri => _localVideoHttpServer?.ResolveRegisteredPath(uri),
+            ResolveLocalUrl,
             (bytes, extension) => BuildImageUriAsync(bytes, "upload_image", extension, CancellationToken.None),
-            pluginConfig));
+            pluginConfig)) { ResolveRegisteredPath = ResolveLocalUrl };
         _reactionService = new ProviderReactionService(context);
         _statusSender = new ProviderStatusSender(_messageSender, this);
         _failureReporter = new ProviderFailureReporter(_statusSender);
@@ -107,18 +108,21 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
         CancellationToken cancellationToken = default, ControlRenderOptions? options = null) where TControl : Control, new()
     {
         options ??= new ControlRenderOptions(RenderTheme.Auto);
-        if (pluginConfig.FileProtocol == 0)
+        var protocol = pluginConfig.FileProtocol;
+        if (protocol == 0)
         {
             var png = await context.RenderControlPngAsync<TControl>(model, options, cancellationToken).ConfigureAwait(false);
             return await BuildRenderedCardUriAsync(png, providerId, mediaId, cancellationToken).ConfigureAwait(false);
         }
-        if (pluginConfig.FileProtocol is not (1 or 2)) throw new InvalidOperationException("无效的 FileProtocol。");
+        if (protocol is not (1 or 2)) throw new InvalidOperationException("无效的 FileProtocol。");
         var rendered = await context.RenderControlPngToFileUriAsync<TControl>(model, options, cancellationToken).ConfigureAwait(false);
         var source = new Uri(rendered).LocalPath;
         try
         {
-            var png = await File.ReadAllBytesAsync(source, cancellationToken).ConfigureAwait(false);
-            return await BuildRenderedCardUriAsync(png, providerId, mediaId, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            var stem = CreateImagePath($"{providerId}_{mediaId}_card");
+            var path = await RenderedCardCompression.SaveFileAsync(source, stem, cancellationToken).ConfigureAwait(false);
+            return PublishImageFile(path, protocol);
         }
         finally { File.Delete(source); }
     }
@@ -126,25 +130,35 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
     public async Task<string> BuildRenderedCardUriAsync(
         byte[] png, string providerId, string mediaId, CancellationToken cancellationToken = default)
     {
-        var encoded = await RenderedCardCompression.CompressAsync(png, cancellationToken).ConfigureAwait(false);
-        return await BuildImageUriAsync(encoded.Bytes, $"{providerId}_{mediaId}_card", encoded.Extension, cancellationToken)
-            .ConfigureAwait(false);
+        using var encoded = await RenderedCardCompression.TryEncodeAsync(png, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var prefix = $"{providerId}_{mediaId}_card";
+        if (encoded is null) return await BuildImageUriAsync(png, prefix, ".png", cancellationToken).ConfigureAwait(false);
+        var protocol = pluginConfig.FileProtocol;
+        if (protocol == 0) return MediaUriFormatter.ToBase64Uri(encoded.Data.AsSpan());
+        if (protocol is not (1 or 2)) throw new InvalidOperationException("无效的 FileProtocol。");
+        return PublishImageFile(encoded.Save(CreateImagePath(prefix), cancellationToken), protocol);
     }
 
     private async Task<string> BuildImageUriAsync(
         byte[] bytes, string filePrefix, string extension, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (pluginConfig.FileProtocol == 0) return "base64://" + Convert.ToBase64String(bytes);
-        if (pluginConfig.FileProtocol is not (1 or 2))
+        var protocol = pluginConfig.FileProtocol;
+        if (protocol == 0) return MediaUriFormatter.ToBase64Uri(bytes);
+        if (protocol is not (1 or 2))
             throw new InvalidOperationException("FileProtocol 必须为 0（Base64）、1（File）或 2（Http）。");
-        var prefix = RemoteImageFetchService.SanitizeLocalFileName(filePrefix);
-        var path = Path.Combine(MyParserRuntime.CreateTempDirectory(), $"{prefix}_{Guid.NewGuid():N}{extension}");
+        var path = CreateImagePath(filePrefix) + extension;
         await File.WriteAllBytesAsync(path, bytes, cancellationToken).ConfigureAwait(false);
-        return pluginConfig.FileProtocol == 1
-            ? new Uri(Path.GetFullPath(path)).AbsoluteUri
-            : GetLocalVideoHttpServer().RegisterFile(path);
+        return PublishImageFile(path, protocol);
     }
+
+    private static string CreateImagePath(string filePrefix) => Path.Combine(MyParserRuntime.CreateTempDirectory(),
+        $"{RemoteImageFetchService.SanitizeLocalFileName(filePrefix)}_{Guid.NewGuid():N}");
+
+    private string PublishImageFile(string path, int protocol) => protocol == 1
+        ? new Uri(Path.GetFullPath(path)).AbsoluteUri
+        : GetLocalVideoHttpServer().RegisterFile(path);
 
     public async Task<ProviderImageBuildResult> BuildProviderImageAsync(
         ProviderImageBuildRequest request,
@@ -188,8 +202,7 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
         var registeredToHttpServer = false;
         if (config.FileProtocol == 0)
         {
-            var bytes = await File.ReadAllBytesAsync(request.LocalPath, cancellationToken).ConfigureAwait(false);
-            videoUri = "base64://" + Convert.ToBase64String(bytes);
+            videoUri = await MediaUriFormatter.FileToBase64UriAsync(request.LocalPath, cancellationToken).ConfigureAwait(false);
             uriMode = "base64";
         }
         else if (config.FileProtocol == 2)
@@ -274,7 +287,7 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
     {
         return config.FileProtocol switch
         {
-            0 => "base64://" + Convert.ToBase64String(await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false)),
+            0 => await MediaUriFormatter.FileToBase64UriAsync(path, cancellationToken).ConfigureAwait(false),
             2 => GetLocalVideoHttpServer().RegisterFile(path),
             _ => new Uri(path).AbsoluteUri,
         };

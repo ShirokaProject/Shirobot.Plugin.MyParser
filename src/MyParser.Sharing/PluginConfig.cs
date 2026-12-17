@@ -23,10 +23,6 @@ public sealed class PluginConfig
     [ConfigField("供已开启代理的平台共用。留空时使用系统网络设置。", Label = "HTTP 代理", Placeholder = "http://127.0.0.1:7890")]
     public string HttpProxy { get; set; } = string.Empty;
 
-    [ConfigField("留空禁用。", Label = "签名服务地址", Placeholder = "http://127.0.0.1:8787",
-        Group = "sign-service", GroupLabel = "签名服务")]
-    public string SignServerBaseUrl { get; set; } = "http://127.0.0.1:8787";
-
     [ConfigField("网络请求的时间上限。", Label = "请求超时（秒）", Min = 5, Max = 300)]
     public int RequestTimeoutSeconds { get; set; } = 15;
 
@@ -36,7 +32,7 @@ public sealed class PluginConfig
     [ConfigField("达到上限后跳过新消息。", Label = "待处理任务上限", Min = 1, Max = 4096)]
     public int MaxPendingParseTasks { get; set; } = 64;
 
-    [ConfigField("输出诊断日志，不下载或发送视频。", Label = "开发模式")]
+    [ConfigField("所有平台仅发送预览卡片，跳过详细内容下载，并在日志中输出待下载链接。", Label = "开发模式")]
     public bool DevelopmentMode { get; set; } = false;
 
     [ConfigField("记录选中的清晰度和编码。", Label = "记录画质")]

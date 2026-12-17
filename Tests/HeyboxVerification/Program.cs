@@ -15,6 +15,12 @@ using Avalonia.Media;
 using Shirobot.Plugin.MyParser.Views;
 using ShiroBot.SDK.Models;
 
+if (args is ["--development-mode"])
+{
+    await DevelopmentModeVerification.RunAsync();
+    return;
+}
+
 Equal("YT27P47", HeyboxSignature.Compute("/bbs/app/link/tree", 1700000001, "0123456789ABCDEF0123456789ABCDEF"));
 Equal("YT27P47", HeyboxSignature.Compute("//bbs//app/link/tree/", 1700000001, "0123456789ABCDEF0123456789ABCDEF"));
 Equal("a=b; x_xhh_tokenid=fresh", HeyboxApiClient.WithToken("Cookie: x_xhh_tokenid=old; a=b; X_XHH_TOKENID=duplicate", "fresh"));

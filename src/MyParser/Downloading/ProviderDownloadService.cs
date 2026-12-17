@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using Shirobot.Plugin.MyParser.Media;
 using Shirobot.Plugin.MyParser.Parsing;
 using ShiroBot.SDK.Abstractions;
 
@@ -390,11 +391,8 @@ internal sealed class ProviderDownloadService
         }
     }
 
-    public static async Task<string> BuildRecordUriAsync(string localPath, CancellationToken cancellationToken = default)
-    {
-        var bytes = await File.ReadAllBytesAsync(localPath, cancellationToken).ConfigureAwait(false);
-        return "base64://" + Convert.ToBase64String(bytes);
-    }
+    public static Task<string> BuildRecordUriAsync(string localPath, CancellationToken cancellationToken = default) =>
+        MediaUriFormatter.FileToBase64UriAsync(localPath, cancellationToken);
 
     public async Task<(string FileUri, string LocalPath)> DownloadMuxedProviderVideoAsync(
         PluginConfig config,

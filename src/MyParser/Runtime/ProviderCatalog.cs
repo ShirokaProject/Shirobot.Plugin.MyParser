@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser.MessageHandling;
@@ -281,19 +283,48 @@ internal sealed class ProviderCatalog(IBotContext botContext, PluginConfig confi
 
     private static IMyParserProviderModule[] DiscoverProviderModules()
     {
-        var assembly = typeof(MyParserPlugin).Assembly;
-        return assembly.GetTypes()
-            .Where(type => !type.IsAbstract
-                           && type.GetCustomAttribute<MyParserProviderAttribute>() is not null
-                           && typeof(IMyParserProviderModule).IsAssignableFrom(type))
-            .OrderBy(type => type.GetCustomAttribute<MyParserProviderAttribute>()!.Id, StringComparer.OrdinalIgnoreCase)
-            .Select(type =>
+        return GetModuleCandidates(typeof(MyParserPlugin).Assembly)
+            .Where(type => !type.IsAbstract && typeof(IMyParserProviderModule).IsAssignableFrom(type))
+            .Select(type => (Type: type, Attribute: type.GetCustomAttribute<MyParserProviderAttribute>()))
+            .Where(entry => entry.Attribute is not null)
+            .OrderBy(entry => entry.Attribute!.Id, StringComparer.OrdinalIgnoreCase)
+            .Select(entry =>
             {
-                var id = type.GetCustomAttribute<MyParserProviderAttribute>()!.Id;
-                global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 发现 provider module 类型：id={id}, type={type.FullName}");
-                return (IMyParserProviderModule)Activator.CreateInstance(type)!;
+                DiagnosticLog.Info($"MyParser 发现 provider module 类型：id={entry.Attribute!.Id}, type={entry.Type.FullName}");
+                return (IMyParserProviderModule)Activator.CreateInstance(entry.Type)!;
             })
             .ToArray();
+    }
+
+    // GetTypes would materialize all bundled codecs and dependencies just to find the provider attributes.
+    private static unsafe Type[] GetModuleCandidates(Assembly assembly)
+    {
+        if (!assembly.TryGetRawMetadata(out var blob, out var length)) return assembly.GetTypes();
+        try
+        {
+            var reader = new MetadataReader(blob, length);
+            var candidates = new List<Type>();
+            foreach (var handle in reader.CustomAttributes)
+            {
+                var attribute = reader.GetCustomAttribute(handle);
+                if (attribute.Parent.Kind != HandleKind.TypeDefinition) continue;
+                // The attribute constructor is local after ILRepack and external in an unpackaged build.
+                var constructor = attribute.Constructor;
+                var owner = constructor.Kind == HandleKind.MethodDefinition
+                    ? reader.GetMethodDefinition((MethodDefinitionHandle)constructor).GetDeclaringType()
+                    : reader.GetMemberReference((MemberReferenceHandle)constructor).Parent;
+                var name = owner.Kind switch
+                {
+                    HandleKind.TypeDefinition => reader.GetTypeDefinition((TypeDefinitionHandle)owner).Name,
+                    HandleKind.TypeReference => reader.GetTypeReference((TypeReferenceHandle)owner).Name,
+                    _ => default,
+                };
+                if (reader.StringComparer.Equals(name, nameof(MyParserProviderAttribute)))
+                    candidates.Add(assembly.ManifestModule.ResolveType(MetadataTokens.GetToken(attribute.Parent)));
+            }
+            return candidates.ToArray();
+        }
+        finally { GC.KeepAlive(assembly); }
     }
 
     private static int GetProviderOrder(IParseProvider provider) => provider is IProviderPriority priority ? priority.Priority : 100;

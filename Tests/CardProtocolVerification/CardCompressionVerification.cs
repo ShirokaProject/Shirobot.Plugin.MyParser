@@ -52,6 +52,8 @@ internal static class CardCompressionVerification
             if (messages.LastUri != uri) throw new Exception("Upload did not use the prepared card.");
         }
 
+        if (protocol is 1 or 2) await VerifyFileCardAllocationsAsync(services, protocol, http);
+
         if (protocol == 0 && Environment.GetEnvironmentVariable("CARD_COMPRESSION_INPUT") is { Length: > 0 } path)
         {
             var png = await File.ReadAllBytesAsync(path);
@@ -64,6 +66,30 @@ internal static class CardCompressionVerification
             Console.WriteLine($"Card compression: {png.Length:N0} -> {output.Length:N0} bytes, {after.Width}x{after.Height}.");
         }
         Console.WriteLine($"Rendered card compression and upload verified: protocol={protocol}");
+    }
+
+    private static async Task VerifyFileCardAllocationsAsync(IProviderHostServices services, int protocol, HttpClient http)
+    {
+        // The fixture already owns the PNG and both encoder and transport have warmed up above.
+        // Read outputs outside the measurement so only publishing is subject to the allocation budget.
+        CardRender.OutputOverride = Photo;
+        try
+        {
+            var uris = new string[3];
+            var before = GC.GetTotalAllocatedBytes(true);
+            for (var i = 0; i < uris.Length; i++)
+                uris[i] = await services.RenderCardUriAsync<Border>(null, "compression", $"large-{i}");
+            var allocated = GC.GetTotalAllocatedBytes(true) - before;
+            if (allocated >= Photo.Length)
+                throw new Exception($"Publishing {uris.Length} cards allocated {allocated} bytes for a {Photo.Length}-byte PNG.");
+            foreach (var uri in uris)
+            {
+                var jpeg = await ReadAsync(uri, protocol, http, "image/jpeg");
+                if (jpeg.Length >= Photo.Length || jpeg[0] != 0xff || jpeg[1] != 0xd8)
+                    throw new Exception("Expected a compressed JPEG for each streamed card.");
+            }
+        }
+        finally { CardRender.OutputOverride = null; }
     }
 
     private static async Task<byte[]> ReadAsync(string uri, int protocol, HttpClient http, string mime)

@@ -23,28 +23,33 @@ internal static class MyParserRuntime
 
     // Every operation gets a fresh host-owned directory; retention starts at creation.
     public static Func<TemporaryDirectory>? TemporaryDirectoryFactory { get; set; }
-    private static readonly ConcurrentDictionary<string, DateTimeOffset> TemporaryDirectories = new();
+    private static readonly ConcurrentDictionary<string, DateTimeOffset> TemporaryDirectories = new(
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
     public static string CreateTempDirectory()
     {
         var temporary = TemporaryDirectoryFactory?.Invoke()
             ?? throw new InvalidOperationException("宿主临时目录服务尚未初始化。");
-        foreach (var entry in TemporaryDirectories.Where(entry => entry.Value <= DateTimeOffset.UtcNow))
-            TemporaryDirectories.TryRemove(entry.Key, out _);
         var path = Path.GetFullPath(temporary.Path);
-        TemporaryDirectories[path] = temporary.ExpiresAt;
+        TemporaryDirectories[Path.TrimEndingDirectorySeparator(path)] = temporary.ExpiresAt;
         return path;
     }
 
-    public static void ForgetTemporaryDirectory(string path) => TemporaryDirectories.TryRemove(Path.GetFullPath(path), out _);
+    public static void ForgetTemporaryDirectory(string path) =>
+        TemporaryDirectories.TryRemove(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)), out _);
 
     public static bool IsTemporaryFile(string path)
     {
-        var fullPath = Path.GetFullPath(path);
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return TemporaryDirectories.Any(entry => entry.Value > DateTimeOffset.UtcNow
-            && fullPath.StartsWith(entry.Key.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                + Path.DirectorySeparatorChar, comparison));
+        // Look up ancestors without allocating one prefix string per active download directory.
+        var directories = TemporaryDirectories.GetAlternateLookup<ReadOnlySpan<char>>();
+        var directory = Path.GetDirectoryName(Path.GetFullPath(path).AsSpan());
+        var now = DateTimeOffset.UtcNow;
+        while (!directory.IsEmpty)
+        {
+            if (directories.TryGetValue(directory, out var expiresAt) && expiresAt > now) return true;
+            directory = Path.GetDirectoryName(directory);
+        }
+        return false;
     }
 
     public static CancellationToken BackgroundCancellationToken
@@ -85,6 +90,7 @@ internal static class MyParserRuntime
         TemporaryDirectoryFactory = null;
         TemporaryDirectories.Clear();
         VideoDownloadCache.Clear();
+        RemoteImageCache.Clear();
         DouyinCookie = string.Empty;
         BilibiliCookie = string.Empty;
         NetEaseCloudMusicCookie = string.Empty;
@@ -92,7 +98,7 @@ internal static class MyParserRuntime
         WeixinChannelsYuanbaoCookie = string.Empty;
     }
 
-    private sealed class DownloadCacheEntry(Func<CancellationToken, Task<(string FileUri, string LocalPath)>> factory)
+    private sealed class DownloadCacheEntry
     {
         private readonly Lock _gate = new();
         private Task<(string FileUri, string LocalPath)>? _download;
@@ -102,7 +108,8 @@ internal static class MyParserRuntime
         public DateTimeOffset CreatedAt { get; } = DateTimeOffset.UtcNow;
         public Task<(string FileUri, string LocalPath)>? Download { get { lock (_gate) return _download; } }
 
-        public bool TryJoin(out Task<(string FileUri, string LocalPath)> download)
+        public bool TryJoin(Func<CancellationToken, Task<(string FileUri, string LocalPath)>> factory,
+            out Task<(string FileUri, string LocalPath)> download)
         {
             var backgroundToken = BackgroundCancellationToken;
             lock (_gate)
@@ -112,14 +119,16 @@ internal static class MyParserRuntime
                 if (_download is null)
                 {
                     _cancellation = CancellationTokenSource.CreateLinkedTokenSource(backgroundToken);
-                    _download = RunAsync(_cancellation.Token);
+                    // Cache only the result, not the factory's request and captured media graph.
+                    _download = RunAsync(factory, _cancellation.Token);
                 }
                 download = _download;
                 return true;
             }
         }
 
-        private async Task<(string FileUri, string LocalPath)> RunAsync(CancellationToken token)
+        private async Task<(string FileUri, string LocalPath)> RunAsync(
+            Func<CancellationToken, Task<(string FileUri, string LocalPath)>> factory, CancellationToken token)
         {
             try { return await factory(token).ConfigureAwait(false); }
             finally
@@ -159,6 +168,7 @@ internal static class MyParserRuntime
     private static void PruneCaches()
     {
         var now = DateTimeOffset.UtcNow;
+        RemoteImageCache.Trim(now);
         foreach (var entry in TemporaryDirectories)
             if (entry.Value <= now) TemporaryDirectories.TryRemove(entry);
         var completed = VideoDownloadCache.Where(entry => entry.Value.Download is { IsCompleted: true }).ToArray();
@@ -182,11 +192,9 @@ internal static class MyParserRuntime
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var lazy = VideoDownloadCache.GetOrAdd(
-                cacheKey,
-                _ => new DownloadCacheEntry(factory));
+            var lazy = VideoDownloadCache.GetOrAdd(cacheKey, static _ => new DownloadCacheEntry());
 
-            if (!lazy.TryJoin(out var download))
+            if (!lazy.TryJoin(factory, out var download))
             {
                 VideoDownloadCache.TryRemove(new KeyValuePair<string, DownloadCacheEntry>(cacheKey, lazy));
                 continue;

@@ -1,4 +1,8 @@
+using Avalonia;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Shirobot.Plugin.MyParser.Media;
+using SkiaSharp;
 
 namespace Shirobot.Plugin.MyParser.CardRendering;
 
@@ -16,7 +20,7 @@ public static class MediaBitmapDecoder
 
             if (!string.IsNullOrWhiteSpace(uri) && uri.StartsWith("base64://", StringComparison.OrdinalIgnoreCase))
             {
-                var bytes = Convert.FromBase64String(uri[9..]);
+                var bytes = MediaUriFormatter.DecodeBase64Uri(uri);
                 using var stream = new MemoryStream(bytes);
                 return IsAnimatedStream(stream);
             }
@@ -40,9 +44,10 @@ public static class MediaBitmapDecoder
         }
 
         stream.Position = 0;
-        using var codec = SkiaSharp.SKCodec.Create(stream);
+        using var codec = SKCodec.Create(stream);
         return codec is not null && codec.FrameCount > 1;
     }
+
     public static Bitmap? DecodeBase64ImageForRender(string uri)
     {
         if (!uri.StartsWith("base64://", StringComparison.OrdinalIgnoreCase))
@@ -50,7 +55,7 @@ public static class MediaBitmapDecoder
             return null;
         }
 
-        var bytes = Convert.FromBase64String(uri[9..]);
+        var bytes = MediaUriFormatter.DecodeBase64Uri(uri);
         using var stream = new MemoryStream(bytes);
         return Decode(stream);
     }
@@ -65,26 +70,57 @@ public static class MediaBitmapDecoder
         using var stream = File.OpenRead(path);
         return Decode(stream);
     }
+
     // Cards are rendered at 192 DPI. Cap decoded covers at 1600 physical pixels,
     // retaining aspect ratio and avoiding a full-resolution camera bitmap.
     private static Bitmap Decode(Stream stream)
     {
-        using var codec = SkiaSharp.SKCodec.Create(stream)
+        using var codec = SKCodec.Create(stream)
             ?? throw new InvalidDataException("无法解码卡片图片。");
         var info = codec.Info;
         var scale = Math.Min(1f, 1600f / Math.Max(info.Width, info.Height));
         var size = codec.GetScaledDimensions(scale);
-        using var decoded = new SkiaSharp.SKBitmap(size.Width, size.Height, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Premul);
-        var result = codec.GetPixels(decoded.Info, decoded.GetPixels());
-        if (result != SkiaSharp.SKCodecResult.Success)
-            throw new InvalidDataException($"卡片图片解码失败: {result}");
         var width = Math.Max(1, (int)Math.Round(info.Width * scale));
         var height = Math.Max(1, (int)Math.Round(info.Height * scale));
-        using var resized = size.Width == width && size.Height == height ? null : decoded.Resize(new SkiaSharp.SKImageInfo(width, height),
-            new SkiaSharp.SKSamplingOptions(SkiaSharp.SKCubicResampler.CatmullRom));
-        using var image = SkiaSharp.SKImage.FromBitmap(resized ?? decoded);
-        using var png = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
-        using var output = png.AsStream();
-        return new Bitmap(output);
+        return CreateBitmap(width, height, target =>
+        {
+            if (size.Width == width && size.Height == height)
+            {
+                DecodePixels(codec, target.Info, target.GetPixels(), target.RowBytes);
+                return;
+            }
+
+            // Some codecs can only downsample in fixed steps. Scale the remaining distance once.
+            using var decoded = new SKBitmap(target.Info.WithSize(size));
+            DecodePixels(codec, decoded.Info, decoded.GetPixels(), decoded.RowBytes);
+            if (!decoded.ScalePixels(target, new SKSamplingOptions(SKCubicResampler.CatmullRom)))
+                throw new InvalidDataException("无法缩放卡片图片。");
+        });
+    }
+
+    private static void DecodePixels(SKCodec codec, SKImageInfo info, IntPtr address, int stride)
+    {
+        var result = codec.GetPixels(info, address, stride, SKCodecOptions.Default);
+        if (result != SKCodecResult.Success) throw new InvalidDataException($"卡片图片解码失败: {result}");
+    }
+
+    // Skia borrows the Avalonia pixels only while locked. No intermediate PNG or second decode.
+    internal static Bitmap CreateBitmap(int width, int height, Action<SKPixmap> write)
+    {
+        var bitmap = new WriteableBitmap(new PixelSize(width, height), new Vector(96, 96),
+            PixelFormat.Bgra8888, AlphaFormat.Premul);
+        try
+        {
+            using var frame = bitmap.Lock();
+            var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            using var target = new SKPixmap(info, frame.Address, frame.RowBytes);
+            write(target);
+            return bitmap;
+        }
+        catch
+        {
+            bitmap.Dispose();
+            throw;
+        }
     }
 }

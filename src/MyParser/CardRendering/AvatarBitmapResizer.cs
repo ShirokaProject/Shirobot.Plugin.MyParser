@@ -1,4 +1,5 @@
 using Avalonia.Media.Imaging;
+using Shirobot.Plugin.MyParser.Media;
 using SkiaSharp;
 
 namespace Shirobot.Plugin.MyParser.CardRendering;
@@ -20,7 +21,7 @@ public static class AvatarBitmapResizer
     public static Bitmap? DecodeBase64(string uri, double displaySize, double dpi = DefaultDpi)
     {
         if (!uri.StartsWith("base64://", StringComparison.OrdinalIgnoreCase)) return null;
-        using var stream = new MemoryStream(Convert.FromBase64String(uri[9..]));
+        using var stream = new MemoryStream(MediaUriFormatter.DecodeBase64Uri(uri));
         return Decode(stream, displaySize, dpi);
     }
 
@@ -50,9 +51,9 @@ public static class AvatarBitmapResizer
             var side = Math.Min(current.Width, current.Height);
             var source = SKRect.Create((current.Width - side) / 2f, (current.Height - side) / 2f, side, side);
             // Halve large images progressively so fine details do not alias during a large reduction.
-            while (true)
+            while (side > pixels * 2L)
             {
-                var nextSize = side > pixels * 2L ? Math.Max(pixels, side / 2) : pixels;
+                var nextSize = side / 2;
                 using var surface = SKSurface.Create(new SKImageInfo(nextSize, nextSize, SKColorType.Rgba8888, SKAlphaType.Premul))
                     ?? throw new InvalidOperationException("无法创建头像缩放画布。");
                 surface.Canvas.Clear(SKColors.Transparent);
@@ -60,13 +61,16 @@ public static class AvatarBitmapResizer
                 var next = surface.Snapshot();
                 current.Dispose();
                 current = next;
-                if (nextSize == pixels) break;
                 side = nextSize;
                 source = SKRect.Create(side, side);
             }
-            using var png = current.Encode(SKEncodedImageFormat.Png, 100);
-            using var output = png.AsStream();
-            return new Bitmap(output);
+            return MediaBitmapDecoder.CreateBitmap(pixels, pixels, target =>
+            {
+                using var surface = SKSurface.Create(target)
+                    ?? throw new InvalidOperationException("无法创建头像缩放画布。");
+                surface.Canvas.Clear(SKColors.Transparent);
+                surface.Canvas.DrawImage(current, source, SKRect.Create(pixels, pixels), Sampling);
+            });
         }
         finally
         {

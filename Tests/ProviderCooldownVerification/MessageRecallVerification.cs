@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser;
@@ -26,7 +27,8 @@ internal static class MessageRecallVerification
         await ForwardReplies_AreRecalledAsync();
         await SharedDownload_OneWithdrawalKeepsOtherRequestAsync();
         await SharedDownload_LastWithdrawalStopsAndAllowsRetryAsync();
-        Console.WriteLine("Message recall verification passed: 12 scenarios covering the full video pipeline, parse/download cancellation, completed/late results, failed recalls, slow/failing callbacks, routing isolation, forwards and shared downloads.");
+        await SharedDownload_CachesResultWithoutRetainingRequestAsync();
+        Console.WriteLine("Message recall verification passed: 13 scenarios covering the full video pipeline, parse/download cancellation, completed/late results, failed recalls, slow/failing callbacks, routing isolation, forwards and shared downloads.");
     }
 
     private static async Task DeleteDuringParse_CancelsBeforeSendingAsync()
@@ -326,6 +328,33 @@ internal static class MessageRecallVerification
                 "A cancelled final waiter must stop network work and evict the entry so a later parse can retry.");
         }
         finally { File.Delete(file); Runtime.GetMethod("BeginUnload")!.Invoke(null, null); }
+    }
+
+    private static async Task SharedDownload_CachesResultWithoutRetainingRequestAsync()
+    {
+        Runtime.GetMethod("ResetForLoad")!.Invoke(null, null);
+        var file = Path.GetTempFileName();
+        try
+        {
+            var key = Guid.NewGuid().ToString();
+            var (request, download) = StartDownload(key, file);
+            await download;
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Check(!request.IsAlive, "A cached download should not keep the request captured by its factory alive.");
+            var hit = await Download(key, _ => throw new Exception("Lost cached file."), CancellationToken.None);
+            Check(hit.LocalPath == file, "Releasing the request changed the cached download.");
+        }
+        finally { File.Delete(file); Runtime.GetMethod("BeginUnload")!.Invoke(null, null); }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static (WeakReference Request, Task DownloadTask) StartDownload(string key, string path)
+        {
+            var request = new { Path = path };
+            return (new WeakReference(request), Download(key,
+                _ => Task.FromResult((new Uri(request.Path).AbsoluteUri, request.Path)), CancellationToken.None));
+        }
     }
 
     private static Task<(string FileUri, string LocalPath)> Download(string key,

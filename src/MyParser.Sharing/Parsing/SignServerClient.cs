@@ -9,6 +9,33 @@ namespace Shirobot.Plugin.MyParser.Parsing;
 /// </summary>
 public static class SignServerClient
 {
+    public sealed record AppDeviceProfile(string DeviceId, string Iid, string UserAgent,
+        IReadOnlyDictionary<string, string> Query);
+
+    public static async Task<AppDeviceProfile> GetDeviceProfileAsync(string? baseUrl, string route,
+        CancellationToken cancellationToken)
+    {
+        using var response = await SignHttpClient.GetAsync(BuildEndpointUrl(baseUrl, route), cancellationToken).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
+        var root = document.RootElement;
+        if (!root.TryGetProperty("code", out var code) || code.GetInt32() != 0
+            || !root.TryGetProperty("data", out var data)
+            || !data.TryGetProperty("device_profile", out var profile) || profile.ValueKind != JsonValueKind.Object)
+            throw new InvalidOperationException("Sign 服务未提供设备请求配置（device_profile），请更新签名服务。");
+        string Required(JsonElement source, string name)
+        {
+            if (!source.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String
+                || string.IsNullOrWhiteSpace(value.GetString()))
+                throw new InvalidOperationException($"Sign 服务设备配置缺少 {name}。");
+            return value.GetString()!;
+        }
+        var query = new Dictionary<string, string>();
+        foreach (var key in new[] { "ac", "channel", "device_type", "device_brand", "language", "os_api", "os_version", "resolution", "dpi" })
+            query[key] = Required(profile, key);
+        return new AppDeviceProfile(Required(data, "device_id"), Required(data, "iid"), Required(profile, "user_agent"), query);
+    }
+
     private static readonly HttpClient SignHttpClient = new()
     {
         Timeout = TimeSpan.FromSeconds(15),
@@ -18,7 +45,7 @@ public static class SignServerClient
     {
         if (string.IsNullOrWhiteSpace(baseUrl))
         {
-            throw new InvalidOperationException("未配置通用 Sign 服务地址（SignServerBaseUrl）。");
+            throw new InvalidOperationException("未提供通用 Sign 服务地址。");
         }
 
         var trimmedBase = baseUrl.Trim().TrimEnd('/');

@@ -26,8 +26,11 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
         _comments = new CommentDelivery(context, delivery, _contentReplies);
     }
 
-    protected override Task PresentCommentsOnlyAsync(MessageEvent message, ParsedMedia media, CancellationToken cancellationToken) =>
-        _comments.PresentOnlyAsync(message, media, cancellationToken);
+    protected override Task PresentCommentsOnlyAsync(MessageEvent message, ParsedMedia media, CancellationToken cancellationToken)
+    {
+        if (Config.DevelopmentMode) LogDevelopmentDownloadLinks(media);
+        return _comments.PresentOnlyAsync(message, media, cancellationToken);
+    }
 
     public override string ProviderId => PrimaryProvider.Id;
 
@@ -38,6 +41,16 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
         CancellationToken cancellationToken)
     {
         var presentation = _presentation?.Describe(media, Config) ?? MediaPresentation.Default;
+        // 开发模式必须在启动任何媒体预下载、编码或原文件回复订阅之前返回。
+        if (Config.DevelopmentMode)
+        {
+            LogDevelopmentDownloadLinks(media);
+            await _visual.SendCoverAsync(message, media, presentation, cancellationToken, previewOnly: true).ConfigureAwait(false);
+            await ReactAsync(message, "426", ReactionPlatformName).ConfigureAwait(false);
+            BotLog.Info($"MyParser {ReactionPlatformName} 开发模式预览卡片发送完成。");
+            return;
+        }
+
         var deliverVideo = Config.IsVideoDeliveryEnabled() && !presentation.PreviewOnly;
         using var preparationCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var hasArticleMusic = media.Kind == ParsedMediaKind.Article && presentation.SendArticleMusic;
@@ -76,6 +89,27 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
                 try { await task.ConfigureAwait(false); }
                 catch (Exception) { /* The delivery path reports failures; preserve a presentation failure. */ }
             }
+        }
+    }
+
+    private static void LogDevelopmentDownloadLinks(ParsedMedia media)
+    {
+        var logged = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var asset in media.Assets)
+        {
+            Log(asset.Kind.ToString(), asset.Url);
+            foreach (var backup in asset.BackupUrls) Log($"{asset.Kind}/备用", backup);
+        }
+        foreach (var block in media.Content.Where(block => block.Kind is MediaContentKind.Image or MediaContentKind.Video))
+            Log($"正文/{block.Kind}", block.Url);
+        Log("配乐", media.MusicUrl);
+        foreach (var attribute in media.Attributes.Where(pair => pair.Key.StartsWith("gallery_live_photo_", StringComparison.Ordinal)))
+            Log("Live Photo", attribute.Value);
+
+        void Log(string kind, string? url)
+        {
+            if (string.IsNullOrWhiteSpace(url) || !logged.Add(url)) return;
+            BotLog.Info($"MyParser 开发模式待下载链接（已跳过）: provider={media.ProviderId}, media_id={media.MediaId}, kind={kind}, url={url}");
         }
     }
 

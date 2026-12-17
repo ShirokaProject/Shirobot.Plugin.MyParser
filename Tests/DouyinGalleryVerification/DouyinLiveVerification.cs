@@ -54,6 +54,11 @@ internal static class DouyinLiveVerification
                             _ => throw new Exception("Unexpected live message: " + scenario),
                         });
                         return Task.FromResult(new SentMessage("sent"));
+                    case "SendImageAsync" when scenario == "development":
+                        if (args[1] is not ImageSegment { Uri: "base64://live-card" })
+                            throw new Exception("Development mode did not send the live preview card.");
+                        events.Add("card");
+                        return Task.FromResult(new SentMessage("sent"));
                     case "DownloadLiveReplayClipAsync":
                         var request = (ProviderLiveReplayClipDownloadRequest)args[1]!;
                         var stream = request.Streams.OrderBy(request.StreamRank).First();

@@ -10,6 +10,12 @@ using Shirobot.Plugin.MyParser;
 using Shirobot.Plugin.MyParser.Parsing;
 using Shirobot.Plugin.MyParser.CardRendering;
 
+if (args is ["--video-delivery"])
+{
+    await VideoDeliveryVerification.RunAsync();
+    return;
+}
+
 if (args is ["--youtube-video-thumbnail"])
 {
     await YouTubeVideoThumbnailVerification.VerifyAsync();

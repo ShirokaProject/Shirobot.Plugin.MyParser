@@ -2,6 +2,7 @@ using ShiroBot.Model.QQ;
 using ShiroBot.SDK.Abstractions;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
+using Shirobot.Plugin.MyParser.Media;
 using Shirobot.Plugin.MyParser.Parsing;
 using Shirobot.Plugin.MyParser.MessageHandling;
 
@@ -9,9 +10,16 @@ namespace Shirobot.Plugin.MyParser.Services;
 
 internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPreparation imageUpload)
 {
-#if SHIROBOT_SOURCE
     private static readonly HttpClient OfficialRemoteMediaHttp = new(SafeHttpTransport.CreateHandler());
-#endif
+
+    private static IQOfficialMessageApi? GetOfficialApi(IBotContext bot, MessageEvent message) =>
+        message.Channel.Type is ChannelType.Direct or ChannelType.Group
+            ? bot.GetAdapterExtension<IQOfficialMessageApi>() : null;
+
+    internal Func<Uri, string?>? ResolveRegisteredPath { get; init; }
+
+    internal static bool CanStreamLocalMedia(IBotContext bot, MessageEvent message, string path) =>
+        MyParserRuntime.IsTemporaryFile(path) && GetOfficialApi(bot, message) is not null;
 
     public Task<SentMessage> ReplyTextAsync(PluginConfig config, MessageEvent message, string text) =>
         ParseResponseTracker.SendAsync(context.Message, message, token => config.QuoteReply
@@ -83,10 +91,8 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
 
     private async Task<SentMessage> SendPreparedSegmentsAsync(MessageEvent message, MessageSegment[] segments)
     {
-#if SHIROBOT_SOURCE
         if (!segments.Any(segment => segment is ResourceSegment)
-            || context.GetAdapterExtension<IQOfficialMessageApi>() is not { } officialApi
-            || message.Channel.Type is not (ChannelType.Direct or ChannelType.Group))
+            || GetOfficialApi(context, message) is not { } officialApi)
         {
             return await ParseResponseTracker.SendAsync(context.Message, message,
                 token => context.Message.ReplyAsync(message, segments, token)).ConfigureAwait(false);
@@ -127,13 +133,8 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
                 new SentMessage(await officialApi.SendAsync(target, officialMessage,
                     new QOfficialMessageReply { MessageId = replyMessageId }, cancellationToken).ConfigureAwait(false) ?? string.Empty)).ConfigureAwait(false);
         }
-#else
-        return await ParseResponseTracker.SendAsync(context.Message, message,
-            token => context.Message.ReplyAsync(message, segments, token)).ConfigureAwait(false);
-#endif
     }
 
-#if SHIROBOT_SOURCE
     private async Task<(Stream Stream, HttpResponseMessage? Response)> OpenResourceStreamAsync(
         ResourceSegment resource,
         CancellationToken cancellationToken)
@@ -143,7 +144,7 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
         {
             try
             {
-                var bytes = Convert.FromBase64String(resource.Uri[base64Prefix.Length..]);
+                var bytes = MediaUriFormatter.DecodeBase64Uri(resource.Uri);
                 return (new MemoryStream(bytes, writable: false), null);
             }
             catch (FormatException ex)
@@ -154,6 +155,11 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
 
         if (Uri.TryCreate(resource.Uri, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
         {
+            // Our HTTP transport already knows the source file. Only registered, unexpired
+            // media may use this path. Other URLs go through the public HTTP transport.
+            if (ResolveRegisteredPath?.Invoke(uri) is { } registered)
+                return (OpenTemporaryFile(registered), null);
+
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             var response = await OfficialRemoteMediaHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                 .ConfigureAwait(false);
@@ -166,16 +172,14 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
             return (await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false), response);
         }
 
-        var path = resource.Uri;
-        if (Uri.TryCreate(resource.Uri, UriKind.Absolute, out uri) && uri.IsFile) path = uri.LocalPath;
-        if (!Path.IsPathFullyQualified(path) || !File.Exists(path) || !IsPluginTemporaryFile(path))
-            throw new NotSupportedException("QQ Official 只允许通过统一媒体接口发送插件临时目录中的本地媒体。");
-        return (File.OpenRead(path), null);
+        return (OpenTemporaryFile(uri is { IsFile: true } ? uri.LocalPath : resource.Uri), null);
     }
 
-    private bool IsPluginTemporaryFile(string path)
+    private static FileStream OpenTemporaryFile(string path)
     {
-        return MyParserRuntime.IsTemporaryFile(path);
+        if (!Path.IsPathFullyQualified(path) || !File.Exists(path) || !MyParserRuntime.IsTemporaryFile(path))
+            throw new NotSupportedException("QQ Official 只允许通过统一媒体接口发送插件临时目录中的本地媒体。");
+        return File.OpenRead(path);
     }
 
     private static QOfficialMediaType GetOfficialMediaType(ResourceSegment resource) => resource switch
@@ -198,5 +202,4 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
             _ => "file.bin",
         };
     }
-#endif
 }

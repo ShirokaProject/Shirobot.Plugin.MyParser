@@ -80,6 +80,7 @@ internal sealed class CommentDelivery(ProviderMessageHandlerContext context, Med
 
     public void RegisterCommentCardInteractions(MessageEvent message, string cardMessageId, ParsedMedia media)
     {
+        if (delivery.Config.DevelopmentMode) return;
         RegisterCommentFloorReply(message, cardMessageId, media);
         RegisterCommentImagesReply(message, cardMessageId, media);
         RegisterCommentGifReply(message, cardMessageId, media);

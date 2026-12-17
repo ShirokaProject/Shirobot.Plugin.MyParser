@@ -16,19 +16,20 @@ internal sealed class VisualMediaDelivery(ProviderMessageHandlerContext context,
     private ForwardFallbackSender ForwardSender => delivery.ForwardSender;
 
     /// <summary>发送封面卡片，返回卡片消息 ID；没有可发送的卡片时返回 null。</summary>
-    public async Task<string?> SendCoverAsync(MessageEvent message, ParsedMedia media, MediaPresentation presentation, CancellationToken cancellationToken)
+    public async Task<string?> SendCoverAsync(MessageEvent message, ParsedMedia media, MediaPresentation presentation,
+        CancellationToken cancellationToken, bool previewOnly = false)
     {
-        if (!delivery.Config.IsCoverEnabled(media.ProviderId) || presentation.CoverMode == CoverMode.Skip)
+        if (!previewOnly && (!delivery.Config.IsCoverEnabled(media.ProviderId) || presentation.CoverMode == CoverMode.Skip))
             return null;
         var isForwardedArticle = presentation.ForwardArticleTitle is not null;
-        if (isForwardedArticle && !ForwardSender.CanForwardArticleContent(message, media.Content)
+        if (!previewOnly && isForwardedArticle && !ForwardSender.CanForwardArticleContent(message, media.Content)
             && !ForwardSender.CanForwardArticlePages(message))
             return null;
-        if (string.IsNullOrWhiteSpace(media.CoverUrl) && media.Kind != ParsedMediaKind.Live
+        if (!previewOnly && string.IsNullOrWhiteSpace(media.CoverUrl) && media.Kind != ParsedMediaKind.Live
             && presentation.CoverMode != CoverMode.RenderWithoutImage)
             return null;
 
-        var purpose = media.Kind == ParsedMediaKind.Article && !isForwardedArticle && !presentation.UseMainCard
+        var purpose = !previewOnly && media.Kind == ParsedMediaKind.Article && !isForwardedArticle && !presentation.UseMainCard
             ? ProviderCardPurpose.Article : ProviderCardPurpose.Main;
         if (purpose == ProviderCardPurpose.Article && context.CardRenderer is IArticleCardRenderer article)
         {
@@ -54,7 +55,7 @@ internal sealed class VisualMediaDelivery(ProviderMessageHandlerContext context,
         if (string.IsNullOrWhiteSpace(uri)) return null;
         cancellationToken.ThrowIfCancellationRequested();
         var image = new ImageSegment(uri);
-        var sent = presentation.CoverCaption is { } caption
+        var sent = !previewOnly && presentation.CoverCaption is { } caption
             ? await delivery.HostServices.SendSegmentsAsync(message, [image, new TextSegment(caption)]).ConfigureAwait(false)
             : await delivery.HostServices.SendImageAsync(message, image).ConfigureAwait(false);
         return MediaDeliveryFailure.EnsureImageSent(sent);

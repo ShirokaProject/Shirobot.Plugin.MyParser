@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using Shirobot.Plugin.MyParser.Media;
 using Shirobot.Plugin.MyParser.Parsing;
 using Shirobot.Plugin.MyParser.Utility;
 using ShiroBot.SDK.Abstractions;
@@ -9,14 +10,9 @@ namespace Shirobot.Plugin.MyParser.MessageHandling;
 internal static class RemoteImageFetchService
 {
     private const long DefaultMaxImageBytes = 10 * 1024L * 1024L;
-    private const int ImageCacheCapacity = 256;
-    private static readonly TimeSpan ImageCacheTtl = TimeSpan.FromSeconds(120);
 
     private static readonly HttpClient DirectImageHttp = CreateImageHttpClient(null);
     private static readonly ConcurrentDictionary<string, HttpClient> ProxiedImageHttp = new(StringComparer.Ordinal);
-    private static readonly ConcurrentDictionary<string, CachedImage> RecentImages = new(StringComparer.Ordinal);
-
-    private readonly record struct CachedImage(string Uri, string? LocalPath, DateTimeOffset CreatedAt);
 
     public static async Task<(string Uri, string? LocalPath)> BuildRemoteImageAsync(
         string platformName,
@@ -38,16 +34,11 @@ internal static class RemoteImageFetchService
         try
         {
             var cacheKey = BuildImageCacheKey(imageUrl, referer) + (preferFileUri ? "|file" : "|base64");
-            if (RecentImages.TryGetValue(cacheKey, out var cached)
-                && DateTimeOffset.UtcNow - cached.CreatedAt <= ImageCacheTtl
-                && (!persistLocalFile || cached.LocalPath is not null && File.Exists(cached.LocalPath))
-                && (!preferFileUri || cached.LocalPath is not null && File.Exists(cached.LocalPath)))
+            if (RemoteImageCache.TryGet(cacheKey, out var cached) && cached.ContentLength <= maxBytes
+                && (!(persistLocalFile || preferFileUri) || File.Exists(cached.LocalPath)))
             {
                 global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser {platformName} 图片下载缓存命中: prefix={filePrefix}, source_url={imageUrl}");
-                var cachedUri = preferFileUri && cached.LocalPath is not null
-                    ? new Uri(Path.GetFullPath(cached.LocalPath)).AbsoluteUri
-                    : cached.Uri;
-                return (cachedUri, cached.LocalPath);
+                return (cached.Uri, cached.LocalPath);
             }
 
             global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser {platformName} 图片下载开始: prefix={filePrefix}, source_url={imageUrl}, referer={referer}");
@@ -132,10 +123,10 @@ internal static class RemoteImageFetchService
             }
             var uri = preferFileUri && localPath is not null
                 ? new Uri(Path.GetFullPath(localPath)).AbsoluteUri
-                : "base64://" + Convert.ToBase64String(bytes!, 0, byteCount);
+                : MediaUriFormatter.ToBase64Uri(bytes.AsSpan(0, byteCount));
             var uriMode = preferFileUri && localPath is not null ? "file" : "base64";
             global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser {platformName} 图片下载完成: source_url={imageUrl}, content_type={contentType}, bytes={total}, mode={uriMode}, physical_path={localPath ?? "<none>"}");
-            TryCacheImage(cacheKey, uri, localPath);
+            RemoteImageCache.Store(cacheKey, uri, localPath, total);
             return (uri, localPath);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
@@ -177,32 +168,6 @@ internal static class RemoteImageFetchService
 
     private static string BuildImageCacheKey(string imageUrl, string? referer) =>
         $"{referer?.Trim() ?? string.Empty}\u0000{imageUrl.Trim()}";
-
-    private static void TryCacheImage(string key, string uri, string? localPath)
-    {
-        var now = DateTimeOffset.UtcNow;
-        RecentImages[key] = new CachedImage(uri, localPath, now);
-        if (RecentImages.Count <= ImageCacheCapacity)
-        {
-            return;
-        }
-
-        foreach (var pair in RecentImages.Where(pair => now - pair.Value.CreatedAt > ImageCacheTtl))
-        {
-            RecentImages.TryRemove(pair.Key, out _);
-        }
-
-        var overflow = RecentImages.Count - ImageCacheCapacity;
-        if (overflow <= 0)
-        {
-            return;
-        }
-
-        foreach (var pair in RecentImages.OrderBy(pair => pair.Value.CreatedAt).Take(overflow))
-        {
-            RecentImages.TryRemove(pair.Key, out _);
-        }
-    }
 
     private static HttpClient GetImageHttpClient(string? httpProxy)
     {

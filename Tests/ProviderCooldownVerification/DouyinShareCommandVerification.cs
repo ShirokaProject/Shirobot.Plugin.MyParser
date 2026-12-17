@@ -33,7 +33,7 @@ internal static class DouyinShareCommandVerification
     public static async Task VerifyLiveAsync(string share)
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
-        using var parser = new DouyinParser(new PluginConfig { SignServerBaseUrl = "", DouyinFetchComments = false }, http);
+        using var parser = new DouyinParser(new PluginConfig { DouyinFetchComments = false }, http);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var article = await parser.ParseAsync(share, timeout.Token);
         Check(article.IsArticle && article.ArticleBlocks.Any(block => block.Type == DouyinArticleBlockType.Text),
@@ -81,7 +81,7 @@ internal static class DouyinShareCommandVerification
                     "Article detail must not require cookies or App signatures.");
                 return Reply(request, ArticleResponse(stringContent));
             }));
-            using var provider = new DouyinParseProvider(new DouyinParser(new PluginConfig { SignServerBaseUrl = "" }, http));
+            using var provider = new DouyinParseProvider(new DouyinParser(new PluginConfig(), http));
             Check(provider.CanHandle(text), "A complete article share message was not recognized.");
             var media = await provider.ParseAsync(text);
             Check(requests.SequenceEqual(["https://aweme.snssdk.com/aweme/share/carrier/parse/",
@@ -108,7 +108,7 @@ internal static class DouyinShareCommandVerification
                 request.RequestUri!.Host == "aweme.snssdk.com"
                     ? CarrierResponse($"aweme://article/detail?item_id={ArticleId}")
                     : ArticleResponse(withMusic, withMusic, "<br/>\n\n# 第一节\n\n第一行<br>第二行<BR />第三行\n\n![配图](https://example.com/article.jpg)\n\n> 引用<br />续行"))));
-            using var provider = new DouyinParseProvider(new DouyinParser(new PluginConfig { SignServerBaseUrl = "" }, http));
+            using var provider = new DouyinParseProvider(new DouyinParser(new PluginConfig(), http));
             var media = await provider.ParseAsync(share);
             Check(media.Kind == ParsedMediaKind.Article && media.Content[0] is { Kind: MediaContentKind.Heading, Text: "第一节" }
                   && media.Content[1].Text.Replace("\r\n", "\n") == "第一行\n第二行\n第三行"
@@ -167,7 +167,7 @@ internal static class DouyinShareCommandVerification
                     "A resolved command must continue through the existing article parser.");
                 return Reply(request, ArticleResponse(false));
             }));
-            using var provider = new DouyinParseProvider(new DouyinParser(new PluginConfig { SignServerBaseUrl = "" }, http));
+            using var provider = new DouyinParseProvider(new DouyinParser(new PluginConfig(), http));
             var registry = new ParseProviderRegistry([provider]);
             Check(registry.FindProvider("分享文案 " + text + " 复制打开抖音", isAutoParse: true, out var normalized) == provider,
                 "Upstream formats must survive provider routing: " + text);
@@ -189,7 +189,7 @@ internal static class DouyinShareCommandVerification
                 Check(request.RequestUri!.AbsoluteUri == ShareUrl, "Direct article links must use their share page.");
                 return Reply(request, ArticlePage(stringContent));
             }));
-            using var parser = new DouyinParser(new PluginConfig { SignServerBaseUrl = "" }, http);
+            using var parser = new DouyinParser(new PluginConfig(), http);
             var article = await parser.ParseAsync(ShareUrl);
             Check(calls == 1 && article.IsArticle && article.Title == "文章标题" && article.ArticleBlocks.Count == 4,
                 "Share page article data must be selected ahead of previews and parsed as an article.");
@@ -212,7 +212,7 @@ internal static class DouyinShareCommandVerification
                 "A filtered article link must fetch the article body instead of parsing the notice as media.");
             return Reply(request, ArticleResponse(false));
         }));
-        using var parser = new DouyinParser(new PluginConfig { SignServerBaseUrl = "" }, http);
+        using var parser = new DouyinParser(new PluginConfig(), http);
         var article = await parser.ParseAsync(ShareUrl);
         Check(paths.Count == 2 && article.IsArticle && article.AwemeId == ArticleId
               && article.ArticleBlocks.Count == 4 && article.Title == "文章标题",
@@ -238,7 +238,7 @@ internal static class DouyinShareCommandVerification
             }));
             using var provider = new DouyinParseProvider(new DouyinParser(new PluginConfig
             {
-                SignServerBaseUrl = "", DouyinFetchComments = false,
+                DouyinFetchComments = false,
             }, http));
             var media = await provider.ParseAsync("ǚfejhi0svxYb9➝");
             Check(calls == 2 && media.Kind == ParsedMediaKind.Video && media.MediaId == ArticleId
@@ -260,7 +260,7 @@ internal static class DouyinShareCommandVerification
         {
             var calls = 0;
             using var http = new HttpClient(new StubHandler(request => { calls++; return Reply(request, body, status); }));
-            using var parser = new DouyinParser(new PluginConfig { SignServerBaseUrl = "" }, http);
+            using var parser = new DouyinParser(new PluginConfig(), http);
             await ExpectParseErrorAsync(() => parser.ParseAsync(CaronShare), expected);
             Check(calls == 1, "Invalid carrier responses must not trigger page or fallback requests.");
         }
@@ -271,7 +271,7 @@ internal static class DouyinShareCommandVerification
         using var http = new HttpClient(new StubHandler(_ => throw new InvalidOperationException("Unexpected request.")));
         using var provider = new DouyinParseProvider(new DouyinParser(new PluginConfig
         {
-            SignServerBaseUrl = "", DouyinParseShareCommandArticle = false,
+            DouyinParseShareCommandArticle = false,
         }, http));
         await ExpectParseErrorAsync(() => provider.Parser.ParseAsync(CaronShare), "已关闭");
         Check(!provider.CanHandle(CaronShare + " " + ArrowShare) && !provider.CanHandle("ǚǚabcˇ")
@@ -303,7 +303,7 @@ internal static class DouyinShareCommandVerification
                     ? Reply(request, CarrierResponse($"aweme://article/detail?item_id={ArticleId}"))
                     : Reply(request, body, status);
             }));
-            using var parser = new DouyinParser(new PluginConfig { SignServerBaseUrl = "" }, http);
+            using var parser = new DouyinParser(new PluginConfig(), http);
             await ExpectParseErrorAsync(() => parser.ParseAsync(CaronShare), expected);
             Check(calls == 2, "Unavailable articles must stop without Sign, guest registration, or web detail retries.");
         }

@@ -3,6 +3,7 @@ using ShiroBot.SDK.Abstractions;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
 using ShiroBot.Model.QQ;
+using Shirobot.Plugin.MyParser.Media;
 using Shirobot.Plugin.MyParser.MessageHandling;
 
 namespace Shirobot.Plugin.MyParser.Services;
@@ -64,7 +65,7 @@ internal sealed class ProviderLocalFileService(IBotContext context, ProviderMess
         var fileSize = new FileInfo(localPath).Length;
         var uploadMode = preferBase64 ? "base64" : "file";
         var fileUri = preferBase64
-            ? "base64://" + Convert.ToBase64String(await File.ReadAllBytesAsync(localPath, cancellationToken).ConfigureAwait(false))
+            ? await MediaUriFormatter.FileToBase64UriAsync(localPath, cancellationToken).ConfigureAwait(false)
             : new Uri(localPath).AbsoluteUri;
         var fileName = Path.GetFileName(localPath);
         var stopwatch = Stopwatch.StartNew();
