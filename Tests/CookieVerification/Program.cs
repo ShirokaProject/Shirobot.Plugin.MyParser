@@ -70,6 +70,10 @@ try
         monitorType.GetField("_cookieFiles", allInstance)!.SetValue(monitor, store);
         var pluginType = assembly.GetType("Shirobot.Plugin.MyParser.MyParserPlugin", throwOnError: true)!;
         var metadata = pluginType.GetCustomAttributesData().Single(attribute => attribute.AttributeType.Name == "BotPluginAttribute");
+        var platforms = (IList<CustomAttributeTypedArgument>)metadata.NamedArguments
+            .Single(argument => argument.MemberName == "Models").TypedValue.Value!;
+        Check(platforms.Select(item => (string)item.Value!).SequenceEqual(["QQ", "Telegram"]),
+            "The merged plugin must declare QQ and Telegram for catalog discovery.");
         var metadataVersion = (string)metadata.NamedArguments.Single(argument => argument.MemberName == "Version").TypedValue.Value!;
         var packageVersion = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
         Check(metadataVersion == packageVersion,

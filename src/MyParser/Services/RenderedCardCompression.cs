@@ -88,7 +88,7 @@ internal static class RenderedCardCompression
         var opaque = pixels.ComputeIsOpaque();
         cancellationToken.ThrowIfCancellationRequested();
         using var image = SKImage.FromBitmap(bitmap);
-        var encoded = image.Encode(opaque ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Webp, opaque ? 92 : 90);
+        var encoded = image.Encode(opaque ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Webp, 88);
         if (encoded is not null && encoded.Size < length && !cancellationToken.IsCancellationRequested)
             return new EncodedCard(encoded, opaque ? ".jpg" : ".webp");
         encoded?.Dispose();

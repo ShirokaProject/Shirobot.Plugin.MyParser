@@ -17,11 +17,22 @@ jobs:
     name: Build MyParser plugin
     runs-on: windows-latest
 
+    env:
+      ShiroBotSourceRoot: ${{ github.workspace }}/.shirobot-source
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      # BotPlugin.Models is not in the published SDK yet.
+      - name: Checkout ShiroBot SDK
+        uses: actions/checkout@v4
+        with:
+          repository: ShirokaProject/ShiroBot
+          ref: 4400c33661afc49a5bf40f41cb3549872e9fc411
+          path: .shirobot-source
+          persist-credentials: false
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4

@@ -178,8 +178,7 @@ public sealed class NetEaseCloudMusicProviderModule : MyParserProviderModuleBase
         try
         {
             var uri = await context.HostServices.RenderCardUriAsync<NetEaseSearchCard>(
-                card, "neteasecloudmusic", card.IsUsage ? "search_usage" : "search_results",
-                options: NetEaseMediaCardRenderer.ListRenderOptions).ConfigureAwait(false);
+                card, "neteasecloudmusic", card.IsUsage ? "search_usage" : "search_results").ConfigureAwait(false);
             var sent = await context.HostServices.SendImageAsync(message,
                 new ImageSegment(uri) { Summary = $"网易云音乐 · {card.Title}" }).ConfigureAwait(false);
             if (sent.IsSuccess) return sent.MessageId;

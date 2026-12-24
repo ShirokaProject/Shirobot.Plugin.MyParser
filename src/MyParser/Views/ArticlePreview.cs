@@ -8,9 +8,9 @@ namespace Shirobot.Plugin.MyParser.Views;
 
 internal sealed class ArticlePreview<TArticle> : Panel where TArticle : Control, new()
 {
-    // The host's default 192 DPI maps each layout unit to two pixels.
     private const double SplitHeight = 3000;
-    private const double MaxPageHeight = 8000;
+    // Keep long pages below WebP's 16383px limit and bound the render buffer.
+    private static double MaxPageHeight => Math.Min(8000, Math.Floor(12000 * 96 / CardRendering.CardRenderSettings.Dpi));
     private const double Overlap = 24;
     private readonly TArticle _article = new();
     private double _pageTop;

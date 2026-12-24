@@ -68,8 +68,7 @@ if (preview == "--netease-album")
             .Where(trackUrl => trackUrl.Length > 0 && trackUrl != album.CoverUrl).Distinct(StringComparer.Ordinal);
         foreach (var trackUrl in urls) trackCovers.Add(trackUrl, DownloadCover(trackUrl));
         var model = NetEaseSearchCardViewModel.ForAlbum(album, cover, trackCovers);
-        RenderSingleCard("netease-album", () => new NetEaseSearchCard { DataContext = model },
-            useHostScaling: true, dpi: NetEaseSearchCard.RenderDpi);
+        RenderSingleCard("netease-album", () => new NetEaseSearchCard { DataContext = model });
     }
     finally
     {
@@ -95,8 +94,7 @@ if (preview == "--netease-album")
 
 if (preview == "--netease-search")
 {
-    RenderSingleCard("wyy-usage", () => new NetEaseSearchCard { DataContext = NetEaseSearchCardViewModel.Usage },
-        useHostScaling: true, dpi: NetEaseSearchCard.RenderDpi);
+    RenderSingleCard("wyy-usage", () => new NetEaseSearchCard { DataContext = NetEaseSearchCardViewModel.Usage });
 
     using var portraitCover = new Bitmap(Path.Combine(assets, "avatar.jpg"));
     using var landscapeCover = new Bitmap(Path.Combine(assets, "background.png"));
@@ -113,8 +111,7 @@ if (preview == "--netease-search")
         new(9, "雨过晴天 (Cover)", "Hello, Happy World!", "アコースティックライブ", "landscape") { DurationMs = 238000 },
         new(10, "把今天留给晴天", "示例歌手", "周末歌单", "portrait") { DurationMs = 212000 },
     ], new Dictionary<string, Bitmap?> { ["portrait"] = portraitCover, ["landscape"] = landscapeCover });
-    RenderSingleCard("wyy-results", () => new NetEaseSearchCard { DataContext = results },
-        useHostScaling: true, dpi: NetEaseSearchCard.RenderDpi);
+    RenderSingleCard("wyy-results", () => new NetEaseSearchCard { DataContext = results });
     return;
 }
 
@@ -134,8 +131,7 @@ if (preview == "--comment-footer")
             Platform = platform, SourceMeta = "共 41 条评论", HasGif = hasGif, HasMoreComments = hasMore, PageNumber = page,
             Comments = [new CommentCardItem { UserName = "示例用户", Message = "这是一条评论。", ShowDivider = false }],
         };
-        RenderSingleCard($"comment-{name}-{width}", () => new CommentCard { Width = width, DataContext = model },
-            useHostScaling: true, verifyLayout: card =>
+        RenderSingleCard($"comment-{name}-{width}", () => new CommentCard { Width = width, DataContext = model }, verifyLayout: card =>
             {
                 var hint = card.FindControl<TextBlock>("ActionHint")!;
                 var hasHint = expectedHint.Length > 0;
@@ -201,7 +197,7 @@ if (preview == "--bilibili-live")
     var liveRenderer = typeof(MediaCard).Assembly.GetType("MyParser.Provider.BiliBili.BilibiliMediaCardRenderer", true)!;
     var model = liveRenderer.GetMethod("CreateLiveViewModel", BindingFlags.NonPublic | BindingFlags.Static)!
         .Invoke(null, [media, cover, avatar, pendant]);
-    RenderSingleCard("bilibili-live", () => new MediaCard { DataContext = model }, useHostScaling: true);
+    RenderSingleCard("bilibili-live", () => new MediaCard { DataContext = model });
     return;
 }
 
@@ -277,48 +273,22 @@ if (preview is not null && FailurePreviews.Contains(preview))
     return;
 }
 
-void RenderSingleCard(string fileName, Func<UserControl> createCard, bool useHostScaling = false,
-    Action<UserControl>? verifyLayout = null, double dpi = 192)
+void RenderSingleCard(string fileName, Func<UserControl> createCard, Action<UserControl>? verifyLayout = null)
 {
     foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
     {
         var card = createCard();
         card.FontFamily = fontFamily;
         var root = new ThemeVariantScope { RequestedThemeVariant = theme, Child = card };
-        var host = new Grid { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
-        var viewbox = new Viewbox { Stretch = Stretch.Fill, Child = host };
-        if (useHostScaling) host.Children.Add(root);
-        var window = useHostScaling
-            ? new Window { Content = viewbox, Width = 1, Height = 1 }
-            : new Window { Content = root, SizeToContent = SizeToContent.WidthAndHeight };
+        var window = new Window { Content = root, SizeToContent = SizeToContent.WidthAndHeight };
         window.Show();
         Dispatcher.UIThread.RunJobs();
         root.Measure(Size.Infinity);
         root.Arrange(new Rect(root.DesiredSize));
         verifyLayout?.Invoke(card);
         var size = root.Bounds.Size;
-        var scale = dpi / 96;
-        var pixels = new PixelSize((int)Math.Ceiling(size.Width * scale), (int)Math.Ceiling(size.Height * scale));
-        if (useHostScaling)
-        {
-            card.Width = host.Width = size.Width;
-            card.Height = host.Height = size.Height;
-            window.Width = size.Width;
-            window.Height = size.Height;
-            host.Measure(size);
-            host.Arrange(new Rect(size));
-            window.Measure(size);
-            window.Arrange(new Rect(size));
-            window.UpdateLayout();
-            viewbox.Width = window.Width = pixels.Width;
-            viewbox.Height = window.Height = pixels.Height;
-            var target = new Size(pixels.Width, pixels.Height);
-            viewbox.Measure(target);
-            viewbox.Arrange(new Rect(target));
-            window.UpdateLayout();
-        }
-        using var bitmap = new RenderTargetBitmap(pixels, useHostScaling ? new Vector(96, 96) : new Vector(dpi, dpi));
-        bitmap.Render(useHostScaling ? viewbox : root);
+        using var bitmap = CreateRenderTarget(size);
+        bitmap.Render(root);
         var file = Path.Combine(output, $"{fileName}-{(theme == ThemeVariant.Light ? "light" : "dark")}.png");
         bitmap.Save(file);
         Console.WriteLine($"{file} {size}");
@@ -455,8 +425,8 @@ if (preview == "--heybox-cover")
         Topics = ["游戏综合区"], ImageCountText = "117", VideoCountText = "",
         Stats = HeyboxCardViewModel.CreateStats("0", "1571", "3237", "189"),
     };
-    RenderSingleCard("heybox-cover", () => new HeyboxCard { DataContext = hbFull }, useHostScaling: true);
-    RenderSingleCard("heybox-cover-no-image", () => new HeyboxCard { DataContext = textOnly }, useHostScaling: true);
+    RenderSingleCard("heybox-cover", () => new HeyboxCard { DataContext = hbFull });
+    RenderSingleCard("heybox-cover-no-image", () => new HeyboxCard { DataContext = textOnly });
     return;
 }
 var hbArticle = new HeyboxArticleDocumentViewModel
@@ -486,8 +456,8 @@ var hbArticleBare = new HeyboxArticleDocumentViewModel
 
 if (preview == "--heybox-article")
 {
-    RenderSingleCard("heybox-article", () => new HeyboxArticleDocument { DataContext = hbArticle }, useHostScaling: true);
-    RenderSingleCard("heybox-article-no-cover", () => new HeyboxArticleDocument { DataContext = hbArticleBare }, useHostScaling: true);
+    RenderSingleCard("heybox-article", () => new HeyboxArticleDocument { DataContext = hbArticle });
+    RenderSingleCard("heybox-article-no-cover", () => new HeyboxArticleDocument { DataContext = hbArticleBare });
     return;
 }
 
@@ -670,10 +640,10 @@ if (preview == "--youtube")
             AuthorName = "示例频道", Attributes = new Dictionary<string, string> { ["duration_seconds"] = "27", ["views"] = "123456" },
             Assets = [new MediaAsset { Kind = MediaAssetKind.Video, Url = "https://example.invalid/video.mp4", Width = width, Height = height }],
         }, cover);
-        RenderSingleCard("youtube-" + name, () => new YouTubeCard { DataContext = model }, useHostScaling: true,
+        RenderSingleCard("youtube-" + name, () => new YouTubeCard { DataContext = model },
             verifyLayout: card => VerifyYouTubeCoverLayout(card, (double)width / height));
     }
-    RenderSingleCard("youtube-bare", () => new YouTubeCard { DataContext = youTubeBare }, useHostScaling: true,
+    RenderSingleCard("youtube-bare", () => new YouTubeCard { DataContext = youTubeBare },
         verifyLayout: card => VerifyYouTubeCoverLayout(card, 16d / 9));
     Console.WriteLine("YouTube Cover_FullyVisible and Shorts_UsesNineBySixteen layout verification passed (light/dark).");
     return;
@@ -743,12 +713,19 @@ foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
     root.Measure(Size.Infinity);
     root.Arrange(new Rect(root.DesiredSize));
     var size = root.Bounds.Size;
-    using var rtb = new RenderTargetBitmap(new PixelSize((int)Math.Ceiling(size.Width * 1.5), (int)Math.Ceiling(size.Height * 1.5)), new Vector(144, 144));
+    using var rtb = CreateRenderTarget(size);
     rtb.Render(root);
     var file = Path.Combine(output, $"all-{(theme == ThemeVariant.Light ? "light" : "dark")}.png");
     rtb.Save(file);
     Console.WriteLine($"{file} {size}");
     window.Close();
+}
+
+static RenderTargetBitmap CreateRenderTarget(Size size)
+{
+    var dpi = AvatarBitmapResizer.DefaultDpi;
+    var pixels = new PixelSize((int)Math.Ceiling(size.Width * dpi / 96), (int)Math.Ceiling(size.Height * dpi / 96));
+    return new RenderTargetBitmap(pixels, new Vector(dpi, dpi));
 }
 
 Bitmap Tile(Bitmap source) => Resize(source, BiliDynamicCardViewModel.TileSizeFor(4), BiliDynamicCardViewModel.TileSizeFor(4));
@@ -765,7 +742,7 @@ static Bitmap Resize(Bitmap source, double width, double height, AlignmentX alig
     };
     border.Measure(new Size(width, height));
     border.Arrange(new Rect(0, 0, width, height));
-    var bitmap = new RenderTargetBitmap(new PixelSize((int)width * 2, (int)height * 2), new Vector(192, 192));
+    var bitmap = CreateRenderTarget(new Size(width, height));
     bitmap.Render(border);
     return bitmap;
 }

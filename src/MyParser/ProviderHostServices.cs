@@ -107,7 +107,7 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
     public async Task<string> RenderCardUriAsync<TControl>(object? model, string providerId, string mediaId,
         CancellationToken cancellationToken = default, ControlRenderOptions? options = null) where TControl : Control, new()
     {
-        options ??= new ControlRenderOptions(RenderTheme.Auto);
+        options ??= new ControlRenderOptions(RenderTheme.Auto, CardRenderSettings.Dpi);
         var protocol = pluginConfig.FileProtocol;
         if (protocol == 0)
         {

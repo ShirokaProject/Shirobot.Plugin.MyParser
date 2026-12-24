@@ -8,8 +8,6 @@ namespace MyParser.Provider.NetEaseCloudMusic.Views;
 
 public partial class NetEaseSearchCard : UserControl
 {
-    public const double RenderDpi = 144;
-
     public NetEaseSearchCard()
     {
         InitializeComponent();

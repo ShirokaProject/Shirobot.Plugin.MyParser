@@ -64,7 +64,7 @@ internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext contex
     /// <summary>头像框按 B 站官方比例显示为头像（32）的 1.75 倍。</summary>
     private const double PendantSize = 56;
     // 直播头像框会按装饰范围二次缩放，保留 2 倍采样余量给最终渲染。
-    private const double LiveAvatarDecodeDpi = AvatarBitmapResizer.DefaultDpi * 2;
+    private static double LiveAvatarDecodeDpi => AvatarBitmapResizer.DefaultDpi * 2;
 
     private async Task<string?> RenderCommentsAsync(ParsedMedia media, CancellationToken cancellationToken)
     {
@@ -171,7 +171,7 @@ internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext contex
     }
 
     private async Task<Bitmap?> LoadOptionalImageAsync(string? url, ParsedMedia media, string name, CancellationToken cancellationToken,
-        double avatarSize = 0, double avatarDpi = AvatarBitmapResizer.DefaultDpi)
+        double avatarSize = 0, double? avatarDpi = null)
     {
         try
         {
@@ -426,7 +426,7 @@ internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext contex
     }
 
     private async Task<Bitmap?> LoadImageAsync(string? url, ParsedMedia media, string suffix, CancellationToken cancellationToken,
-        double avatarSize = 0, double avatarDpi = AvatarBitmapResizer.DefaultDpi)
+        double avatarSize = 0, double? avatarDpi = null)
     {
         if (string.IsNullOrWhiteSpace(url)) return null;
         var image = await context.HostServices.BuildProviderImageAsync(new ProviderImageBuildRequest(

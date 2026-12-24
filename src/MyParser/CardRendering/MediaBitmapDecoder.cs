@@ -71,7 +71,7 @@ public static class MediaBitmapDecoder
         return Decode(stream);
     }
 
-    // Cards are rendered at 192 DPI. Cap decoded covers at 1600 physical pixels,
+    // Cap decoded covers at 1600 physical pixels,
     // retaining aspect ratio and avoiding a full-resolution camera bitmap.
     private static Bitmap Decode(Stream stream)
     {

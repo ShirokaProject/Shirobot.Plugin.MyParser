@@ -12,6 +12,8 @@ Bilibili、抖音、小黑盒、网易云音乐、微信视频号、YouTube、X 
 
 本项目遵循 [ShiroBot 插件开发规范](https://docs.shiroka.org/plugin/)，安装、构建、部署、调试与发布请参考官方文档。要求宿主 1.0.0 及以上；构建前需先执行 `git submodule update --init --recursive` 拉取 SharpMP4 子模块。
 
+本地构建需要支持 `BotPlugin.Models` 和 `BotPlatform` 的 ShiroBot SDK 源码。将 ShiroBot 仓库放在本仓库的同级目录 `../ShiroBot`，或通过 `-p:ShiroBotSourceRoot=路径` 指定源码根目录。
+
 装好后直接发送支持的平台链接即可自动解析，设置见 `config.toml`，保存后由宿主自动应用。
 
 ## 说明

@@ -20,7 +20,8 @@ VerifyCoverPixels(uri, image);
 foreach (var size in new[] { 32, 40, 44, 46, 52 })
 {
     using var avatar = AvatarBitmapResizer.DecodeBase64(uri, size)!;
-    Check(avatar.PixelSize == new PixelSize(size * 2, size * 2), "Physical avatar size does not match 192 DPI.");
+    var expected = (int)Math.Ceiling(size * ShiroBot.AvaloniaSdk.ControlRenderOptions.Default.Dpi * 1.5 / 96);
+    Check(avatar.PixelSize == new PixelSize(expected, expected), "Physical avatar size does not match card DPI.");
     using var pixels = ReadPixels(avatar);
     foreach (var x in new[] { 2, pixels.Width / 2, pixels.Width - 3 })
     {
@@ -29,8 +30,8 @@ foreach (var size in new[] { 32, 40, 44, 46, 52 })
         Check(Math.Abs(color.Alpha - 128) <= 2, "Transparent avatar lost alpha during resampling.");
     }
 }
-using (var avatar = AvatarBitmapResizer.DecodeBase64(uri, 52, dpi: 288)!)
-    Check(avatar.PixelSize == new PixelSize(156, 156), "Custom DPI was ignored.");
+using (var avatar = AvatarBitmapResizer.DecodeBase64(uri, 52, dpi: 192)!)
+    Check(avatar.PixelSize == new PixelSize(104, 104), "Custom DPI was ignored.");
 using (var checker = new SKBitmap(1024, 1024))
 {
     for (var y = 0; y < checker.Height; y++)
@@ -49,7 +50,7 @@ try
 {
     File.WriteAllBytes(tempPath, encoded.ToArray());
     using var fromFile = AvatarBitmapResizer.DecodeFile(tempPath, 52)!;
-    Check(fromFile.PixelSize == new PixelSize(104, 104), "File decoder differs from base64 decoder.");
+    Check(fromFile.PixelSize == new PixelSize(156, 156), "File decoder differs from base64 decoder.");
 }
 finally { File.Delete(tempPath); }
 Check(AvatarBitmapResizer.DecodeFile(tempPath, 52) is null, "Missing image should remain absent.");

@@ -7,30 +7,30 @@ namespace Shirobot.Plugin.MyParser.CardRendering;
 /// <summary>Creates a center-cropped avatar at the card renderer's physical pixel size.</summary>
 public static class AvatarBitmapResizer
 {
-    // Keep in sync with ControlRenderOptions' default 192 DPI.
-    public const double DefaultDpi = 192;
+    public static double DefaultDpi => CardRenderSettings.Dpi;
     private static readonly SKSamplingOptions Sampling = new(SKCubicResampler.CatmullRom);
 
-    public static Bitmap? DecodeFile(string path, double displaySize, double dpi = DefaultDpi)
+    public static Bitmap? DecodeFile(string path, double displaySize, double? dpi = null)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
         using var stream = File.OpenRead(path);
         return Decode(stream, displaySize, dpi);
     }
 
-    public static Bitmap? DecodeBase64(string uri, double displaySize, double dpi = DefaultDpi)
+    public static Bitmap? DecodeBase64(string uri, double displaySize, double? dpi = null)
     {
         if (!uri.StartsWith("base64://", StringComparison.OrdinalIgnoreCase)) return null;
         using var stream = new MemoryStream(MediaUriFormatter.DecodeBase64Uri(uri));
         return Decode(stream, displaySize, dpi);
     }
 
-    public static Bitmap Decode(Stream stream, double displaySize, double dpi = DefaultDpi)
+    public static Bitmap Decode(Stream stream, double displaySize, double? dpi = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
         if (!double.IsFinite(displaySize) || displaySize <= 0) throw new ArgumentOutOfRangeException(nameof(displaySize));
-        if (!double.IsFinite(dpi) || dpi <= 0) throw new ArgumentOutOfRangeException(nameof(dpi));
-        var pixels = checked((int)Math.Ceiling(displaySize * dpi / 96));
+        var renderDpi = dpi ?? DefaultDpi;
+        if (!double.IsFinite(renderDpi) || renderDpi <= 0) throw new ArgumentOutOfRangeException(nameof(dpi));
+        var pixels = checked((int)Math.Ceiling(displaySize * renderDpi / 96));
         using var codec = SKCodec.Create(stream) ?? throw new InvalidDataException("无法解码头像图片。");
         // Ask JPEG/WebP decoders to downsample before allocating pixels. Keep
         // twice the target size for the existing anti-aliasing/crop pass.

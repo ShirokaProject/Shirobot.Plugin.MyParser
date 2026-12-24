@@ -1,5 +1,6 @@
 using System.Reflection;
 using ShiroBot.SDK.Config;
+using Shirobot.Plugin.MyParser.CardRendering;
 using Shirobot.Plugin.MyParser.Dashboard;
 using Shirobot.Plugin.MyParser.Parsing;
 using Shirobot.Plugin.MyParser.Services;
@@ -18,6 +19,7 @@ namespace Shirobot.Plugin.MyParser;
     Version = "0.9.1",
     Author = "ShirokaProject",
     Category = PluginCategory.Utility,
+    Models = [BotPlatform.QQ, BotPlatform.Telegram],
     Description = "解析多平台视频、图文和音乐链接，生成预览卡片并发送视频、图片或音频。",
     GithubRepo = "ShirokaProject/Shirobot.Plugin.MyParser",
     IsPluginSingleFile = true,
@@ -70,7 +72,7 @@ public sealed class MyParserPlugin : PluginBase, IConfigurableComponent<PluginCo
     {
         var version = typeof(MyParserPlugin).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
             .InformationalVersion.Split('+')[0] ?? "未知";
-        BotLog.Info($"MyParser 开始加载，当前版本：{version}。");
+        BotLog.Info($"MyParser 开始加载，当前版本：{version}，卡片渲染 {CardRenderSettings.Dpi} DPI。");
         MyParserRuntime.ResetForLoad();
         ProviderReactionService.ClearCache();
 

@@ -237,7 +237,7 @@ static async Task VerifyCompleteLayout()
             var scale = (content.RenderTransform as ScaleTransform)?.ScaleY ?? 1;
             var top = -content.Bounds.Y / scale;
             ranges.Add((top, top + control.DesiredSize.Height / scale));
-            if (control.DesiredSize.Height > 8000.01) throw new Exception("Unbounded article image.");
+            if (control.DesiredSize.Height * Shirobot.Plugin.MyParser.CardRendering.CardRenderSettings.Dpi / 96 > 12000.01) throw new Exception("Unbounded article image.");
             return Task.FromResult($"file:///page-{ranges.Count}.png");
         };
         var pages = await ArticlePreview<FixedHeightArticle>.RenderAsync(host, new object(), media, paginate, default, complete: true);

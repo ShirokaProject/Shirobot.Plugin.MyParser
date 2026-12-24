@@ -3,9 +3,7 @@ using Shirobot.Plugin.MyParser.CardRendering;
 using Avalonia.Media.Imaging;
 using MyParser.Provider.NetEaseCloudMusic.Parsing;
 using MyParser.Provider.NetEaseCloudMusic.Views;
-using ShiroBot.AvaloniaSdk;
 using ShiroBot.SDK.Abstractions;
-using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser.Parsing;
 
 namespace MyParser.Provider.NetEaseCloudMusic;
@@ -13,7 +11,6 @@ namespace MyParser.Provider.NetEaseCloudMusic;
 internal sealed class NetEaseMediaCardRenderer(ProviderCardRenderContext context) : IProviderMediaCardRenderer
 {
     private const int MaxLyricLines = 10;
-    internal static readonly ControlRenderOptions ListRenderOptions = new(RenderTheme.Auto, NetEaseSearchCard.RenderDpi);
 
     public async Task<string?> RenderAsync(ParsedMedia media, ProviderCardPurpose purpose, CancellationToken cancellationToken = default)
     {
@@ -72,7 +69,7 @@ internal sealed class NetEaseMediaCardRenderer(ProviderCardRenderContext context
 
             var album = NetEaseSearchCardViewModel.ForAlbum(media, albumCover, trackCovers);
             return await context.HostServices.RenderCardUriAsync<NetEaseSearchCard>(
-                album, media.ProviderId, media.MediaId, cancellationToken, ListRenderOptions).ConfigureAwait(false);
+                album, media.ProviderId, media.MediaId, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -87,7 +84,7 @@ internal sealed class NetEaseMediaCardRenderer(ProviderCardRenderContext context
 
         if (uri.Host.EndsWith(".music.126.net", StringComparison.OrdinalIgnoreCase) && uri.Query.Length == 0)
         {
-            var pixels = (int)(displaySize * 2);
+            var pixels = (int)Math.Ceiling(displaySize * CardRenderSettings.Dpi / 96);
             uri = new UriBuilder(uri) { Query = $"param={pixels}y{pixels}" }.Uri;
         }
 

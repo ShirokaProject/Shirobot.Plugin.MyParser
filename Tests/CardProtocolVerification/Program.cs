@@ -270,7 +270,12 @@ public class CardRender : DispatchProxy
     public object? LastModel { get; private set; }
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
-        if (method!.Name == "RenderControlPngAsync")
+        if (method!.Name is "RenderControlPngAsync" or "RenderControlPngToFileUriAsync")
+        {
+            if (args?[1] is not ControlRenderOptions options || options.Dpi != ControlRenderOptions.Default.Dpi * 1.5)
+                throw new InvalidOperationException("Expected 150% of the host DPI.");
+        }
+        if (method.Name == "RenderControlPngAsync")
         {
             LastModel = args?[0];
             ArrayRenders++;
