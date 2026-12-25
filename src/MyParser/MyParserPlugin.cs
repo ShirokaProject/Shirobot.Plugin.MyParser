@@ -16,7 +16,7 @@ namespace Shirobot.Plugin.MyParser;
 
 [BotPlugin(id: "MyParser",
     Name = "MyParser",
-    Version = "0.9.2",
+    Version = "0.9.3",
     Author = "ShirokaProject",
     Category = PluginCategory.Utility,
     Models = [BotPlatform.QQ, BotPlatform.Telegram],
