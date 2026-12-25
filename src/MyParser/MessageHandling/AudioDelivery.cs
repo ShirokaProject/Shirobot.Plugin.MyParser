@@ -163,8 +163,21 @@ internal sealed class AudioDelivery(ProviderMessageHandlerContext context, Media
         if (audio is null) return true;
 
         var stage = MediaDeliveryStage.Download;
+        TaskCompletionSource<bool>? musicCardGate = null;
+        if (media.Kind == ParsedMediaKind.Track && media.ProviderId == "neteasecloudmusic"
+            && string.Equals(message.Platform, "qq", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(context.Config.MusicCardSignUrl))
+        {
+            musicCardGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var gate = musicCardGate;
+            var backgroundToken = MyParserRuntime.BackgroundCancellationToken;
+            _ = context.HostServices.RunLoggedBackgroundAsync("QQ 音乐卡发送",
+                () => TrySendMusicCardAsync(message, media, audio.Url, gate, backgroundToken));
+        }
+
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var localAudioPath = existingPath ?? await (preparedDownload ?? DownloadTrackAsync(media, cancellationToken)).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("音频下载未生成本地文件。");
             Action<string>? onVoiceSent = audioReply is null ? null
@@ -189,5 +202,50 @@ internal sealed class AudioDelivery(ProviderMessageHandlerContext context, Media
             await delivery.ReactAsync(message, "9").ConfigureAwait(false);
             return false;
         }
+        finally
+        {
+            // Audio finishes first; the card request runs concurrently and sends after this gate opens.
+            musicCardGate?.TrySetResult(!cancellationToken.IsCancellationRequested);
+        }
+    }
+
+    private async Task TrySendMusicCardAsync(MessageEvent message, ParsedMedia media, string audioUrl,
+        TaskCompletionSource<bool> audioFinished, CancellationToken cancellationToken)
+    {
+        string card;
+        try
+        {
+            card = await QqMusicCardSender.RequestCardAsync(message, media, audioUrl, context.Config, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return; }
+        catch (Exception cardError)
+        {
+            LogMusicCardFailure(media, cardError);
+            return;
+        }
+
+        try
+        {
+            if (!await audioFinished.Task.ConfigureAwait(false)) return;
+            await QqMusicCardSender.SendCardAsync(context.HostServices, message, card, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception cardError)
+        {
+            LogMusicCardFailure(media, cardError);
+        }
+    }
+
+    private static void LogMusicCardFailure(ParsedMedia media, Exception cardError)
+    {
+        var reason = cardError switch
+        {
+            HttpRequestException { StatusCode: { } status } => $"HTTP {(int)status}",
+            TaskCanceledException { InnerException: TimeoutException } => "签名请求超时（90 秒）",
+            OperationCanceledException => "签名请求超时",
+            _ => cardError.GetType().Name,
+        };
+        BotLog.Warning($"MyParser QQ 音乐卡发送失败（不影响音频投递）: media_id={media.MediaId}, error={reason}");
     }
 }

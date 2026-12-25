@@ -35,6 +35,18 @@ public sealed class PluginConfig
     [ConfigField("视频或直播下载失败后最多换几个备用源。换源可能重新下载，0 为不换源。", Label = "媒体备用下载源上限", Min = 0, Max = 5)]
     public int MediaDownloadFallbackCount { get; set; } = 1;
 
+    [ConfigField("填写受信任的 music-card-sign 完整地址后，普通 QQ 会话解析网易云单曲时会将播放和封面链接交给该服务。留空关闭。", Label = "【音乐】卡片签名地址", Placeholder = "https://example.com/sign/music")]
+    public string MusicCardSignUrl { get; set; } = string.Empty;
+
+    [ConfigField("可选 headers、query 或 json，推荐 headers。", Label = "【音乐】签名鉴权位置")]
+    public string MusicCardSignAuthLocation { get; set; } = "headers";
+
+    [ConfigField("签名接口鉴权参数名。", Label = "【音乐】签名鉴权名称")]
+    public string MusicCardSignAuthKey { get; set; } = string.Empty;
+
+    [ConfigField("签名接口鉴权参数值。", Label = "【音乐】签名鉴权值")]
+    public string MusicCardSignAuthValue { get; set; } = string.Empty;
+
     [ConfigField("达到上限后跳过新消息。", Label = "待处理任务上限", Min = 1, Max = 4096)]
     public int MaxPendingParseTasks { get; set; } = 64;
 
