@@ -179,14 +179,15 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
                 request.PersistLocalFile || pluginConfig.FileProtocol is 1 or 2,
                 pluginConfig.GetHttpProxy(request.PlatformDisplayName),
                 token,
-                preferFileUri: pluginConfig.FileProtocol is 1 or 2), pluginConfig.NetworkRetryCount, cancellationToken).ConfigureAwait(false);
+                preferFileUri: pluginConfig.FileProtocol is 1 or 2),
+                Math.Clamp(pluginConfig.MediaDownloadRetryCount, 0, 3), cancellationToken, "image_download").ConfigureAwait(false);
             if (pluginConfig.FileProtocol == 2 && localPath is not null)
                 uri = GetLocalVideoHttpServer().RegisterFile(localPath);
             return new ProviderImageBuildResult(uri, localPath);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested && NetworkRetry.IsTransient(ex))
         {
-            BotLog.Warning($"MyParser 图片网络重试已用尽，跳过图片: prefix={request.FilePrefix}, error={ex.Message}");
+            ParseTaskLog.Warning($"图片下载失败，跳过图片: prefix={request.FilePrefix}, stage=image_download, {FailureLogDetails.Describe(ex)}");
             return new ProviderImageBuildResult(string.Empty, null);
         }
     }
@@ -439,7 +440,7 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
         string identifierName,
         CancellationToken cancellationToken = default)
     {
-        return _downloadService.DownloadAsync(request, logProgress, intervalSeconds, logPrefix, identifierName, cancellationToken);
+        return _downloadService.DownloadAsync(pluginConfig, request, logProgress, intervalSeconds, logPrefix, identifierName, cancellationToken);
     }
 
     public Task<(long? ContentLength, bool AcceptRanges)> ProbeDownloadAsync(
@@ -450,7 +451,7 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
         string identifierName,
         CancellationToken cancellationToken = default)
     {
-        return _downloadService.ProbeDownloadAsync(request, logProgress, intervalSeconds, logPrefix, identifierName, cancellationToken);
+        return _downloadService.ProbeDownloadAsync(pluginConfig, request, logProgress, intervalSeconds, logPrefix, identifierName, cancellationToken);
     }
 
     private LocalVideoHttpServer GetLocalVideoHttpServer()

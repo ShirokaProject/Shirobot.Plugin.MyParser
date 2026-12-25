@@ -44,7 +44,7 @@ internal sealed class VisualMediaDelivery(ProviderMessageHandlerContext context,
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    BotLog.Warning($"MyParser {media.ProviderName} 文章卡片渲染失败: media_id={media.MediaId}, error={ex.Message}");
+                    ParseTaskLog.Warning($"文章卡片渲染失败: provider={media.ProviderId}, media_id={media.MediaId}, stage=render_article, {FailureLogDetails.Describe(ex)}");
                     var fallback = await _cardRenderer.RenderAsync(media, token).ConfigureAwait(false);
                     return string.IsNullOrWhiteSpace(fallback) ? [] : [fallback];
                 }
@@ -76,7 +76,7 @@ internal sealed class VisualMediaDelivery(ProviderMessageHandlerContext context,
             }
             catch (Exception ex)
             {
-                BotLog.Warning($"MyParser {media.ProviderName} 专属卡片渲染失败，回退统一卡片: media_id={media.MediaId}, error={ex.Message}");
+            ParseTaskLog.Warning($"平台专属卡片渲染失败，改用通用卡片: provider={media.ProviderId}, media_id={media.MediaId}, stage=render_card, {FailureLogDetails.Describe(ex)}");
             }
         }
 
@@ -183,7 +183,7 @@ internal sealed class VisualMediaDelivery(ProviderMessageHandlerContext context,
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
-                BotLog.Warning($"MyParser 动态原图下载失败: media_id={media.MediaId}, index={index}, error={ex.Message}");
+                ParseTaskLog.Warning($"动态原图下载失败: media_id={media.MediaId}, index={index}, stage=image_download, {FailureLogDetails.Describe(ex)}");
                 return null;
             }
             finally { gate.Release(); }
@@ -250,8 +250,7 @@ internal sealed class VisualMediaDelivery(ProviderMessageHandlerContext context,
                 $"{media.MediaId}_{index + 1:D2}", $"{media.ProviderId}-live-photo:{media.MediaId}:{index}",
                 [url], image.DownloadDirectory ?? audio?.DownloadDirectory ?? string.Empty, $"{media.ProviderId}_live_photo", "mp4",
                 CreateRequestFactory(image), ProviderVideoValidationKind.Mp4, "live_photo_id");
-            var (_, path) = await NetworkRetry.ExecuteAsync(token => delivery.HostServices.DownloadProviderVideoAsync(delivery.Config, request, token),
-                delivery.Config.NetworkRetryCount, cancellationToken).ConfigureAwait(false);
+            var (_, path) = await delivery.HostServices.DownloadProviderVideoAsync(delivery.Config, request, cancellationToken).ConfigureAwait(false);
             return path;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }

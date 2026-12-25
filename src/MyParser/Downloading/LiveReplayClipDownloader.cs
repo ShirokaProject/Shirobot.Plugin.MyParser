@@ -17,8 +17,10 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
     {
         cancellationToken.ThrowIfCancellationRequested();
         Exception? lastError = null;
-        foreach (var stream in request.Streams.OrderBy(request.StreamRank))
+        foreach (var stream in request.Streams.OrderBy(request.StreamRank).Take(1 + Math.Clamp(config.MediaDownloadFallbackCount, 0, 5)))
         {
+            if (lastError is not null)
+                ParseTaskLog.Warning($"改用备用直播下载源: stage=media_download, room_id={request.MediaId}, {Services.FailureLogDetails.Describe(lastError)}");
             try
             {
                 return await DownloadStreamAsync(request, stream, cancellationToken);
@@ -27,7 +29,6 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
             catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException or OperationCanceledException)
             {
                 lastError = ex;
-                global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser {request.PlatformDisplayName} 直播节点不可用，尝试下一个: error={ex.GetType().Name}");
             }
         }
 
@@ -368,7 +369,7 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
             (actual, expected) => new InvalidOperationException($"直播分片合并大小不匹配：{actual} != {expected}"),
             HttpProxy: config.GetHttpProxy(request.PlatformId));
 
-        var total = await hostServices.DownloadAsync(downloadRequest, config.LogDownloadProgress, 2, $"MyParser {request.PlatformDisplayName} 直播", "segment", cancellationToken);
+        var total = await hostServices.DownloadAsync(config, downloadRequest, config.LogDownloadProgress, 2, $"MyParser {request.PlatformDisplayName} 直播", "segment", cancellationToken);
         if (total <= 0)
         {
             throw new InvalidOperationException("直播分片下载到空文件。");

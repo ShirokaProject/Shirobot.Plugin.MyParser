@@ -12,6 +12,7 @@
             Condition="'$(UseShiroBotSource)' == 'true'" />
 
     <ItemGroup>
+        <InternalsVisibleTo Include="Shirobot.Plugin.MyParser" />
         <ProjectReference Include="$(ShiroBotSourceRoot)\SDK\ShiroBot.SDK.csproj"
                           Private="false"
                           Condition="'$(UseShiroBotSource)' == 'true'" />

@@ -18,7 +18,8 @@ internal sealed class ProviderDownloadService
     {
         return MyParserRuntime.GetOrAddVideoDownloadAsync(request.CacheKey, async downloadToken =>
         {
-            var candidates = request.CandidateUrls.Where(i => !string.IsNullOrWhiteSpace(i)).Distinct().ToArray();
+            var candidates = request.CandidateUrls.Where(url => !string.IsNullOrWhiteSpace(url)).Distinct()
+                .Take(1 + Math.Clamp(config.MediaDownloadFallbackCount, 0, 5)).ToArray();
             if (candidates.Length == 0)
             {
                 throw new InvalidOperationException($"{request.PlatformDisplayName} 没有可下载的视频地址。");
@@ -27,11 +28,16 @@ internal sealed class ProviderDownloadService
             Exception? lastError = null;
             foreach (var url in candidates)
             {
+                if (lastError is not null)
+                {
+                    ParseTaskLog.Warning($"改用备用视频下载源: stage=media_download, media_id={request.MediaId}, {Services.FailureLogDetails.Describe(lastError)}");
+                }
                 try
                 {
                     return await DownloadProviderVideoCandidateAsync(config, request, url, downloadToken);
                 }
-                catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or InvalidOperationException)
+                catch (Exception ex) when ((ex is HttpRequestException or InvalidDataException or InvalidOperationException)
+                                           && !IsNonRetriableDownloadError(ex))
                 {
                     lastError = ex;
                 }
@@ -411,6 +417,7 @@ internal sealed class ProviderDownloadService
     }
 
     public Task<long> DownloadAsync(
+        PluginConfig config,
         HttpRangeDownloadRequest request,
         bool logProgress,
         int intervalSeconds,
@@ -418,11 +425,12 @@ internal sealed class ProviderDownloadService
         string identifierName,
         CancellationToken cancellationToken = default)
     {
-        var downloader = new Downloader(new DownloadProgressLogger(logProgress, intervalSeconds, logPrefix, identifierName));
+        var downloader = new Downloader(new DownloadProgressLogger(logProgress, intervalSeconds, logPrefix, identifierName), config);
         return downloader.DownloadAsync(request, cancellationToken);
     }
 
     public Task<(long? ContentLength, bool AcceptRanges)> ProbeDownloadAsync(
+        PluginConfig config,
         HttpRangeDownloadRequest request,
         bool logProgress,
         int intervalSeconds,
@@ -430,7 +438,7 @@ internal sealed class ProviderDownloadService
         string identifierName,
         CancellationToken cancellationToken = default)
     {
-        var downloader = new Downloader(new DownloadProgressLogger(logProgress, intervalSeconds, logPrefix, identifierName));
+        var downloader = new Downloader(new DownloadProgressLogger(logProgress, intervalSeconds, logPrefix, identifierName), config);
         return downloader.ProbeAsync(request, cancellationToken);
     }
 
@@ -536,7 +544,7 @@ internal sealed class ProviderDownloadService
                 using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 probeCts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(config.RequestTimeoutSeconds, 5, 300)));
                 var downloadRequest = CreateMuxedRangeRequest(config, request, stream, url, string.Empty, label, maxBytes);
-                var probe = await ProbeDownloadAsync(downloadRequest, config.LogDownloadProgress, 2, "MyParser", request.IdentifierName, probeCts.Token);
+                var probe = await ProbeDownloadAsync(config, downloadRequest, config.LogDownloadProgress, 2, "MyParser", request.IdentifierName, probeCts.Token);
                 return new MuxedStreamProbe(stream, url, probe.ContentLength);
             }
             catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
@@ -618,7 +626,7 @@ internal sealed class ProviderDownloadService
             try
             {
                 var downloadRequest = CreateMuxedRangeRequest(config, request, stream, url, path, label, maxBytes);
-                var total = await DownloadAsync(downloadRequest, config.LogDownloadProgress, 2, "MyParser", request.IdentifierName, cancellationToken);
+                var total = await DownloadAsync(config, downloadRequest, config.LogDownloadProgress, 2, "MyParser", request.IdentifierName, cancellationToken);
                 if (total <= 0)
                 {
                     throw new InvalidOperationException($"{request.PlatformDisplayName} {label}下载到空文件。");
@@ -707,7 +715,7 @@ internal sealed class ProviderDownloadService
             (total, expected) => new InvalidOperationException($"{request.PlatformDisplayName} 音频分片合并大小不一致：{total} != {expected}"),
             HttpProxy: config.GetHttpProxy(request.PlatformId));
 
-        var total = await DownloadAsync(downloadRequest, config.LogDownloadProgress, 2, $"MyParser {request.PlatformDisplayName}", request.IdentifierName, cancellationToken).ConfigureAwait(false);
+        var total = await DownloadAsync(config, downloadRequest, config.LogDownloadProgress, 2, $"MyParser {request.PlatformDisplayName}", request.IdentifierName, cancellationToken).ConfigureAwait(false);
         if (total <= 0)
         {
             throw new InvalidDataException($"{request.PlatformDisplayName} 音频下载到空文件。");
@@ -850,7 +858,7 @@ internal sealed class ProviderDownloadService
             ex => global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser {request.PlatformDisplayName} 下载进度: {request.IdentifierName}={request.MediaId}, 并发下载失败，回退普通下载：{ex.Message}"),
             config.GetHttpProxy(request.PlatformId));
 
-        var total = await DownloadAsync(downloadRequest, config.LogDownloadProgress, 2, "MyParser", request.IdentifierName, cancellationToken);
+        var total = await DownloadAsync(config, downloadRequest, config.LogDownloadProgress, 2, "MyParser", request.IdentifierName, cancellationToken);
         if (total == 0)
         {
             throw new InvalidDataException("下载到空文件");

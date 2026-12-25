@@ -16,7 +16,7 @@ namespace Shirobot.Plugin.MyParser;
 
 [BotPlugin(id: "MyParser",
     Name = "MyParser",
-    Version = "0.9.1",
+    Version = "0.9.2",
     Author = "ShirokaProject",
     Category = PluginCategory.Utility,
     Models = [BotPlatform.QQ, BotPlatform.Telegram],
@@ -52,7 +52,6 @@ public sealed class MyParserPlugin : PluginBase, IConfigurableComponent<PluginCo
         cancellationToken.ThrowIfCancellationRequested();
         foreach (var property in typeof(PluginConfig).GetProperties())
             if (property.CanRead && property.CanWrite) property.SetValue(_config, property.GetValue(current));
-        if (_parseTaskManager is not null) _parseTaskManager.MaxPendingTasks = _config.MaxPendingParseTasks;
         _settingsMonitor?.ReloadCookies();
         BotLog.Info("MyParser 配置已热重载。");
         return Task.CompletedTask;
@@ -87,7 +86,7 @@ public sealed class MyParserPlugin : PluginBase, IConfigurableComponent<PluginCo
         _providerCatalog.LoadRuntimeModules();
         _providerCatalog.LogCapabilities();
 
-        _parseTaskManager = new ParseTaskManager { MaxPendingTasks = _config.MaxPendingParseTasks };
+        _parseTaskManager = new ParseTaskManager(_config);
         _messageCoordinator = new MessageParseCoordinator(Context, _config, _providerCatalog, _parseTaskManager, _hostServices);
         _providerCatalog.CreateMessageHandlers(_messageCoordinator.HandleReplyPreviewAsync);
         foreach (var command in _providerCatalog.CreateCommands())

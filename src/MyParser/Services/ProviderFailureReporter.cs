@@ -1,7 +1,6 @@
 using MyParser.Provider.BiliBili.Models;
 using MyParser.Provider.Douyin.Models;
 using ShiroBot.SDK.Models;
-using ShiroBot.SDK.Abstractions;
 
 namespace Shirobot.Plugin.MyParser.Services;
 
@@ -16,17 +15,15 @@ internal sealed class ProviderFailureReporter(ProviderStatusSender statusSender)
         string? diagnosticContext = null)
     {
         var contextText = string.IsNullOrWhiteSpace(diagnosticContext) ? string.Empty
-            : $", context={(config.DevelopmentMode ? diagnosticContext : FormatLogDetail(diagnosticContext))}";
-        var log = $"MyParser provider failure: provider={providerName}, kind={kind}{contextText}";
-        if (exception is not null)
+            : $", context={(config.DevelopmentMode ? diagnosticContext : FailureLogDetails.SingleLine(diagnosticContext))}";
+        var log = $"处理失败: provider={providerName}, kind={kind}";
+        if (exception is MediaDeliveryFailure deliveryFailure)
         {
-            var detail = config.DevelopmentMode ? exception.ToString() : FormatException(exception);
-            log += $", exception={detail}";
-            var cause = exception.GetBaseException();
-            if (!config.DevelopmentMode && !ReferenceEquals(cause, exception))
-                log += $", cause={FormatException(cause)}";
+            log += $", delivery_stage={deliveryFailure.Stage}";
+            if (deliveryFailure.FallbackUploadFailed) log += ", fallback_upload_failed=true";
         }
-        BotLog.Error(log);
+        log += contextText;
+        ParseTaskLog.Error($"{log}, {FailureLogDetails.Describe(exception, kind, includeStack: true)}");
 
         var status = providerName switch
         {
@@ -46,15 +43,6 @@ internal sealed class ProviderFailureReporter(ProviderStatusSender statusSender)
             status = status with { Title = title, Description = description, Hint = hint };
         }
         await statusSender.SendAsync(config, message, status).ConfigureAwait(false);
-    }
-
-    private static string FormatException(Exception exception) =>
-        $"{exception.GetType().FullName}: {FormatLogDetail(exception.Message)}";
-
-    private static string FormatLogDetail(string detail)
-    {
-        var line = detail.ReplaceLineEndings(" ");
-        return line.Length > 160 ? line[..160] + "…" : line;
     }
 
     private static ProviderStatus DescribeGenericFailure(PluginConfig config, string providerName,

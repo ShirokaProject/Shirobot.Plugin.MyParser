@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using ShiroBot.Model.QQ;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
@@ -41,13 +42,14 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
         CancellationToken cancellationToken)
     {
         var presentation = _presentation?.Describe(media, Config) ?? MediaPresentation.Default;
+        var timer = Stopwatch.StartNew();
         // 开发模式必须在启动任何媒体预下载、编码或原文件回复订阅之前返回。
         if (Config.DevelopmentMode)
         {
             LogDevelopmentDownloadLinks(media);
-            await _visual.SendCoverAsync(message, media, presentation, cancellationToken, previewOnly: true).ConfigureAwait(false);
+            var previewId = await _visual.SendCoverAsync(message, media, presentation, cancellationToken, previewOnly: true).ConfigureAwait(false);
             await ReactAsync(message, "426", ReactionPlatformName).ConfigureAwait(false);
-            BotLog.Info($"MyParser {ReactionPlatformName} 开发模式预览卡片发送完成。");
+            ParseTaskLog.Info($"开发模式预览: provider={media.ProviderId}, stage=delivery, card_sent={previewId is not null}, elapsed_ms={timer.ElapsedMilliseconds}");
             return;
         }
 
@@ -77,7 +79,8 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
             : null;
         try
         {
-            await PresentPreparedAsync(message, media, presentation, videoDownload, audioDownload, galleryDownload, recordPreparation, preparationCts.Token).ConfigureAwait(false);
+            await PresentPreparedAsync(message, media, presentation, videoDownload, audioDownload, galleryDownload, recordPreparation,
+                timer, preparationCts.Token).ConfigureAwait(false);
         }
         finally
         {
@@ -109,7 +112,7 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
         void Log(string kind, string? url)
         {
             if (string.IsNullOrWhiteSpace(url) || !logged.Add(url)) return;
-            BotLog.Info($"MyParser 开发模式待下载链接（已跳过）: provider={media.ProviderId}, media_id={media.MediaId}, kind={kind}, url={url}");
+            ParseTaskLog.Info($"MyParser 开发模式待下载链接（已跳过）: provider={media.ProviderId}, media_id={media.MediaId}, kind={kind}, url={url}");
         }
     }
 
@@ -121,6 +124,7 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
         Task<string?>? audioDownload,
         Task<VisualMediaDelivery.PreparedGalleryItem[]>? galleryDownload,
         Task<IReadOnlyList<RecordOutgoingSegment>>? recordPreparation,
+        Stopwatch timer,
         CancellationToken cancellationToken)
     {
         var coverMessageId = await _visual.SendCoverAsync(message, media, presentation, cancellationToken).ConfigureAwait(false);
@@ -201,12 +205,12 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
                 return;
             cancellationToken.ThrowIfCancellationRequested();
             await ReactAsync(message, "426", ReactionPlatformName).ConfigureAwait(false);
-            BotLog.Info($"MyParser {ReactionPlatformName} 媒体发送完成。");
             if (commentsTask is not null)
             {
                 var commentsCard = await commentsTask.ConfigureAwait(false);
                 await _comments.SendPreparedAsync(message, media, commentsCard, cancellationToken).ConfigureAwait(false);
             }
+            ParseTaskLog.Info($"投递流程结束: provider={media.ProviderId}, stage=delivery, kind={media.Kind}, cover_sent={coverSent}, elapsed_ms={timer.ElapsedMilliseconds}");
         }
         finally
         {

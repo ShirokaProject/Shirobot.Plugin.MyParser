@@ -130,8 +130,7 @@ internal sealed class AudioDelivery(ProviderMessageHandlerContext context, Media
             audio.CacheKey ?? $"{media.ProviderId}:{media.MediaId}", audio.Url,
             audio.DownloadDirectory, audio.FileNamePrefix ?? media.Title ?? media.MediaId,
             audio.FileExtension, CreateRequestFactory(audio), "media_id");
-        var (_, localPath) = await NetworkRetry.ExecuteAsync(token => delivery.HostServices.DownloadProviderAudioAsync(delivery.Config, request, token),
-            delivery.Config.NetworkRetryCount, cancellationToken).ConfigureAwait(false);
+        var (_, localPath) = await delivery.HostServices.DownloadProviderAudioAsync(delivery.Config, request, cancellationToken).ConfigureAwait(false);
         return localPath;
     }
 
@@ -173,6 +172,7 @@ internal sealed class AudioDelivery(ProviderMessageHandlerContext context, Media
             stage = MediaDeliveryStage.AudioDelivery;
             var level = await VoiceSender.SendAsync(message, CreateVoicePackage(media, localAudioPath, preparedRecords, onVoiceSent),
                 cancellationToken, preferFileInQqGroups).ConfigureAwait(false);
+            ParseTaskLog.Success($"音频已投递: provider={media.ProviderId}, stage=send, format={level}");
             if (level == VoiceDeliveryLevel.File) await delivery.ReactAsync(message, "426").ConfigureAwait(false);
             return true;
         }
@@ -183,7 +183,7 @@ internal sealed class AudioDelivery(ProviderMessageHandlerContext context, Media
         catch (Exception ex)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            BotLog.Warning($"MyParser {media.ProviderName} 音频投递失败: media_id={media.MediaId}, error={ex.Message}");
+            ParseTaskLog.Warning($"音频投递失败: provider={media.ProviderId}, media_id={media.MediaId}, stage={stage}, error={ex.Message}");
             await delivery.ReportFailureAsync(message, ProviderFailureKind.MediaDelivery,
                 ex as MediaDeliveryFailure ?? new MediaDeliveryFailure(stage, ex), $"media_id={media.MediaId}").ConfigureAwait(false);
             await delivery.ReactAsync(message, "9").ConfigureAwait(false);

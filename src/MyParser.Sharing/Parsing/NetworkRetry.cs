@@ -7,8 +7,12 @@ namespace Shirobot.Plugin.MyParser.Parsing;
 /// <summary>Retries transient network operations before any chat delivery occurs.</summary>
 public static class NetworkRetry
 {
-    public static async Task<T> ExecuteAsync<T>(Func<CancellationToken, Task<T>> operation,
-        int retryCount, CancellationToken cancellationToken = default)
+    public static Task<T> ExecuteAsync<T>(Func<CancellationToken, Task<T>> operation,
+        int retryCount, CancellationToken cancellationToken = default) =>
+        ExecuteAsync(operation, retryCount, cancellationToken, stage: null);
+
+    internal static async Task<T> ExecuteAsync<T>(Func<CancellationToken, Task<T>> operation,
+        int retryCount, CancellationToken cancellationToken, string? stage)
     {
         var retries = Math.Clamp(retryCount, 0, 5);
         for (var attempt = 0; ; attempt++)
@@ -17,8 +21,14 @@ public static class NetworkRetry
             try { return await operation(cancellationToken).ConfigureAwait(false); }
             catch (Exception ex) when (attempt < retries && !cancellationToken.IsCancellationRequested && IsTransient(ex))
             {
-                await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(300 * (1 << attempt), 3000)), cancellationToken)
-                    .ConfigureAwait(false);
+                var baseDelay = Math.Min(500 * (1 << attempt), 3000);
+                var delay = TimeSpan.FromMilliseconds(Math.Min(baseDelay * (0.8 + Random.Shared.NextDouble() * 0.4), 3000));
+                if (stage is not null)
+                {
+                    var cause = ex.GetBaseException();
+                    ParseTaskLog.Warning($"遇到临时网络故障，准备重试: stage={stage}, retry={attempt + 1}/{retries}, delay_ms={delay.TotalMilliseconds:F0}, error={ex.Message}, cause={cause.GetType().Name}: {cause.Message}");
+                }
+                await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
             }
         }
     }
@@ -40,13 +50,16 @@ public static class NetworkRetry
             if (current is HttpRequestException http)
             {
                 if (http.StatusCode is { } status)
-                    return status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
-                        or HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway
-                        or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
+                    return IsTransientStatus(status);
                 if (http.HttpRequestError is HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError
                     or HttpRequestError.ResponseEnded || http.InnerException is IOException) return true;
             }
         }
         return false;
     }
+
+    internal static bool IsTransientStatus(HttpStatusCode status) =>
+        status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
+            or HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway
+            or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
 }

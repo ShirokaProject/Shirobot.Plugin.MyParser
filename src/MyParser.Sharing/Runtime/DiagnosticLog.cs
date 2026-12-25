@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using ShiroBot.SDK.Abstractions;
 
 namespace Shirobot.Plugin.MyParser;
 
@@ -9,10 +8,10 @@ public static class DiagnosticLog
     private static Func<bool>? enabled;
     public static bool IsEnabled => Volatile.Read(ref enabled)?.Invoke() == true;
     public static void Configure(Func<bool>? isEnabled) => Volatile.Write(ref enabled, isEnabled);
-    public static void Info(ref DiagnosticMessage message) { if (message.Enabled) BotLog.Info(message.GetText()); }
-    public static void Info(string message) { if (IsEnabled) BotLog.Info(message); }
-    public static void Warning(ref DiagnosticMessage message) { if (message.Enabled) BotLog.Warning(message.GetText()); }
-    public static void Warning(string message) { if (IsEnabled) BotLog.Warning(message); }
+    public static void Info(ref DiagnosticMessage message) { if (message.Enabled) ParseTaskLog.Info(message.GetText()); }
+    public static void Info(string message) { if (IsEnabled) ParseTaskLog.Info(message); }
+    public static void Warning(ref DiagnosticMessage message) { if (message.Enabled) ParseTaskLog.Warning(message.GetText()); }
+    public static void Warning(string message) { if (IsEnabled) ParseTaskLog.Warning(message); }
 }
 
 [InterpolatedStringHandler]

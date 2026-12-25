@@ -1,5 +1,3 @@
-using ShiroBot.SDK.Abstractions;
-
 namespace Shirobot.Plugin.MyParser.Downloading;
 
 internal sealed class DownloadProgressLogger(bool enabled, int intervalSeconds, string logPrefix = "MyParser", string identifierName = "media_id")
@@ -16,10 +14,10 @@ internal sealed class DownloadProgressLogger(bool enabled, int intervalSeconds, 
 
         if (!DiagnosticLog.IsEnabled)
         {
-            BotLog.Info($"{logPrefix} 开始下载：{FormatBytes(totalBytes)}");
+            ParseTaskLog.Info($"{logPrefix} 下载开始: mode={mode}, total={FormatBytes(totalBytes)}");
             return;
         }
-        BotLog.Info($"{logPrefix} 下载开始: {identifierName}={mediaId}, mode={mode}, total={FormatBytes(totalBytes)}, path={path}");
+        ParseTaskLog.Info($"{logPrefix} 下载开始: {identifierName}={mediaId}, mode={mode}, total={FormatBytes(totalBytes)}, path={path}");
     }
 
     public void LogComplete(string mediaId, string path, long totalBytes, TimeSpan elapsed)
@@ -32,10 +30,10 @@ internal sealed class DownloadProgressLogger(bool enabled, int intervalSeconds, 
         var speed = elapsed.TotalSeconds > 0 ? totalBytes / elapsed.TotalSeconds : 0;
         if (!DiagnosticLog.IsEnabled)
         {
-            BotLog.Info($"{logPrefix} 下载完成：{FormatBytes(totalBytes)}，用时 {FormatDuration(elapsed)}。");
+            ParseTaskLog.Info($"{logPrefix} 下载完成: total={FormatBytes(totalBytes)}, elapsed={FormatDuration(elapsed)}, avg_speed={FormatBytes(speed)}/s");
             return;
         }
-        BotLog.Info($"{logPrefix} 下载完成: {identifierName}={mediaId}, total={FormatBytes(totalBytes)}, elapsed={FormatDuration(elapsed)}, avg_speed={FormatBytes(speed)}/s, path={path}");
+        ParseTaskLog.Info($"{logPrefix} 下载完成: {identifierName}={mediaId}, total={FormatBytes(totalBytes)}, elapsed={FormatDuration(elapsed)}, avg_speed={FormatBytes(speed)}/s, path={path}");
     }
 
     public void LogProgress(string mode, string mediaId, long downloadedBytes, long? totalBytes, TimeSpan elapsed, ref TimeSpan nextLogAt)
@@ -86,12 +84,8 @@ internal sealed class DownloadProgressLogger(bool enabled, int intervalSeconds, 
             eta = "unknown";
         }
 
-        if (!DiagnosticLog.IsEnabled)
-        {
-            BotLog.Info($"{logPrefix} 下载进度：{percent}，{FormatBytes(speed)}/s。");
-            return;
-        }
-        BotLog.Info($"{logPrefix} 下载进度: {identifierName}={mediaId}, mode={mode}, progress={percent}, downloaded={FormatBytes(downloadedBytes)}/{FormatBytes(totalBytes)}, speed={FormatBytes(speed)}/s, eta={eta}, elapsed={FormatDuration(elapsed)}");
+        var identity = DiagnosticLog.IsEnabled ? $"{identifierName}={mediaId}, " : "";
+        ParseTaskLog.Info($"{logPrefix} 下载进度: {identity}mode={mode}, progress={percent}, downloaded={FormatBytes(downloadedBytes)}/{FormatBytes(totalBytes)}, speed={FormatBytes(speed)}/s, eta={eta}, elapsed={FormatDuration(elapsed)}");
     }
 
     public static string FormatBytes(double? bytes)

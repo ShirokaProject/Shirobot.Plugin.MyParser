@@ -37,11 +37,11 @@ internal sealed class DownloadProbeService
                 null, response.StatusCode);
         }
 
-        long? contentLength = response.Content.Headers.ContentRange?.Length ?? response.Content.Headers.ContentLength;
-        var acceptRanges = response.StatusCode == HttpStatusCode.PartialContent
-                           || response.Headers.AcceptRanges.Any(value =>
-                               string.Equals(value, "bytes", StringComparison.OrdinalIgnoreCase))
-                           || response.Content.Headers.ContentRange is not null;
-        return (contentLength, acceptRanges);
+        if (response.StatusCode == HttpStatusCode.PartialContent)
+        {
+            var range = response.Content.Headers.ContentRange;
+            return (range?.Length, range is { From: 0, To: 0, Length: > 0 });
+        }
+        return (response.Content.Headers.ContentLength, false);
     }
 }

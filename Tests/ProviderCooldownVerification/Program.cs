@@ -60,7 +60,7 @@ var defaults = new PluginConfig();
 Check(!defaults.AutoParseYouTubeLinks && !defaults.AutoParseXLinks, "YouTube and X auto-parsing must default to off.");
 
 var managerType = typeof(BiliArticleDocument).Assembly.GetType("Shirobot.Plugin.MyParser.ParseTaskManager", true)!;
-var manager = Activator.CreateInstance(managerType, nonPublic: true)!;
+var manager = Activator.CreateInstance(managerType, [defaults])!;
 var enter = managerType.GetMethod("TryEnterProviderCooldown")!;
 const string video = "https://www.bilibili.com/video/BV1rxp86jEYH/";
 var groupA = new Channel("100", ChannelType.Group);

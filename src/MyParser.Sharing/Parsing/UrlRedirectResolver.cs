@@ -30,7 +30,9 @@ public static class UrlRedirectResolver
             {
                 var proxy = HttpProxySettings.Create(config?.GetHttpProxy(platform));
                 using var proxied = proxy is null ? null : CreateClient(proxy);
-                var resolved = await ResolveAsync(uri, platform, proxied ?? Client, proxy, cancellationToken).ConfigureAwait(false);
+                var resolved = await NetworkRetry.ExecuteAsync(
+                    token => ResolveAsync(uri, platform, proxied ?? Client, proxy, token),
+                    config?.NetworkRetryCount ?? 0, cancellationToken, "resolve_link").ConfigureAwait(false);
                 if (!string.Equals(resolved, rawUrl, StringComparison.Ordinal))
                 {
                     result.Append(text, copied, index - copied).Append(resolved);
@@ -43,7 +45,7 @@ public static class UrlRedirectResolver
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or UriFormatException or SocketException)
             {
-                ShiroBot.SDK.Abstractions.BotLog.Warning($"MyParser 链接跳转解析失败: url={rawUrl}, error={ex.GetType().Name}");
+                ParseTaskLog.Warning($"短链接展开失败，继续尝试解析原链接: stage=resolve_link, provider={platform}, host={uri.IdnHost}, exception={ex}");
             }
         }
 
@@ -64,6 +66,7 @@ public static class UrlRedirectResolver
             using var request = new HttpRequestMessage(HttpMethod.Get, current);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                 .ConfigureAwait(false);
+            if (NetworkRetry.IsTransientStatus(response.StatusCode)) response.EnsureSuccessStatusCode();
             var statusCode = (int)response.StatusCode;
             if (statusCode is not (300 or 301 or 302 or 303 or 307 or 308) || response.Headers.Location is null)
             {
