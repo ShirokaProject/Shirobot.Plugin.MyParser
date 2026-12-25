@@ -69,6 +69,28 @@ finally
     Directory.Delete(directory, true);
 }
 
+var cardSenderType = assembly.GetType("Shirobot.Plugin.MyParser.MessageHandling.QqMusicCardSender", true)!;
+var resolvePlatform = cardSenderType.GetMethod("ResolvePlatform", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!;
+var defaultPlatform = ((long AppId, string AppName, string AppSign))resolvePlatform.Invoke(null, [new PluginConfig()])!;
+Check(defaultPlatform == (100495085L, "com.netease.cloudmusic", "da6b069da1e2982db3e386233f68d76d"), "Default music card platform mismatch.");
+var customPlatform = ((long AppId, string AppName, string AppSign))resolvePlatform.Invoke(null, [new PluginConfig
+{
+    MusicCardSignAppId = " 1101079856 ",
+    MusicCardSignAppName = " com.tencent.qqmusic ",
+    MusicCardSignAppSign = " custom-sign ",
+}])!;
+Check(customPlatform == (1101079856L, "com.tencent.qqmusic", "custom-sign"), "Custom music card platform mismatch.");
+foreach (var invalidAppId in new[] { "abc", "0", "-5" })
+{
+    try
+    {
+        resolvePlatform.Invoke(null, [new PluginConfig { MusicCardSignAppId = invalidAppId }]);
+        throw new Exception($"Invalid appid '{invalidAppId}' was accepted.");
+    }
+    catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException) { }
+}
+Console.WriteLine("PASS: QQ music card platform defaults, custom overrides, and appid validation.");
+
 async Task<string> Send(MessageEvent message, CancellationToken token)
 {
     var task = (Task)senderType.GetMethod("SendAsync")!.Invoke(sender, [message, package, token, false])!;

@@ -166,6 +166,7 @@ internal sealed class AudioDelivery(ProviderMessageHandlerContext context, Media
         TaskCompletionSource<bool>? musicCardGate = null;
         if (media.Kind == ParsedMediaKind.Track && media.ProviderId == "neteasecloudmusic"
             && string.Equals(message.Platform, "qq", StringComparison.OrdinalIgnoreCase)
+            && context.Config.SendNetEaseCloudMusicQqCard
             && !string.IsNullOrWhiteSpace(context.Config.MusicCardSignUrl))
         {
             musicCardGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -244,6 +245,7 @@ internal sealed class AudioDelivery(ProviderMessageHandlerContext context, Media
             HttpRequestException { StatusCode: { } status } => $"HTTP {(int)status}",
             TaskCanceledException { InnerException: TimeoutException } => "签名请求超时（90 秒）",
             OperationCanceledException => "签名请求超时",
+            InvalidOperationException ex => ex.Message,
             _ => cardError.GetType().Name,
         };
         BotLog.Warning($"MyParser QQ 音乐卡发送失败（不影响音频投递）: media_id={media.MediaId}, error={reason}");

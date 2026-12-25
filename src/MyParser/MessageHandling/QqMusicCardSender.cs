@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Json;
 using System.Text.Json;
 using ShiroBot.Model.QQ;
@@ -8,11 +9,37 @@ namespace Shirobot.Plugin.MyParser.MessageHandling;
 
 internal static class QqMusicCardSender
 {
+    internal const long DefaultNetEaseAppId = 100495085;
+    internal const string DefaultNetEaseAppName = "com.netease.cloudmusic";
+    internal const string DefaultNetEaseAppSign = "da6b069da1e2982db3e386233f68d76d";
+
     private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
     {
         Timeout = TimeSpan.FromSeconds(90),
         MaxResponseContentBufferSize = 1024 * 1024,
     };
+
+    internal static (long AppId, string AppName, string AppSign) ResolvePlatform(PluginConfig config)
+    {
+        var rawAppId = config.MusicCardSignAppId?.Trim();
+        long appId;
+        if (string.IsNullOrEmpty(rawAppId))
+        {
+            appId = DefaultNetEaseAppId;
+        }
+        else if (!long.TryParse(rawAppId, NumberStyles.None, CultureInfo.InvariantCulture, out appId) || appId <= 0)
+        {
+            throw new InvalidOperationException("音乐卡片自定义 appid 必须是正整数。");
+        }
+
+        var appName = string.IsNullOrWhiteSpace(config.MusicCardSignAppName)
+            ? DefaultNetEaseAppName
+            : config.MusicCardSignAppName.Trim();
+        var appSign = string.IsNullOrWhiteSpace(config.MusicCardSignAppSign)
+            ? DefaultNetEaseAppSign
+            : config.MusicCardSignAppSign.Trim();
+        return (appId, appName, appSign);
+    }
 
     public static async Task<string> RequestCardAsync(
         MessageEvent message,
@@ -24,6 +51,7 @@ internal static class QqMusicCardSender
         if (!Uri.TryCreate(config.MusicCardSignUrl?.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             throw new InvalidOperationException("音乐卡片签名地址必须是 HTTP 或 HTTPS 地址。");
 
+        var (appId, appName, appSign) = ResolvePlatform(config);
         var title = media.Title ?? media.MediaId;
         var singer = media.AuthorName ?? string.Empty;
         // shareMusic 的 musicSign.yaml 将歌曲信息展开到 POST 请求的顶层。
@@ -31,9 +59,9 @@ internal static class QqMusicCardSender
         {
             ["_platform"] = new
             {
-                appid = 100495085,
-                appname = "com.netease.cloudmusic",
-                appsign = "da6b069da1e2982db3e386233f68d76d",
+                appid = appId,
+                appname = appName,
+                appsign = appSign,
             },
             ["title"] = title,
             ["singer"] = singer,

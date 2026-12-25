@@ -35,18 +35,6 @@ public sealed class PluginConfig
     [ConfigField("视频或直播下载失败后最多换几个备用源。换源可能重新下载，0 为不换源。", Label = "媒体备用下载源上限", Min = 0, Max = 5)]
     public int MediaDownloadFallbackCount { get; set; } = 1;
 
-    [ConfigField("填写受信任的 music-card-sign 完整地址后，普通 QQ 会话解析网易云单曲时会将播放和封面链接交给该服务。留空关闭。", Label = "【音乐】卡片签名地址", Placeholder = "https://example.com/sign/music")]
-    public string MusicCardSignUrl { get; set; } = string.Empty;
-
-    [ConfigField("可选 headers、query 或 json，推荐 headers。", Label = "【音乐】签名鉴权位置")]
-    public string MusicCardSignAuthLocation { get; set; } = "headers";
-
-    [ConfigField("签名接口鉴权参数名。", Label = "【音乐】签名鉴权名称")]
-    public string MusicCardSignAuthKey { get; set; } = string.Empty;
-
-    [ConfigField("签名接口鉴权参数值。", Label = "【音乐】签名鉴权值")]
-    public string MusicCardSignAuthValue { get; set; } = string.Empty;
-
     [ConfigField("达到上限后跳过新消息。", Label = "待处理任务上限", Min = 1, Max = 4096)]
     public int MaxPendingParseTasks { get; set; } = 64;
 
@@ -186,6 +174,30 @@ public sealed class PluginConfig
 
     [ConfigField("开启时优先发送群语音；关闭时直接上传歌曲文件。", Label = "【网易云音乐】优先发送 QQ 群语音")]
     public bool PreferNetEaseCloudMusicGroupVoice { get; set; } = true;
+
+    [ConfigField("普通 QQ 会话解析网易云单曲时发送 QQ 音乐卡片；关闭或未填写音卡签名地址时不发送。", Label = "【网易云音乐】发送 QQ 音乐卡片")]
+    public bool SendNetEaseCloudMusicQqCard { get; set; } = true;
+
+    [ConfigField("填写受信任的 music-card-sign 完整地址后，普通 QQ 会话解析网易云单曲时会将播放和封面链接交给该服务。留空关闭。", Label = "【网易云音乐】音卡签名地址", Placeholder = "https://example.com/sign/music")]
+    public string MusicCardSignUrl { get; set; } = string.Empty;
+
+    [ConfigField("可选 headers、query 或 json，推荐 headers。", Label = "【网易云音乐】音卡签名鉴权位置")]
+    public string MusicCardSignAuthLocation { get; set; } = "headers";
+
+    [ConfigField("签名接口鉴权参数名。", Label = "【网易云音乐】音卡签名鉴权名称")]
+    public string MusicCardSignAuthKey { get; set; } = string.Empty;
+
+    [ConfigField("签名接口鉴权参数值。", Label = "【网易云音乐】音卡签名鉴权值")]
+    public string MusicCardSignAuthValue { get; set; } = string.Empty;
+
+    [ConfigField("自定义签名平台 appid（正整数）。留空默认使用网易云音乐（100495085）。", Label = "【网易云音乐】音卡自定义 AppId", Placeholder = "100495085")]
+    public string MusicCardSignAppId { get; set; } = string.Empty;
+
+    [ConfigField("自定义签名平台 appname。留空默认使用网易云音乐（com.netease.cloudmusic）。", Label = "【网易云音乐】音卡自定义 AppName", Placeholder = "com.netease.cloudmusic")]
+    public string MusicCardSignAppName { get; set; } = string.Empty;
+
+    [ConfigField("自定义签名平台 appsign。留空默认使用网易云音乐签名。", Label = "【网易云音乐】音卡自定义 AppSign", Placeholder = "da6b069da1e2982db3e386233f68d76d")]
+    public string MusicCardSignAppSign { get; set; } = string.Empty;
 
     // 微信视频号
     [ConfigField("解析和媒体下载使用通用设置中的 HTTP 代理。关闭或未填写地址时使用系统网络设置。", Label = "【微信视频号】使用代理")]

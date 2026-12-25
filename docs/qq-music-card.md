@@ -1,6 +1,6 @@
 # QQ 音乐卡片
 
-将受信任的 `music-card-sign` 完整接口地址填入「【音乐】卡片签名地址」（`music_card_sign_url`），留空关闭。普通 QQ（`qq`）解析网易云单曲时会并行请求音卡签名；音频准备好后先投递音频，音卡签名成功后随后补发，不阻塞音频。QQ 官方机器人、Telegram 和开发模式跳过签名。原有简介图、语音和文件设置保持生效。
+在「【网易云音乐】」配置页中开启「【网易云音乐】发送 QQ 音乐卡片」（`send_net_ease_cloud_music_qq_card`，默认开启）并将受信任的 `music-card-sign` 完整接口地址填入「【网易云音乐】音卡签名地址」（`music_card_sign_url`），关闭开关或留空地址均不发送。普通 QQ（`qq`）解析网易云单曲时会并行请求音卡签名；音频准备好后先投递音频，音卡签名成功后随后补发，不阻塞音频。QQ 官方机器人、Telegram 和开发模式跳过签名。原有简介图、语音和文件设置保持生效。
 
 签名接口通过 POST JSON 接收以下结构：
 
@@ -19,6 +19,8 @@
   "prompt": "[分享]歌曲标题-歌手"
 }
 ```
+
+`_platform` 中的 `appid`、`appname`、`appsign` 可分别通过「【网易云音乐】音卡自定义 AppId」（`music_card_sign_app_id`，正整数）、「【网易云音乐】音卡自定义 AppName」（`music_card_sign_app_name`）、「【网易云音乐】音卡自定义 AppSign」（`music_card_sign_app_sign`）覆盖；留空时默认使用网易云音乐参数（`100495085`、`com.netease.cloudmusic`、`da6b069da1e2982db3e386233f68d76d`）。
 
 `url` 是歌曲分享页，`audio` 是当前音频资源的播放直链，`image` 取歌曲详情的专辑封面 `al.picUrl`，缺失时传空字符串。音卡使用远程链接，插件不会将本地文件、网易云 Cookie 或下载请求头发给签名服务。请仅分享有权分发的音频。直链过期或受访问限制时，QQ 可能无法播放。
 
