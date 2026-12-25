@@ -224,6 +224,8 @@ foreach (var error in new Exception[] { RetryProvider.Reset(), new HttpRequestEx
 }
 Console.WriteLine("SSL reset, retry counts, exhaustion, timeout/status classification, auth/certificate exclusion, cancellation and no duplicate delivery verified.");
 
+await MediaDownloadRetryVerification.RunAsync();
+
 {
     // Unload disposes every live handler, so no pooled connection keeps the plugin's ConnectCallback alive.
     var live = SafeHttpTransport.CreateSocketsHandler();

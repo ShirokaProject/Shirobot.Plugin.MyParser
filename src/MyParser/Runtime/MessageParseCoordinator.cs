@@ -4,6 +4,7 @@ using ShiroBot.Model.QQ;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser.Parsing;
+using Shirobot.Plugin.MyParser.Services;
 
 namespace Shirobot.Plugin.MyParser;
 
@@ -54,7 +55,7 @@ internal sealed partial class MessageParseCoordinator(
     {
         if (IsOwnMessage(message)) return Task.CompletedTask;
         if (TryGetExplicitCommand(message, out var command))
-            return taskManager.QueueAsync(message, cancellationToken => HandleExplicitCommandAsync(message, command, cancellationToken));
+            return QueueWithFailureNoticeAsync(message, "command", cancellationToken => HandleExplicitCommandAsync(message, command, cancellationToken));
 
         if (catalog.TryBuildReplyParseText(message, out var replyParseText))
         {
@@ -123,9 +124,9 @@ internal sealed partial class MessageParseCoordinator(
         if (!CanParse(text) && HasQuote(message))
             text = await ReadQuotedParseTextAsync(message, cancellationToken).ConfigureAwait(false) ?? string.Empty;
 
-        global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 收到{commandName}命令: channel={message.Channel.Id}, message_id={message.MessageId}, has_quote={HasQuote(message)}, resolved={!string.IsNullOrWhiteSpace(text)}");
         if (string.IsNullOrWhiteSpace(text))
         {
+            LogSkip("quote_link_not_found", "没有找到命令要解析的链接", report: true);
             if (!taskManager.IsResponseSuppressed(message))
                 await ReplyNoticeAsync(message, "未找到解析链接", HasQuote(message)
                     ? "引用的消息里没有找到可解析的链接。"
@@ -160,7 +161,7 @@ internal sealed partial class MessageParseCoordinator(
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 无法读取引用消息：{ex.GetType().Name}");
+            ParseTaskLog.Warning($"读取引用消息失败: stage=read_quote, {FailureLogDetails.Describe(ex, includeStack: true)}");
             return null;
         }
     }
@@ -212,8 +213,22 @@ internal sealed partial class MessageParseCoordinator(
     public Task StopAsync() => taskManager.StopAsync();
 
     private Task QueueParse(MessageEvent message, string text, bool silentProviderMismatch, bool isAutoParse) =>
-        taskManager.QueueAsync(message, cancellationToken =>
+        QueueWithFailureNoticeAsync(message, isAutoParse ? "auto" : "reply", cancellationToken =>
             DispatchParseAsync(message, text, silentProviderMismatch, isAutoParse, cancellationToken));
+
+    private Task QueueWithFailureNoticeAsync(MessageEvent message, string trigger, Func<CancellationToken, Task> parse) =>
+        taskManager.QueueAsync(message, trigger, async cancellationToken =>
+        {
+            try
+            {
+                await parse(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && !taskManager.IsResponseSuppressed(message))
+            {
+                await hostServices.ReportFailureAsync(config, message, "MyParser", ProviderFailureKind.Unexpected,
+                    ex, "stage=task").ConfigureAwait(false);
+            }
+        });
 
     private async Task DispatchParseAsync(
         MessageEvent message,
@@ -226,17 +241,22 @@ internal sealed partial class MessageParseCoordinator(
     {
         if (taskManager.IsResponseSuppressed(message))
         {
-            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 忽略禁言状态下的解析请求: channel={message.Channel.Id}, sender={message.Sender.Id}, message_id={message.MessageId}");
+            LogSkip("muted", "当前处于禁言状态");
             return;
         }
 
         text = await UrlRedirectResolver.ResolveTextAsync(text, cancellationToken, config).ConfigureAwait(false);
         text = catalog.NormalizeParseText(text);
-        if (catalog.IsDeferredParseText(text)) return;
+        if (catalog.IsDeferredParseText(text))
+        {
+            LogSkip("deferred_link", "此类链接不会立即解析");
+            return;
+        }
 
         var provider = catalog.Registry.FindProvider(text, isAutoParse, out var parseText);
         if (provider is null)
         {
+            LogSkip("provider_not_found", "没有找到能识别这条链接的解析平台", report: !silentProviderMismatch);
             if (!silentProviderMismatch)
                 await ReplyNoticeAsync(message, "暂不支持该链接", "未找到可处理该链接的解析提供商。",
                     "请检查链接是否完整，或直接打开原链接。").ConfigureAwait(false);
@@ -245,40 +265,54 @@ internal sealed partial class MessageParseCoordinator(
 
         if (!catalog.IsProviderEnabled(provider))
         {
+            LogSkip("provider_disabled", $"{provider.Name} 的解析已关闭", provider.Id, report: !silentProviderMismatch);
             if (!silentProviderMismatch)
                 await ReplyNoticeAsync(message, "解析已关闭", $"{provider.Name} 解析已关闭。",
                     "请联系管理员检查插件配置。").ConfigureAwait(false);
             return;
         }
 
-        if (isAutoParse && !catalog.IsAutoParseEnabled(provider)) return;
-        if (provider.Id == "youtube" && config.YouTubeAdminOnly && !botContext.IsAdmin(message.Sender.Id)) return;
+        if (isAutoParse && !catalog.IsAutoParseEnabled(provider))
+        {
+            LogSkip("auto_parse_disabled", $"{provider.Name} 的自动解析已关闭", provider.Id);
+            return;
+        }
+        if (provider.Id == "youtube" && config.YouTubeAdminOnly && !botContext.IsAdmin(message.Sender.Id))
+        {
+            LogSkip("admin_only", "只有管理员可以触发 YouTube 解析", provider.Id, report: !silentProviderMismatch);
+            return;
+        }
 
         var handler = catalog.GetHandler(provider.Id);
         if (handler is null)
         {
+            var reason = ParseTaskLog.Reason("handler_unavailable", "已识别平台，但解析服务未接入消息发送流程");
+            ParseTaskLog.Warning($"无法开始解析: stage=identify, provider={provider.Id}, {reason}");
             await ReplyNoticeAsync(message, "解析服务不可用", $"{provider.Name} 已识别，但该 provider 未接入消息发送流程。",
                 "请联系管理员检查插件配置。").ConfigureAwait(false);
             return;
         }
 
         // 显式命令（#解析 / #评论解析）是用户主动要求，不受重复作品冷却限制。
-        if (!bypassCooldown && taskManager.TryEnterProviderCooldown(message.Platform, message.Channel, provider.Id, parseText, out var workIdentity, out var remaining))
+        if (!bypassCooldown && taskManager.TryEnterProviderCooldown(message.Platform, message.Channel, provider.Id, parseText, out _, out var remaining))
         {
-            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 冷却期内静默忽略重复作品: platform={message.Platform}, channel={message.Channel.Id}, provider={provider.Id}, work={workIdentity}, remaining_seconds={Math.Ceiling(remaining.TotalSeconds):F0}");
+            LogSkip("cooldown", $"同一作品刚处理过，约 {Math.Ceiling(remaining.TotalSeconds):F0} 秒后可再次自动解析", provider.Id);
             return;
         }
 
-        if (taskManager.IsResponseSuppressed(message)) return;
+        if (taskManager.IsResponseSuppressed(message))
+        {
+            LogSkip("muted", "当前处于禁言状态", provider.Id);
+            return;
+        }
 
-        try
-        {
-            await handler.ParseAndReplyAsync(message, parseText, silentProviderMismatch, cancellationToken, mode).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 解析任务已取消: channel={message.Channel.Id}, message_id={message.MessageId}");
-        }
+        await handler.ParseAndReplyAsync(message, parseText, silentProviderMismatch, cancellationToken, mode).ConfigureAwait(false);
+    }
+
+    private void LogSkip(string code, string description, string? provider = null, bool report = false)
+    {
+        if (report || config.LogParseSkipReasons || config.DevelopmentMode)
+            ParseTaskLog.Info($"跳过解析: stage=identify, provider={provider ?? "unknown"}, {ParseTaskLog.Reason(code, description)}");
     }
 
     private Task ReplyNoticeAsync(MessageEvent message, string title, string description, string hint = "") =>

@@ -38,7 +38,7 @@ internal sealed class CommentDelivery(ProviderMessageHandlerContext context, Med
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                BotLog.Warning($"MyParser 评论解析拉取评论失败: media_id={media.MediaId}, error={ex.Message}");
+                ParseTaskLog.Warning($"评论获取失败: provider={media.ProviderId}, media_id={media.MediaId}, stage=comments, {FailureLogDetails.Describe(ex)}");
                 await delivery.RemoveReactionAsync(message, "351").ConfigureAwait(false);
                 await delivery.ReplyNoticeAsync(message, "评论获取失败", "评论接口请求失败，请稍后重试。",
                     "如持续失败，请联系管理员查看日志。").ConfigureAwait(false);
@@ -46,7 +46,7 @@ internal sealed class CommentDelivery(ProviderMessageHandlerContext context, Med
             }
         }
 
-        BotLog.Info($"MyParser 评论解析: provider={media.ProviderId}, media_id={media.MediaId}, comments={commentMedia.Content.Count(IsCommentBlock)}");
+        ParseTaskLog.Info($"评论解析: provider={media.ProviderId}, media_id={media.MediaId}, comments={commentMedia.Content.Count(IsCommentBlock)}");
         if (!HasComments(commentMedia))
         {
             await delivery.RemoveReactionAsync(message, "351").ConfigureAwait(false);
@@ -74,8 +74,9 @@ internal sealed class CommentDelivery(ProviderMessageHandlerContext context, Med
         }
 
         var sent = await delivery.HostServices.SendImageAsync(message, new ImageSegment(card)).ConfigureAwait(false);
-        BotLog.Info($"MyParser 评论卡片已发送: media_id={media.MediaId}, success={sent.IsSuccess}, message_id={sent.MessageId ?? "<null>"}");
-        RegisterCommentCardInteractions(message, MediaDeliveryFailure.EnsureImageSent(sent), media);
+        var messageId = MediaDeliveryFailure.EnsureImageSent(sent);
+        ParseTaskLog.Success($"评论卡片已发送: provider={media.ProviderId}, media_id={media.MediaId}, stage=send");
+        RegisterCommentCardInteractions(message, messageId, media);
     }
 
     public void RegisterCommentCardInteractions(MessageEvent message, string cardMessageId, ParsedMedia media)
@@ -185,7 +186,7 @@ internal sealed class CommentDelivery(ProviderMessageHandlerContext context, Med
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                BotLog.Warning($"MyParser 评论翻页失败: media_id={media.MediaId}, error={ex.Message}");
+                ParseTaskLog.Warning($"评论翻页失败: media_id={media.MediaId}, stage=comments, {FailureLogDetails.Describe(ex)}");
                 await delivery.ReplyNoticeAsync(reply, "评论翻页失败", "未能获取下一页评论。", "请稍后再试。").ConfigureAwait(false);
             }
         }, IsNextPageKeyword);
@@ -397,7 +398,7 @@ internal sealed class CommentDelivery(ProviderMessageHandlerContext context, Med
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
-            BotLog.Warning($"MyParser 评论卡片准备失败，回退文本: media_id={media.MediaId}, error={ex.Message}");
+            ParseTaskLog.Warning($"评论卡片准备失败，改发文字: media_id={media.MediaId}, stage=render_comments, {FailureLogDetails.Describe(ex)}");
             return null;
         }
         finally

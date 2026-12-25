@@ -26,14 +26,23 @@ public sealed class PluginConfig
     [ConfigField("网络请求的时间上限。", Label = "请求超时（秒）", Min = 5, Max = 300)]
     public int RequestTimeoutSeconds { get; set; } = 15;
 
-    [ConfigField("仅重试临时网络故障。0 为不重试。", Label = "网络重试次数", Min = 0, Max = 5)]
+    [ConfigField("作品解析和短链接请求的额外重试次数。默认 2 次（最多尝试 3 次），0 为不重试。", Label = "解析网络重试次数", Min = 0, Max = 5)]
     public int NetworkRetryCount { get; set; } = 2;
+
+    [ConfigField("图片、媒体探测及支持续传的音视频分片的额外重试次数。不从头重试不支持续传的音视频。0 为不重试。", Label = "媒体下载重试次数", Min = 0, Max = 3)]
+    public int MediaDownloadRetryCount { get; set; } = 1;
+
+    [ConfigField("视频或直播下载失败后最多换几个备用源。换源可能重新下载，0 为不换源。", Label = "媒体备用下载源上限", Min = 0, Max = 5)]
+    public int MediaDownloadFallbackCount { get; set; } = 1;
 
     [ConfigField("达到上限后跳过新消息。", Label = "待处理任务上限", Min = 1, Max = 4096)]
     public int MaxPendingParseTasks { get; set; } = 64;
 
     [ConfigField("所有平台仅发送预览卡片，跳过详细内容下载，并在日志中输出待下载链接。", Label = "开发模式")]
     public bool DevelopmentMode { get; set; } = false;
+
+    [ConfigField("记录链接识别失败、配置限制和重复作品冷却等跳过原因，不影响媒体发送。", Label = "记录解析跳过原因")]
+    public bool LogParseSkipReasons { get; set; }
 
     [ConfigField("记录选中的清晰度和编码。", Label = "记录画质")]
     public bool LogSelectedQualityInfo { get; set; } = true;

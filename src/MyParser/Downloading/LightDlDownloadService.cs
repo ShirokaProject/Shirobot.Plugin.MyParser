@@ -3,6 +3,7 @@ using System.Net;
 using LightDl;
 using Shirobot.Plugin.MyParser.Utility;
 using ShiroBot.SDK.Abstractions;
+using Shirobot.Plugin.MyParser.Services;
 
 namespace Shirobot.Plugin.MyParser.Downloading;
 
@@ -11,6 +12,7 @@ internal sealed class LightDlDownloadService(DownloadProgressLogger progressLogg
     public async Task<long> DownloadAsync(
         HttpRangeDownloadRequest request,
         (long? ContentLength, bool AcceptRanges) probe,
+        int retryCount,
         CancellationToken cancellationToken)
     {
         if (!MyParserRuntime.IsTemporaryFile(request.Path))
@@ -28,6 +30,8 @@ internal sealed class LightDlDownloadService(DownloadProgressLogger progressLogg
                        && (probe.ContentLength is null or <= 0 || probe.ContentLength >= request.MinParallelBytes);
         var chunkCount = parallel ? Math.Clamp(request.SegmentCount, 1, 64) : 1;
         long? responseLimit = request.MaxBytes == long.MaxValue ? null : request.MaxBytes;
+        // LightDl starts a plain stream over from byte zero, but resumes a confirmed ranged download.
+        var resumableRetries = probe.AcceptRanges ? retryCount : 0;
         var config = new LightDownloadConfig
         {
             ChunkCount = chunkCount,
@@ -35,6 +39,9 @@ internal sealed class LightDlDownloadService(DownloadProgressLogger progressLogg
             EnableDynamicConcurrency = false,
             EnableDynamicSegmentSize = true,
             EnableResume = true,
+            MaxRetry = resumableRetries,
+            RetryHandler = retry => ParseTaskLog.Warning(
+                $"媒体下载遇到故障，准备重试: stage=media_download, media_id={request.MediaId}, retry={retry.Attempt}/{resumableRetries}, range={retry.Start}-{retry.End}, delay_ms={retry.Delay.TotalMilliseconds:F0}, {FailureLogDetails.Describe(retry.Error)}"),
             DetectChallengePages = true,
             FileConflictPolicy = LightDownloadFileConflictPolicy.Overwrite,
             ProgressIntervalMs = Math.Clamp(progressLogger.IntervalMilliseconds, 100, 30_000),

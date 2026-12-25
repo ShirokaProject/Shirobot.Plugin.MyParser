@@ -1,4 +1,3 @@
-using ShiroBot.SDK.Abstractions;
 using ShiroBot.SDK.Models;
 using Shirobot.Plugin.MyParser.CardRendering;
 
@@ -22,13 +21,26 @@ internal sealed class ProviderStatusSender(ProviderMessageSender messageSender, 
         if (!config.SendProviderFailureMessages) return;
         if (!config.SendProviderFailureMessagesToGroups && message.Channel.Type is ChannelType.Group or ChannelType.Thread)
             return;
-        if (config.SendProviderFailureCards && await TrySendCardAsync(config, message, status).ConfigureAwait(false))
+        var cancellationToken = ParseResponseTracker.GetCancellationToken(message);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (config.SendProviderFailureCards && await TrySendCardAsync(config, message, status, cancellationToken).ConfigureAwait(false))
             return;
-        await messageSender.ReplyTextAsync(config, message, status.Text).ConfigureAwait(false);
+
+        try
+        {
+            var sent = await messageSender.ReplyTextAsync(config, message, status.Text).ConfigureAwait(false);
+            LogReceipt(sent, status, "status_text");
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            ParseTaskLog.Error($"文字提示发送失败: provider={status.ProviderName}, stage=status_text, {FailureLogDetails.Describe(ex, includeStack: true)}");
+        }
     }
 
-    private async Task<bool> TrySendCardAsync(PluginConfig config, MessageEvent message, ProviderStatus status)
+    private async Task<bool> TrySendCardAsync(PluginConfig config, MessageEvent message, ProviderStatus status,
+        CancellationToken cancellationToken)
     {
+        var stage = "status_card_render";
         try
         {
             var isDouyin = status.Style == ProviderStatusStyle.Douyin;
@@ -43,20 +55,33 @@ internal sealed class ProviderStatusSender(ProviderMessageSender messageSender, 
                 ProviderStatusStyle.Douyin => "douyin",
                 _ => "provider",
             };
-            var uri = await hostServices.RenderCardUriAsync<ProviderFailureCard>(model, providerId, "status")
+            var uri = await hostServices.RenderCardUriAsync<ProviderFailureCard>(model, providerId, "status", cancellationToken)
                 .ConfigureAwait(false);
+            stage = "status_card_send";
             var image = new ImageSegment(uri) { Summary = status.Summary };
             MessageSegment[] segments = config.QuoteReply && !string.IsNullOrEmpty(message.MessageId)
                 ? [new QuoteSegment(message.MessageId), image]
                 : [image];
             var sent = await messageSender.SendSegmentsAsync(message, segments).ConfigureAwait(false);
-            if (sent.IsSuccess) return true;
-            BotLog.Warning($"MyParser {status.ProviderName} status card rejected; falling back to text.");
+            LogReceipt(sent, status, stage);
+            return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            BotLog.Warning($"MyParser {status.ProviderName} status card unavailable ({ex.GetType().Name}); falling back to text.");
+            ParseTaskLog.Warning($"提示卡片未能发送，改发文字: provider={status.ProviderName}, stage={stage}, {FailureLogDetails.Describe(ex, includeStack: true)}");
+            return false;
         }
-        return false;
+    }
+
+    private static void LogReceipt(SentMessage sent, ProviderStatus status, string stage)
+    {
+        DeliveryResponseException.EnsureAccepted(sent, stage);
+        if (string.IsNullOrWhiteSpace(sent.MessageId))
+        {
+            var reason = ParseTaskLog.Reason("delivery_unconfirmed", "适配器未返回消息 ID，无法确认提示是否送达");
+            ParseTaskLog.Warning($"提示送达未确认: provider={status.ProviderName}, stage={stage}, {reason}");
+            return;
+        }
+        ParseTaskLog.Info($"操作提示已发送: provider={status.ProviderName}, stage={stage}, title={status.Title}");
     }
 }

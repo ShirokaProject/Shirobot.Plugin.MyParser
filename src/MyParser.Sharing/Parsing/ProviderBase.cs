@@ -1,6 +1,6 @@
+using System.Diagnostics;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
-using ShiroBot.SDK.Abstractions;
 
 namespace Shirobot.Plugin.MyParser.Parsing;
 
@@ -34,20 +34,27 @@ public abstract class ProviderMessageHandlerBase(ProviderMessageHandlerContext c
         CancellationToken cancellationToken = default,
         ParseRequestMode mode = ParseRequestMode.Full)
     {
-        BotLog.Info($"MyParser 开始解析：{ReactionPlatformName}, mode={mode}");
+        ParseTaskLog.Info($"开始解析: provider={PrimaryProvider.Id}, mode={mode}, stage=parse");
         await ReactAsync(message, "351", ReactionPlatformName).ConfigureAwait(false);
+        var timer = Stopwatch.StartNew();
+        var stage = "parse";
         try
         {
             var result = await NetworkRetry.ExecuteAsync(token => PrimaryProvider.ParseWithResultAsync(text, token),
-                Config.NetworkRetryCount, cancellationToken).ConfigureAwait(false);
+                Config.NetworkRetryCount, cancellationToken, "parse").ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             if (result.Media is not { } media)
             {
                 await ReactAsync(message, "9", ReactionPlatformName).ConfigureAwait(false);
-                await ReportFailureAsync(message, ProviderFailureKind.Parse, diagnosticContext: result.FailureReason).ConfigureAwait(false);
+                var reason = string.IsNullOrWhiteSpace(result.FailureReason) ? "no_media" : result.FailureReason;
+                await ReportFailureAsync(message, ProviderFailureKind.Parse,
+                    diagnosticContext: $"stage=parse, elapsed_ms={timer.ElapsedMilliseconds}, provider_detail={reason}").ConfigureAwait(false);
                 return;
             }
 
+            ParseTaskLog.Success($"作品解析成功: provider={media.ProviderId}, kind={media.Kind}, assets={media.Assets.Count}, elapsed_ms={timer.ElapsedMilliseconds}");
+            stage = "delivery";
+            timer.Restart();
             if (mode == ParseRequestMode.CommentsOnly)
                 await PresentCommentsOnlyAsync(message, media, cancellationToken).ConfigureAwait(false);
             else
@@ -60,7 +67,11 @@ public abstract class ProviderMessageHandlerBase(ProviderMessageHandlerContext c
         catch (Exception ex) when (silentProviderMismatch && ParseProviderRegistry.IsProviderMismatch(ex))
         {
             await RemoveReactionAsync(message, "351", ReactionPlatformName).ConfigureAwait(false);
-            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser 自动解析忽略不匹配链接: provider={PrimaryProvider.Id}, error={ex.Message}");
+            if (Config.LogParseSkipReasons || Config.DevelopmentMode)
+            {
+                var reason = ParseTaskLog.Reason("provider_mismatch", "链接与已识别的解析平台不匹配");
+                ParseTaskLog.Info($"跳过解析: stage={stage}, provider={PrimaryProvider.Id}, {reason}, elapsed_ms={timer.ElapsedMilliseconds}");
+            }
         }
         catch (Exception ex)
         {
@@ -73,7 +84,8 @@ public abstract class ProviderMessageHandlerBase(ProviderMessageHandlerContext c
                     : ex is InvalidOperationException
                         ? ProviderFailureKind.Parse
                         : ProviderFailureKind.Unexpected;
-            await ReportFailureAsync(message, failureKind, ex).ConfigureAwait(false);
+            await ReportFailureAsync(message, failureKind, ex,
+                $"stage={stage}, elapsed_ms={timer.ElapsedMilliseconds}").ConfigureAwait(false);
         }
     }
 

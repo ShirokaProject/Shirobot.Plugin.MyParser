@@ -34,8 +34,7 @@ internal sealed class VideoDelivery(ProviderMessageHandlerContext context, Media
                 audios.Select(ToMuxedStream).ToArray(),
                 CreateRequestFactory(videos[0]),
                 "media_id");
-            return await NetworkRetry.ExecuteAsync(token => delivery.HostServices.DownloadMuxedProviderVideoAsync(delivery.Config, request, token),
-                delivery.Config.NetworkRetryCount, cancellationToken).ConfigureAwait(false);
+            return await delivery.HostServices.DownloadMuxedProviderVideoAsync(delivery.Config, request, cancellationToken).ConfigureAwait(false);
         }
         else
         {
@@ -53,8 +52,7 @@ internal sealed class VideoDelivery(ProviderMessageHandlerContext context, Media
                 CreateRequestFactory(selected),
                 ProviderVideoValidationKind.Mp4,
                 "media_id");
-            return await NetworkRetry.ExecuteAsync(token => delivery.HostServices.DownloadProviderVideoAsync(delivery.Config, request, token),
-                delivery.Config.NetworkRetryCount, cancellationToken).ConfigureAwait(false);
+            return await delivery.HostServices.DownloadProviderVideoAsync(delivery.Config, request, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -83,14 +81,14 @@ internal sealed class VideoDelivery(ProviderMessageHandlerContext context, Media
             stage = MediaDeliveryStage.Send;
             cancellationToken.ThrowIfCancellationRequested();
             var sent = await delivery.HostServices.SendSegmentsAsync(message, [segment]).ConfigureAwait(false);
-            if (!sent.IsSuccess)
-                throw new InvalidOperationException("适配器报告视频发送失败。");
+            DeliveryResponseException.EnsureAccepted(sent, "video_message");
             if (string.IsNullOrWhiteSpace(sent.MessageId))
             {
                 stage = MediaDeliveryStage.Unconfirmed;
-                throw new InvalidOperationException("视频发送没有返回消息 ID。");
+                throw new DeliveryResponseException("video_message", "视频发送没有返回消息 ID，无法确认是否送达。", unconfirmed: true);
             }
 
+            ParseTaskLog.Success($"视频已发送: provider={media.ProviderId}, stage=send");
             if (delivery.Config.IsVideoFileUploadEnabled() && !delivery.Config.UploadVideoAsFileOnlyOnVideoSendFailure)
             {
                 stage = MediaDeliveryStage.Upload;
@@ -109,23 +107,17 @@ internal sealed class VideoDelivery(ProviderMessageHandlerContext context, Media
             {
                 throw;
             }
+            if (stage == MediaDeliveryStage.Send && NetworkRetry.IsTransient(ex))
+                stage = MediaDeliveryStage.Unconfirmed;
 
-            BotLog.Warning($"MyParser {media.ProviderName} 视频投递失败: media_id={media.MediaId}, error={ex.Message}");
             var fallbackUploadFailed = false;
-            if (stage != MediaDeliveryStage.Unconfirmed && delivery.Config.IsVideoFileUploadEnabled() && !string.IsNullOrWhiteSpace(localPath))
+            if (stage is MediaDeliveryStage.Prepare or MediaDeliveryStage.Send
+                && delivery.Config.IsVideoFileUploadEnabled() && !string.IsNullOrWhiteSpace(localPath))
             {
-                try
-                {
-                    var upload = await delivery.HostServices.UploadLocalVideoFileAsync(delivery.Config, message, localPath, media.ProviderName, media.MediaId).ConfigureAwait(false);
-                    await delivery.ReplyAsync(message, $"视频已解析，VideoSegment 发送失败，已回退上传文件：{upload}").ConfigureAwait(false);
-                    await delivery.ReactAsync(message, "426").ConfigureAwait(false);
+                ParseTaskLog.Warning($"视频投递失败，尝试文件上传: provider={media.ProviderId}, media_id={media.MediaId}, stage={stage}, {FailureLogDetails.Describe(ex)}");
+                if (await TryUploadFallbackAsync(message, media, localPath, "视频", acknowledge: true, cancellationToken).ConfigureAwait(false))
                     return true;
-                }
-                catch (Exception uploadException) when (uploadException is not OperationCanceledException)
-                {
-                    fallbackUploadFailed = true;
-                    BotLog.Warning($"MyParser {media.ProviderName} 视频文件回退上传失败: media_id={media.MediaId}, error={uploadException.Message}");
-                }
+                fallbackUploadFailed = true;
             }
 
             await delivery.ReportFailureAsync(message, ProviderFailureKind.MediaDelivery,
@@ -180,12 +172,11 @@ internal sealed class VideoDelivery(ProviderMessageHandlerContext context, Media
             stage = MediaDeliveryStage.Send;
             cancellationToken.ThrowIfCancellationRequested();
             var sent = await delivery.HostServices.SendSegmentsAsync(message, [video]).ConfigureAwait(false);
-            if (!sent.IsSuccess)
-                throw new InvalidOperationException("适配器报告直播回看片段发送失败。");
+            DeliveryResponseException.EnsureAccepted(sent, "live_replay_message");
             if (string.IsNullOrWhiteSpace(sent.MessageId))
             {
                 stage = MediaDeliveryStage.Unconfirmed;
-                throw new InvalidOperationException("直播回看片段发送没有返回消息 ID。");
+                throw new DeliveryResponseException("live_replay_message", "直播回看片段发送没有返回消息 ID，无法确认是否送达。", unconfirmed: true);
             }
             return true;
         }
@@ -196,21 +187,16 @@ internal sealed class VideoDelivery(ProviderMessageHandlerContext context, Media
         catch (Exception ex)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            BotLog.Warning($"MyParser {media.ProviderName} 直播回看片段投递失败: room_id={media.MediaId}, error={ex.Message}");
+            if (stage == MediaDeliveryStage.Send && NetworkRetry.IsTransient(ex))
+                stage = MediaDeliveryStage.Unconfirmed;
             var fallbackUploadFailed = false;
-            if (stage != MediaDeliveryStage.Unconfirmed && delivery.Config.IsVideoFileUploadEnabled() && !string.IsNullOrWhiteSpace(localPath))
+            if (stage is MediaDeliveryStage.Prepare or MediaDeliveryStage.Send
+                && delivery.Config.IsVideoFileUploadEnabled() && !string.IsNullOrWhiteSpace(localPath))
             {
-                try
-                {
-                    var upload = await delivery.HostServices.UploadLocalVideoFileAsync(delivery.Config, message, localPath, media.ProviderName, media.MediaId).ConfigureAwait(false);
-                    await delivery.ReplyAsync(message, $"直播回看片段已回退为文件上传：{upload}").ConfigureAwait(false);
+                ParseTaskLog.Warning($"直播片段投递失败，尝试文件上传: provider={media.ProviderId}, room_id={media.MediaId}, stage={stage}, {FailureLogDetails.Describe(ex)}");
+                if (await TryUploadFallbackAsync(message, media, localPath, "直播回看片段", acknowledge: false, cancellationToken).ConfigureAwait(false))
                     return true;
-                }
-                catch (Exception uploadException) when (uploadException is not OperationCanceledException)
-                {
-                    fallbackUploadFailed = true;
-                    BotLog.Warning($"MyParser {media.ProviderName} 直播回看片段文件上传失败: room_id={media.MediaId}, error={uploadException.Message}");
-                }
+                fallbackUploadFailed = true;
             }
 
             await delivery.ReportFailureAsync(message, ProviderFailureKind.MediaDelivery,
@@ -218,5 +204,34 @@ internal sealed class VideoDelivery(ProviderMessageHandlerContext context, Media
             await delivery.ReactAsync(message, "9").ConfigureAwait(false);
             return false;
         }
+    }
+
+    private async Task<bool> TryUploadFallbackAsync(MessageEvent message, ParsedMedia media, string localPath,
+        string mediaLabel, bool acknowledge, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await delivery.HostServices.UploadLocalVideoFileAsync(
+                delivery.Config, message, localPath, media.ProviderName, media.MediaId).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ParseTaskLog.Error($"{mediaLabel}回退上传失败: provider={media.ProviderId}, media_id={media.MediaId}, stage=upload, attempt=fallback, {FailureLogDetails.Describe(ex)}");
+            return false;
+        }
+
+        try
+        {
+            var notice = await delivery.ReplyAsync(message, $"{mediaLabel}已尝试改用文件上传，请查看会话中的文件。").ConfigureAwait(false);
+            DeliveryResponseException.EnsureAccepted(notice, "fallback_notice");
+            if (acknowledge) await delivery.ReactAsync(message, "426").ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ParseTaskLog.Warning($"文件上传结果提示发送失败: provider={media.ProviderId}, media_id={media.MediaId}, stage=notify, {FailureLogDetails.Describe(ex)}");
+        }
+        return true;
     }
 }

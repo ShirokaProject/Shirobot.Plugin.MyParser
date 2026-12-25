@@ -139,6 +139,10 @@ internal sealed class VoiceFallbackSender(IMessageContext? messages, IProviderHo
                 package.OnVoiceSent?.Invoke(sent.MessageId);
                 delivered++;
             }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && delivered == 0 && NetworkRetry.IsTransient(ex))
+            {
+                throw MediaDeliveryFailure.Unconfirmed(ex);
+            }
             // 已经发出一段时不再往下兜底，免得同一首歌又以文件形式发一遍。
             catch (Exception ex) when (delivered > 0 && ex is not OperationCanceledException)
             {

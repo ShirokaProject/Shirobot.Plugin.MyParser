@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using ShiroBot.Model.QQ;
 using ShiroBot.SDK.Models;
+using Shirobot.Plugin.MyParser.Services;
 
 namespace Shirobot.Plugin.MyParser;
 
@@ -20,11 +22,11 @@ internal sealed class ParseTaskManager
     private readonly HashSet<Task> _backgroundTasks = [];
     private bool _isStopping;
     private readonly Timer _expiryTimer;
+    private readonly PluginConfig _config;
 
-    public int MaxPendingTasks { get; set; } = 64;
-
-    public ParseTaskManager()
+    public ParseTaskManager(PluginConfig config)
     {
+        _config = config;
         _expiryTimer = new Timer(_ => PruneExpiredEntries(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
     }
 
@@ -102,8 +104,9 @@ internal sealed class ParseTaskManager
         return false;
     }
 
-    public Task QueueAsync(MessageEvent message, Func<CancellationToken, Task> action)
+    public Task QueueAsync(MessageEvent message, string trigger, Func<CancellationToken, Task> action)
     {
+        using var logScope = new ParseTaskLog(message.Platform, trigger);
         ParseTaskKey key = ParseTaskKey.From(message);
         ParseTaskState state;
         Task task;
@@ -111,9 +114,11 @@ internal sealed class ParseTaskManager
         {
             if (_isStopping) return Task.CompletedTask;
             if (_deletedMessages.ContainsKey(key) || _completedParses.ContainsKey(key)) return Task.CompletedTask;
-            if (_backgroundTasks.Count >= Math.Clamp(MaxPendingTasks, 1, 4096))
+            var limit = Math.Clamp(_config.MaxPendingParseTasks, 1, 4096);
+            if (_backgroundTasks.Count >= limit)
             {
-                BotLog.Warning("MyParser 待处理解析任务已达上限，跳过本条消息。");
+                var reason = ParseTaskLog.Reason("queue_full", $"待处理任务已满（{_backgroundTasks.Count}/{limit}）");
+                ParseTaskLog.Warning($"跳过解析: stage=queue, {reason}");
                 return Task.CompletedTask;
             }
             var cancellation = CancellationTokenSource.CreateLinkedTokenSource(MyParserRuntime.BackgroundCancellationToken);
@@ -126,6 +131,8 @@ internal sealed class ParseTaskManager
 
             if (IsResponseSuppressed(message))
             {
+                if (_config.LogParseSkipReasons || _config.DevelopmentMode)
+                    ParseTaskLog.Info($"跳过解析: stage=queue, {ParseTaskLog.Reason("muted", "当前处于禁言状态")}");
                 _parseTasks.TryRemove(key, out _);
                 cancellation.Cancel();
                 cancellation.Dispose();
@@ -139,8 +146,8 @@ internal sealed class ParseTaskManager
         _ = task.ContinueWith(completedTask =>
         {
             lock (_backgroundTasksLock) _backgroundTasks.Remove(completedTask);
-            if (completedTask.Exception is { } exception)
-                BotLog.Error($"MyParser 后台解析失败: {exception.GetBaseException().Message}");
+            if (completedTask.Exception?.InnerException is { } exception)
+                ParseTaskLog.Error($"后台解析失败: stage=task, {FailureLogDetails.Describe(exception, includeStack: true)}");
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         return Task.CompletedTask;
     }
@@ -226,6 +233,7 @@ internal sealed class ParseTaskManager
 
     private async Task ExecuteAsync(ParseTaskKey key, ParseTaskState state, Func<CancellationToken, Task> action)
     {
+        var timer = Stopwatch.StartNew();
         try
         {
             using var scope = state.Responses.Enter();
@@ -234,7 +242,7 @@ internal sealed class ParseTaskManager
         }
         catch (OperationCanceledException) when (state.Responses.Token.IsCancellationRequested)
         {
-            // Task cancellation is expected on deletion, mute, or plugin unload.
+            ParseTaskLog.Info($"解析任务已取消: elapsed_ms={timer.ElapsedMilliseconds}");
         }
         finally
         {

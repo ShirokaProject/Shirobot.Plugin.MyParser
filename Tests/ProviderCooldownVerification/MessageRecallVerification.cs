@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using ShiroBot.SDK.Abstractions;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser;
@@ -28,7 +29,47 @@ internal static class MessageRecallVerification
         await SharedDownload_OneWithdrawalKeepsOtherRequestAsync();
         await SharedDownload_LastWithdrawalStopsAndAllowsRetryAsync();
         await SharedDownload_CachesResultWithoutRetainingRequestAsync();
-        Console.WriteLine("Message recall verification passed: 13 scenarios covering the full video pipeline, parse/download cancellation, completed/late results, failed recalls, slow/failing callbacks, routing isolation, forwards and shared downloads.");
+        await ConcurrentParseTasks_KeepSeparateLogScopesAsync();
+        Console.WriteLine("Message recall and concurrent parse log scope verification passed.");
+    }
+
+    private static async Task ConcurrentParseTasks_KeepSeparateLogScopesAsync()
+    {
+        await using var env = new Environment();
+        var taskLog = typeof(PluginConfig).Assembly.GetType("Shirobot.Plugin.MyParser.ParseTaskLog", true)!;
+        void Log(string level, string message) => taskLog.GetMethod(level)!.Invoke(null, [message]);
+        var firstStarted = Signal();
+        var secondStarted = Signal();
+        var first = env.Queue(Message(platform: "qq"), async _ =>
+        {
+            Log("Info", "first-start");
+            firstStarted.SetResult();
+            await secondStarted.Task.WaitAsync(Timeout);
+            await Task.Run(() => Log("Success", "first-finish"));
+        });
+        var second = env.Queue(Message(platform: "telegram"), async _ =>
+        {
+            await firstStarted.Task.WaitAsync(Timeout);
+            Log("Info", "second-start");
+            secondStarted.SetResult();
+            Log("Warning", "second-finish");
+        });
+        await Task.WhenAll(first, second).WaitAsync(Timeout);
+
+        var entries = env.Logs.ToArray();
+        string Prefix(string level, string body) => entries.Single(entry =>
+            entry.Level == level && entry.Message.EndsWith(" | " + body, StringComparison.Ordinal)).Message.Split(" | ")[0];
+
+        var firstPrefix = Prefix("Info", "first-start");
+        var secondPrefix = Prefix("Info", "second-start");
+        Check(firstPrefix == Prefix("Success", "first-finish") && secondPrefix == Prefix("Warning", "second-finish"),
+            "Each background task must preserve its log context across awaits and nested work.");
+        Check(firstPrefix.Contains(" platform=qq trigger=test") && secondPrefix.Contains(" platform=telegram trigger=test"),
+            "The plugin logger must receive the platform and trigger for both tasks.");
+        var firstId = firstPrefix.Split(' ')[0];
+        var secondId = secondPrefix.Split(' ')[0];
+        Check(firstId.StartsWith("task=") && secondId.StartsWith("task=") && firstId != secondId,
+            "Concurrent tasks must use distinct task IDs.");
     }
 
     private static async Task DeleteDuringParse_CancelsBeforeSendingAsync()
@@ -379,12 +420,14 @@ internal static class MessageRecallVerification
     private sealed class Environment : IAsyncDisposable
     {
         private readonly object _manager;
+        private readonly IConsoleLogger _logger;
         private readonly Type _managerType = Plugin.GetType("Shirobot.Plugin.MyParser.ParseTaskManager", true)!;
         private readonly object _sender;
         private readonly Type _senderType = Plugin.GetType("Shirobot.Plugin.MyParser.Services.ProviderMessageSender", true)!;
         private int _sentCount;
         public ConcurrentQueue<IReadOnlyList<MessageSegment>> Sends { get; } = new();
         public ConcurrentQueue<MessageReference> Deleted { get; } = new();
+        public ConcurrentQueue<(string Level, string Message)> Logs { get; } = new();
         public Func<MessageReference, Task>? OnDelete { get; set; }
         public Func<MessageEvent?, IReadOnlyList<MessageSegment>, CancellationToken, string, Task<SentMessage>>? OnSend { get; set; }
         public IMessageContext Messages { get; }
@@ -392,7 +435,12 @@ internal static class MessageRecallVerification
         public Environment()
         {
             Runtime.GetMethod("ResetForLoad")!.Invoke(null, null);
-            _manager = Activator.CreateInstance(_managerType)!;
+            _logger = RecallTestProxy.Create<IConsoleLogger>((method, args) =>
+            {
+                if (args is [string text]) Logs.Enqueue((method.Name, text));
+                return method.Name == "get_IsEnabled" ? true : null;
+            });
+            _manager = Activator.CreateInstance(_managerType, [new PluginConfig()])!;
             Messages = RecallTestProxy.Create<IMessageContext>((method, args) =>
             {
                 if (method.Name == "DeleteMessageAsync")
@@ -427,6 +475,7 @@ internal static class MessageRecallVerification
 
         public Task Queue(MessageEvent source, Func<CancellationToken, Task> action)
         {
+            using var scope = BotLog.BeginScope(_logger);
             var outcome = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             Func<CancellationToken, Task> observed = async token =>
             {
@@ -434,7 +483,7 @@ internal static class MessageRecallVerification
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { outcome.TrySetResult(); throw; }
                 catch (Exception ex) { outcome.TrySetException(ex); throw; }
             };
-            ((Task)_managerType.GetMethod("QueueAsync")!.Invoke(_manager, [source, observed])!).GetAwaiter().GetResult();
+            ((Task)_managerType.GetMethod("QueueAsync")!.Invoke(_manager, [source, "test", observed])!).GetAwaiter().GetResult();
             var gate = (Lock)_managerType.GetField("_backgroundTasksLock", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(_manager)!;
             lock (gate)
             {

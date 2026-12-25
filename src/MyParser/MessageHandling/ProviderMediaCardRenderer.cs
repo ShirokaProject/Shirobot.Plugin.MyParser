@@ -1,7 +1,7 @@
 using Avalonia.Media.Imaging;
 using ShiroBot.AvaloniaSdk;
-using ShiroBot.SDK.Abstractions;
 using Shirobot.Plugin.MyParser.Parsing;
+using Shirobot.Plugin.MyParser.Services;
 using Shirobot.Plugin.MyParser.Views;
 
 namespace Shirobot.Plugin.MyParser.MessageHandling;
@@ -34,7 +34,7 @@ internal sealed class ProviderMediaCardRenderer(IProviderHostServices hostServic
         }
         catch (Exception ex)
         {
-            BotLog.Warning($"MyParser 统一媒体卡片渲染失败: provider={media.ProviderId}, media_id={media.MediaId}, error={ex.Message}");
+            ParseTaskLog.Warning($"通用媒体卡片渲染失败: provider={media.ProviderId}, media_id={media.MediaId}, stage=render_card, {FailureLogDetails.Describe(ex)}");
             return fallbackUri;
         }
         finally
