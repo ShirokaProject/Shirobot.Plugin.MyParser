@@ -55,18 +55,23 @@ internal sealed partial class MessageParseCoordinator(
     {
         if (IsOwnMessage(message)) return Task.CompletedTask;
         if (TryGetExplicitCommand(message, out var command))
+        {
+            message.MarkHandled();
             return QueueWithFailureNoticeAsync(message, "command", cancellationToken => HandleExplicitCommandAsync(message, command, cancellationToken));
+        }
 
         if (catalog.TryBuildReplyParseText(message, out var replyParseText))
         {
             var replyProvider = catalog.Registry.FindProvider(replyParseText, isAutoParse: false, out _);
             if (!catalog.IsAutoParseEnabled(replyProvider)) return Task.CompletedTask;
+            message.MarkHandled();
             return QueueParse(message, replyParseText, silentProviderMismatch: true, isAutoParse: false);
         }
 
         var normalizedText = catalog.GetStrictAutoParseText(message);
         if (!string.IsNullOrWhiteSpace(normalizedText))
         {
+            message.MarkHandled();
             return QueueParse(message, normalizedText, silentProviderMismatch: true, isAutoParse: true);
         }
 
@@ -74,15 +79,22 @@ internal sealed partial class MessageParseCoordinator(
             && !catalog.HasIncomingProviderNormalizer(incomingProvider.Id)
             && !string.IsNullOrWhiteSpace(incomingParseText))
         {
+            message.MarkHandled();
             return QueueParse(message, incomingParseText, silentProviderMismatch: true, isAutoParse: true);
         }
 
         var plainText = GetPlainText(message);
         if (ShareLinkDomains.ExtractSupportedLink(plainText) is { } supportedLink && !ContainsHttpUrl(plainText))
+        {
+            message.MarkHandled();
             return QueueParse(message, supportedLink, silentProviderMismatch: true, isAutoParse: true);
-        return ContainsHttpUrl(plainText)
-            ? QueueParse(message, plainText, silentProviderMismatch: true, isAutoParse: true)
-            : Task.CompletedTask;
+        }
+
+        if (!ContainsHttpUrl(plainText)) return Task.CompletedTask;
+        if (catalog.Registry.FindProvider(plainText, isAutoParse: true, out _) is { } urlProvider
+            && catalog.IsAutoParseEnabled(urlProvider))
+            message.MarkHandled();
+        return QueueParse(message, plainText, silentProviderMismatch: true, isAutoParse: true);
     }
 
     private static bool IsOwnMessage(MessageEvent message) =>
@@ -200,6 +212,7 @@ internal sealed partial class MessageParseCoordinator(
 
     public async Task HandleProviderCommandAsync(MessageEvent message, ProviderCommandDescriptor descriptor)
     {
+        message.MarkHandled();
         await descriptor.HandleAsync(message).ConfigureAwait(false);
     }
 
