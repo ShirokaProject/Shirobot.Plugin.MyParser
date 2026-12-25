@@ -190,14 +190,8 @@ public sealed class PluginConfig
     [ConfigField("签名接口鉴权参数值。", Label = "【网易云音乐】音卡签名鉴权值")]
     public string MusicCardSignAuthValue { get; set; } = string.Empty;
 
-    [ConfigField("自定义签名平台 appid（正整数）。留空默认使用网易云音乐（100495085）。", Label = "【网易云音乐】音卡自定义 AppId", Placeholder = "100495085")]
-    public string MusicCardSignAppId { get; set; } = string.Empty;
-
-    [ConfigField("自定义签名平台 appname。留空默认使用网易云音乐（com.netease.cloudmusic）。", Label = "【网易云音乐】音卡自定义 AppName", Placeholder = "com.netease.cloudmusic")]
-    public string MusicCardSignAppName { get; set; } = string.Empty;
-
-    [ConfigField("自定义签名平台 appsign。留空默认使用网易云音乐签名。", Label = "【网易云音乐】音卡自定义 AppSign", Placeholder = "da6b069da1e2982db3e386233f68d76d")]
-    public string MusicCardSignAppSign { get; set; } = string.Empty;
+    [ConfigField("可选，格式为 appid/appname/appsign。留空默认使用网易云音乐（100495085/com.netease.cloudmusic/da6b069da1e2982db3e386233f68d76d）。", Label = "【网易云音乐】音卡自定义平台", Placeholder = "100495085/com.netease.cloudmusic/da6b069da1e2982db3e386233f68d76d")]
+    public string MusicCardSignPlatform { get; set; } = string.Empty;
 
     // 微信视频号
     [ConfigField("解析和媒体下载使用通用设置中的 HTTP 代理。关闭或未填写地址时使用系统网络设置。", Label = "【微信视频号】使用代理")]

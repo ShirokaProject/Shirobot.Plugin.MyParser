@@ -20,7 +20,7 @@
 }
 ```
 
-`_platform` 中的 `appid`、`appname`、`appsign` 可分别通过「【网易云音乐】音卡自定义 AppId」（`music_card_sign_app_id`，正整数）、「【网易云音乐】音卡自定义 AppName」（`music_card_sign_app_name`）、「【网易云音乐】音卡自定义 AppSign」（`music_card_sign_app_sign`）覆盖；留空时默认使用网易云音乐参数（`100495085`、`com.netease.cloudmusic`、`da6b069da1e2982db3e386233f68d76d`）。
+`_platform` 可通过「【网易云音乐】音卡自定义平台」（`music_card_sign_platform`）按 `appid/appname/appsign` 格式自定义；留空时默认使用网易云音乐参数（`100495085/com.netease.cloudmusic/da6b069da1e2982db3e386233f68d76d`）。
 
 `url` 是歌曲分享页，`audio` 是当前音频资源的播放直链，`image` 取歌曲详情的专辑封面 `al.picUrl`，缺失时传空字符串。音卡使用远程链接，插件不会将本地文件、网易云 Cookie 或下载请求头发给签名服务。请仅分享有权分发的音频。直链过期或受访问限制时，QQ 可能无法播放。
 

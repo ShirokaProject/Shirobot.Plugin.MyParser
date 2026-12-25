@@ -21,23 +21,22 @@ internal static class QqMusicCardSender
 
     internal static (long AppId, string AppName, string AppSign) ResolvePlatform(PluginConfig config)
     {
-        var rawAppId = config.MusicCardSignAppId?.Trim();
-        long appId;
-        if (string.IsNullOrEmpty(rawAppId))
-        {
-            appId = DefaultNetEaseAppId;
-        }
-        else if (!long.TryParse(rawAppId, NumberStyles.None, CultureInfo.InvariantCulture, out appId) || appId <= 0)
-        {
-            throw new InvalidOperationException("音乐卡片自定义 appid 必须是正整数。");
-        }
+        var raw = config.MusicCardSignPlatform?.Trim();
+        if (string.IsNullOrEmpty(raw))
+            return (DefaultNetEaseAppId, DefaultNetEaseAppName, DefaultNetEaseAppSign);
 
-        var appName = string.IsNullOrWhiteSpace(config.MusicCardSignAppName)
-            ? DefaultNetEaseAppName
-            : config.MusicCardSignAppName.Trim();
-        var appSign = string.IsNullOrWhiteSpace(config.MusicCardSignAppSign)
-            ? DefaultNetEaseAppSign
-            : config.MusicCardSignAppSign.Trim();
+        var parts = raw.Split('/');
+        if (parts.Length != 3)
+            throw new InvalidOperationException("音乐卡片自定义平台格式必须为 appid/appname/appsign。");
+
+        var rawAppId = parts[0].Trim();
+        var appName = parts[1].Trim();
+        var appSign = parts[2].Trim();
+        if (!long.TryParse(rawAppId, NumberStyles.None, CultureInfo.InvariantCulture, out var appId) || appId <= 0)
+            throw new InvalidOperationException("音乐卡片自定义平台中的 appid 必须是正整数。");
+        if (appName.Length == 0 || appSign.Length == 0)
+            throw new InvalidOperationException("音乐卡片自定义平台中的 appname 和 appsign 不能为空。");
+
         return (appId, appName, appSign);
     }
 

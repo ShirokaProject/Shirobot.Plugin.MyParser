@@ -75,21 +75,19 @@ var defaultPlatform = ((long AppId, string AppName, string AppSign))resolvePlatf
 Check(defaultPlatform == (100495085L, "com.netease.cloudmusic", "da6b069da1e2982db3e386233f68d76d"), "Default music card platform mismatch.");
 var customPlatform = ((long AppId, string AppName, string AppSign))resolvePlatform.Invoke(null, [new PluginConfig
 {
-    MusicCardSignAppId = " 1101079856 ",
-    MusicCardSignAppName = " com.tencent.qqmusic ",
-    MusicCardSignAppSign = " custom-sign ",
+    MusicCardSignPlatform = " 1101079856 / com.tencent.qqmusic / custom-sign ",
 }])!;
 Check(customPlatform == (1101079856L, "com.tencent.qqmusic", "custom-sign"), "Custom music card platform mismatch.");
-foreach (var invalidAppId in new[] { "abc", "0", "-5" })
+foreach (var invalidPlatform in new[] { "100495085/only-two", "1/a/b/c", "abc/app/sign", "0/app/sign", "-5/app/sign", "100495085//sign", "100495085/app/" })
 {
     try
     {
-        resolvePlatform.Invoke(null, [new PluginConfig { MusicCardSignAppId = invalidAppId }]);
-        throw new Exception($"Invalid appid '{invalidAppId}' was accepted.");
+        resolvePlatform.Invoke(null, [new PluginConfig { MusicCardSignPlatform = invalidPlatform }]);
+        throw new Exception($"Invalid platform '{invalidPlatform}' was accepted.");
     }
     catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException) { }
 }
-Console.WriteLine("PASS: QQ music card platform defaults, custom overrides, and appid validation.");
+Console.WriteLine("PASS: QQ music card platform defaults, appid/appname/appsign parsing, and validation.");
 
 async Task<string> Send(MessageEvent message, CancellationToken token)
 {
