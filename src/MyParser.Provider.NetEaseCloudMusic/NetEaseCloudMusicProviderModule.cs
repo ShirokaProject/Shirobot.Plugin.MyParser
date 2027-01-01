@@ -141,11 +141,13 @@ public sealed class NetEaseCloudMusicProviderModule : MyParserProviderModuleBase
         IReadOnlyList<NetEaseSearchSong> songs;
         try
         {
+            using var parsing = ParseTaskLog.BeginStage(ParseTaskStage.Parsing);
             songs = await provider.Parser.SearchAsync(keyword, 10).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
-            BotLog.Warning($"网易云音乐搜索失败：{exception.Message}");
+            ParseTaskLog.Fail($"provider=neteasecloudmusic, error={exception.GetType().Name}");
+            ParseTaskLog.Warning($"网易云音乐搜索失败：{exception.Message}");
             await ReplyWithSearchCardAsync(context, message, NetEaseSearchCardViewModel.ForNotice("暂时无法搜索歌曲，请稍后重试。"));
             return;
         }

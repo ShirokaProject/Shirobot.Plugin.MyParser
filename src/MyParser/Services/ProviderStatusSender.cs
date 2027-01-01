@@ -10,8 +10,10 @@ internal sealed record ProviderStatus(
     ProviderStatusStyle Style = ProviderStatusStyle.Generic,
     bool Unavailable = false, bool LoginRequired = false)
 {
+    public string? DiagnosticId { get; init; }
+    public string DisplayHint => DiagnosticId is null ? Hint : $"{Hint}\n排查编号：{DiagnosticId}".TrimStart();
     public string Summary => $"{Title}：{Description}";
-    public string Text => $"{Summary} {Hint}".TrimEnd();
+    public string Text => $"{Summary} {DisplayHint}".TrimEnd();
 }
 
 internal sealed class ProviderStatusSender(ProviderMessageSender messageSender, ProviderHostServices hostServices)
@@ -28,12 +30,14 @@ internal sealed class ProviderStatusSender(ProviderMessageSender messageSender, 
 
         try
         {
-            var sent = await messageSender.ReplyTextAsync(config, message, status.Text).ConfigureAwait(false);
+            var sent = IsPublicFailure(message, status)
+                ? await messageSender.SendSegmentsAsync(message, [new TextSegment(status.Text)]).ConfigureAwait(false)
+                : await messageSender.ReplyTextAsync(config, message, status.Text).ConfigureAwait(false);
             LogReceipt(sent, status, "status_text");
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            ParseTaskLog.Error($"文字提示发送失败: provider={status.ProviderName}, stage=status_text, {FailureLogDetails.Describe(ex, includeStack: true)}");
+            ParseTaskLog.Error($"文字提示发送失败: diagnostic_id={status.DiagnosticId}, provider={status.ProviderName}, stage=status_text, {FailureLogDetails.Describe(ex, includeStack: true)}");
         }
     }
 
@@ -48,7 +52,7 @@ internal sealed class ProviderStatusSender(ProviderMessageSender messageSender, 
             using var illustration = ProviderFailureCard.LoadIllustration(
                 isDouyin, status.Unavailable, status.LoginRequired, isGeneric);
             var model = new ProviderFailureCardViewModel(illustration, isDouyin, status.Category,
-                status.Title, status.Description, status.Hint, isGeneric ? status.ProviderName : null);
+                status.Title, status.Description, status.DisplayHint, isGeneric ? status.ProviderName : null);
             var providerId = status.Style switch
             {
                 ProviderStatusStyle.Bilibili => "bilibili",
@@ -59,7 +63,7 @@ internal sealed class ProviderStatusSender(ProviderMessageSender messageSender, 
                 .ConfigureAwait(false);
             stage = "status_card_send";
             var image = new ImageSegment(uri) { Summary = status.Summary };
-            MessageSegment[] segments = config.QuoteReply && !string.IsNullOrEmpty(message.MessageId)
+            MessageSegment[] segments = config.QuoteReply && !IsPublicFailure(message, status) && !string.IsNullOrEmpty(message.MessageId)
                 ? [new QuoteSegment(message.MessageId), image]
                 : [image];
             var sent = await messageSender.SendSegmentsAsync(message, segments).ConfigureAwait(false);
@@ -68,10 +72,13 @@ internal sealed class ProviderStatusSender(ProviderMessageSender messageSender, 
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            ParseTaskLog.Warning($"提示卡片未能发送，改发文字: provider={status.ProviderName}, stage={stage}, {FailureLogDetails.Describe(ex, includeStack: true)}");
+            ParseTaskLog.Warning($"提示卡片未能发送，改发文字: diagnostic_id={status.DiagnosticId}, provider={status.ProviderName}, stage={stage}, {FailureLogDetails.Describe(ex, includeStack: true)}");
             return false;
         }
     }
+
+    private static bool IsPublicFailure(MessageEvent message, ProviderStatus status) =>
+        status.DiagnosticId is not null && message.Channel.Type is ChannelType.Group or ChannelType.Thread;
 
     private static void LogReceipt(SentMessage sent, ProviderStatus status, string stage)
     {
@@ -79,9 +86,9 @@ internal sealed class ProviderStatusSender(ProviderMessageSender messageSender, 
         if (string.IsNullOrWhiteSpace(sent.MessageId))
         {
             var reason = ParseTaskLog.Reason("delivery_unconfirmed", "适配器未返回消息 ID，无法确认提示是否送达");
-            ParseTaskLog.Warning($"提示送达未确认: provider={status.ProviderName}, stage={stage}, {reason}");
+            ParseTaskLog.Warning($"提示送达未确认: diagnostic_id={status.DiagnosticId}, provider={status.ProviderName}, stage={stage}, {reason}");
             return;
         }
-        ParseTaskLog.Info($"操作提示已发送: provider={status.ProviderName}, stage={stage}, title={status.Title}");
+        ParseTaskLog.Info($"操作提示已发送: diagnostic_id={status.DiagnosticId}, provider={status.ProviderName}, stage={stage}, title={status.Title}");
     }
 }

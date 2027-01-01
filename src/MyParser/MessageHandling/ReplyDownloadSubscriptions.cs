@@ -12,6 +12,7 @@ internal sealed class ReplyDownloadSubscriptions : IDisposable
     private readonly Lock _gate = new();
     private readonly Queue<(DateTimeOffset ExpiresAt, IReplySubscription Subscription)> _entries = new();
     private bool _disposed;
+    internal ParseTaskManager? TaskManager { get; set; }
 
     public void Register(IMessageContext messages, MessageEvent source, string messageId,
         TimeSpan lifetime, Func<MessageEvent, Task> upload, Func<string, bool>? matches = null)
@@ -42,23 +43,33 @@ internal sealed class ReplyDownloadSubscriptions : IDisposable
                     BotLog.Info($"MyParser 收到引用回复但会话不一致: target={messageId}, reply_instance={reply.InstanceId}, source_instance={source.InstanceId}, reply_channel={reply.Channel.Type}:{reply.Channel.Id}, source_channel={source.Channel.Type}:{source.Channel.Id}");
                     return;
                 }
-                lock (_gate)
+                if (TaskManager is { } manager)
+                    await manager.QueueAsync(reply, ParseTaskTrigger.ContentReply, RunReplyAsync).ConfigureAwait(false);
+                else
+                    await RunReplyAsync(CancellationToken.None).ConfigureAwait(false);
+
+                async Task RunReplyAsync(CancellationToken token)
                 {
-                    if (_disposed || DateTimeOffset.UtcNow >= expiresAt)
+                    token.ThrowIfCancellationRequested();
+                    lock (_gate)
                     {
-                        BotLog.Info($"MyParser 回复监听已过期或释放: target={messageId}");
+                        if (_disposed || DateTimeOffset.UtcNow >= expiresAt)
+                        {
+                            ParseTaskLog.Skip("回复监听已过期或释放");
+                            return;
+                        }
+                    }
+                    if (Interlocked.Exchange(ref inFlight, 1) != 0)
+                    {
+                        ParseTaskLog.Skip("该卡片已有正在处理的回复");
                         return;
                     }
-                }
-                if (Interlocked.Exchange(ref inFlight, 1) != 0) return;
-                try
-                {
-                    BotLog.Info($"MyParser 触发回复交互: target={messageId}, reply_id={reply.MessageId}, user={reply.Sender.Id}, text={plainText.Trim()}");
-                    await upload(reply).ConfigureAwait(false);
-                }
-                finally
-                {
-                    Volatile.Write(ref inFlight, 0);
+                    try
+                    {
+                        ParseTaskLog.Stage(ParseTaskStage.Preparing, $"触发回复交互, target={messageId}, reply_id={reply.MessageId}");
+                        await upload(reply).ConfigureAwait(false);
+                    }
+                    finally { Volatile.Write(ref inFlight, 0); }
                 }
             }, disposeOnReply: false);
             _entries.Enqueue((expiresAt, subscription));
@@ -70,6 +81,21 @@ internal sealed class ReplyDownloadSubscriptions : IDisposable
     {
         var value = text.Trim();
         return value.Equals("mp3", StringComparison.OrdinalIgnoreCase) || value.Equals("dl", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>解析 "3"、"#3" 或多个编号 "1 3、5"。</summary>
+    public static IReadOnlyList<int> ParseImageNumbers(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return [];
+        var tokens = text.Trim().Split([' ', '\t', ',', '，', '、', '/'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length == 0 || tokens.Length > 10) return [];
+        var numbers = new List<int>(tokens.Length);
+        foreach (var raw in tokens)
+        {
+            if (!int.TryParse(raw.TrimStart('#', '＃'), out var number) || number <= 0) return [];
+            if (!numbers.Contains(number)) numbers.Add(number);
+        }
+        return numbers;
     }
 
     public void Dispose()

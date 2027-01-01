@@ -2,13 +2,14 @@ using Shirobot.Plugin.MyParser.Parsing;
 
 namespace Shirobot.Plugin.MyParser.Downloading;
 
-internal sealed class Downloader(DownloadProgressLogger progressLogger, PluginConfig config)
+internal sealed class Downloader(PluginConfig config)
 {
     private readonly DownloadProbeService _probeService = new();
-    private readonly LightDlDownloadService _downloadService = new(progressLogger);
+    private readonly LightDlDownloadService _downloadService = new();
 
     public async Task<long> DownloadAsync(HttpRangeDownloadRequest request, CancellationToken cancellationToken = default)
     {
+        using var download = ParseTaskLog.BeginStage(ParseTaskStage.Downloading);
         var retries = Math.Clamp(config.MediaDownloadRetryCount, 0, 3);
         var probe = await ProbeAsync(request, retries, cancellationToken).ConfigureAwait(false);
         if (request.MaxBytes != long.MaxValue && probe.ContentLength is > 0 && probe.ContentLength > request.MaxBytes)
@@ -16,9 +17,6 @@ internal sealed class Downloader(DownloadProgressLogger progressLogger, PluginCo
 
         return await _downloadService.DownloadAsync(request, probe, retries, cancellationToken).ConfigureAwait(false);
     }
-
-    public Task<long> DownloadStreamAsync(HttpRangeDownloadRequest request, CancellationToken cancellationToken = default) =>
-        DownloadAsync(request, cancellationToken);
 
     public Task<(long? ContentLength, bool AcceptRanges)> ProbeAsync(
         HttpRangeDownloadRequest request,

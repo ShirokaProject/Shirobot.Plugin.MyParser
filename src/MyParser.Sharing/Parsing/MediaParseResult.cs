@@ -9,6 +9,7 @@ public enum ParsedMediaKind
     Live,
     Collection,
     Other,
+    Dynamic,
 }
 
 public enum MediaAssetKind
@@ -70,6 +71,7 @@ public sealed record ParsedMedia
     public string? Title { get; init; }
     public string? AuthorName { get; init; }
     public string? AuthorId { get; init; }
+    public DateTimeOffset? PublishedAt { get; init; }
     public string? CoverUrl { get; init; }
     public string? MusicUrl { get; init; }
     public string? Description { get; init; }

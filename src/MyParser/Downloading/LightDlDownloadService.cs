@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using LightDl;
 using Shirobot.Plugin.MyParser.Utility;
@@ -7,7 +6,7 @@ using Shirobot.Plugin.MyParser.Services;
 
 namespace Shirobot.Plugin.MyParser.Downloading;
 
-internal sealed class LightDlDownloadService(DownloadProgressLogger progressLogger)
+internal sealed class LightDlDownloadService
 {
     public async Task<long> DownloadAsync(
         HttpRangeDownloadRequest request,
@@ -44,16 +43,15 @@ internal sealed class LightDlDownloadService(DownloadProgressLogger progressLogg
                 $"媒体下载遇到故障，准备重试: stage=media_download, media_id={request.MediaId}, retry={retry.Attempt}/{resumableRetries}, range={retry.Start}-{retry.End}, delay_ms={retry.Delay.TotalMilliseconds:F0}, {FailureLogDetails.Describe(retry.Error)}"),
             DetectChallengePages = true,
             FileConflictPolicy = LightDownloadFileConflictPolicy.Overwrite,
-            ProgressIntervalMs = Math.Clamp(progressLogger.IntervalMilliseconds, 100, 30_000),
+            ProgressIntervalMs = 500,
             UserAgent = headers.TryGetValue("User-Agent", out var userAgent) ? userAgent : "Shirobot.Plugin.MyParser",
             HttpMessageHandlerFactory = () => new DownloadSizeLimitHandler(
                 HttpProxySettings.CreateHandler(request.HttpProxy, DecompressionMethods.None, allowAutoRedirect: false), responseLimit),
         };
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(request.Path)) ?? AppContext.BaseDirectory);
-        progressLogger.LogStart(request.MediaId, request.Path, probe.ContentLength, "LightDl");
-        var stopwatch = Stopwatch.StartNew();
-        long nextLogAtTicks = 0;
+        using var transfer = ParseTaskLog.BeginTransfer(ParseTaskStage.Downloading,
+            $"media_id={request.MediaId}, file={Path.GetFileName(request.Path)}", probe.ContentLength);
         long reportedTooLargeSize = -1;
         var exceededUnknownLengthLimit = 0;
         using var limitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -66,10 +64,7 @@ internal sealed class LightDlDownloadService(DownloadProgressLogger progressLogg
                 return;
             }
 
-            progressLogger.LogProgressThreadSafe(
-                "LightDl", request.MediaId, value.DownloadedBytes,
-                value.TotalBytes > 0 ? value.TotalBytes : null,
-                stopwatch.Elapsed, ref nextLogAtTicks);
+            transfer.Report(value.DownloadedBytes, value.TotalBytes > 0 ? value.TotalBytes : null);
         });
 
         try
@@ -93,7 +88,7 @@ internal sealed class LightDlDownloadService(DownloadProgressLogger progressLogg
             }
 
             File.Move(result.FilePath, request.Path, overwrite: true);
-            progressLogger.LogComplete(request.MediaId, result.FilePath, result.Size, stopwatch.Elapsed);
+            transfer.Complete(result.Size);
             return result.Size;
         }
         catch (DownloadSizeLimitExceededException)

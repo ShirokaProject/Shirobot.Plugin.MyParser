@@ -25,9 +25,9 @@ internal static partial class HeyboxPostReader
             AddMedia(blocks, videos, HeyboxArticleBlockType.Video, Text(link, "video_url"));
             if (videos.Count == 0) throw new HeyboxParseException("小黑盒帖子缺少视频地址。");
         }
-        else
+        else if (link.TryGetProperty("text", out var body))
         {
-            ReadBody(Text(link, "text"), blocks, images, videos, livePhotos);
+            ReadBody(body, blocks, images, videos, livePhotos);
         }
         var plainText = string.Join("\n\n", blocks.Where(block => block.Type == HeyboxArticleBlockType.Text)
             .Select(block => block.Text));
@@ -72,18 +72,29 @@ internal static partial class HeyboxPostReader
         };
     }
 
-    private static void ReadBody(string? body, List<HeyboxArticleBlock> blocks, List<string> images, List<string> videos,
+    private static void ReadBody(JsonElement body, List<HeyboxArticleBlock> blocks, List<string> images, List<string> videos,
         Dictionary<int, string> livePhotos)
     {
-        if (string.IsNullOrWhiteSpace(body)) return;
-        if (!body.TrimStart().StartsWith('['))
+        if (body.ValueKind == JsonValueKind.Array)
         {
-            ReadHtml(body, blocks, images, videos);
+            ReadBodyItems(body, blocks, images, videos, livePhotos);
             return;
         }
+        if (body.ValueKind != JsonValueKind.String || body.GetString() is not { Length: > 0 } text)
+            return;
+        if (!text.TrimStart().StartsWith('['))
+        {
+            ReadHtml(text, blocks, images, videos);
+            return;
+        }
+        using var document = JsonDocument.Parse(text);
+        ReadBodyItems(document.RootElement, blocks, images, videos, livePhotos);
+    }
 
-        using var document = JsonDocument.Parse(body);
-        foreach (var item in document.RootElement.EnumerateArray())
+    private static void ReadBodyItems(JsonElement body, List<HeyboxArticleBlock> blocks, List<string> images, List<string> videos,
+        Dictionary<int, string> livePhotos)
+    {
+        foreach (var item in body.EnumerateArray())
         {
             switch (Text(item, "type"))
             {
@@ -95,12 +106,20 @@ internal static partial class HeyboxPostReader
                     break;
                 case "img":
                     if (MediaUrl(Text(item, "url")) is not { } image) break;
+                    var caption = Text(item, "desc");
                     var identity = ImageIdentity(OriginalImageUrl(image));
                     var index = images.FindIndex(existing => ImageIdentity(existing) == identity);
                     if (index < 0)
                     {
                         index = images.Count;
-                        AddMedia(blocks, images, HeyboxArticleBlockType.Image, image, Text(item, "desc"));
+                        AddMedia(blocks, images, HeyboxArticleBlockType.Image, image, caption);
+                    }
+                    else if (!string.IsNullOrWhiteSpace(caption))
+                    {
+                        var blockIndex = blocks.FindIndex(block => block.Type == HeyboxArticleBlockType.Image
+                            && ImageIdentity(block.Url) == identity);
+                        if (blockIndex >= 0 && string.IsNullOrWhiteSpace(blocks[blockIndex].Caption))
+                            blocks[blockIndex] = blocks[blockIndex] with { Caption = caption };
                     }
                     // 正文 HTML 和 img 可能指向同一张图，实况视频跟随去重后的图片位置。
                     if (MediaUrl(Text(item, "live_url")) is { } liveUrl)

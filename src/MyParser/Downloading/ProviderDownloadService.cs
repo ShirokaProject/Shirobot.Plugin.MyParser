@@ -18,8 +18,7 @@ internal sealed class ProviderDownloadService
     {
         return MyParserRuntime.GetOrAddVideoDownloadAsync(request.CacheKey, async downloadToken =>
         {
-            var candidates = request.CandidateUrls.Where(url => !string.IsNullOrWhiteSpace(url)).Distinct()
-                .Take(1 + Math.Clamp(config.MediaDownloadFallbackCount, 0, 5)).ToArray();
+            var candidates = LimitDownloadSources(config, request.CandidateUrls);
             if (candidates.Length == 0)
             {
                 throw new InvalidOperationException($"{request.PlatformDisplayName} 没有可下载的视频地址。");
@@ -405,42 +404,25 @@ internal sealed class ProviderDownloadService
         ProviderMuxedVideoDownloadRequest request,
         CancellationToken cancellationToken = default)
     {
-        var (video, audio, estimatedBytes) = await SelectMuxedDownloadStreamsAsync(config, request, cancellationToken);
+        (MuxedStreamProbe video, MuxedStreamProbe audio, long? estimatedBytes) selected;
+        using (ParseTaskLog.BeginStage(ParseTaskStage.Downloading))
+            selected = await SelectMuxedDownloadStreamsAsync(config, request, cancellationToken);
+        var (video, audio, estimatedBytes) = selected;
         if (estimatedBytes is not null)
         {
             global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser {request.PlatformDisplayName} 下载前大小预估: {request.IdentifierName}={request.MediaId}, video={FormatSize(video.EstimatedBytes)}, audio={FormatSize(audio.EstimatedBytes)}, total={FormatSize(estimatedBytes.Value)}, limit={config.MaxVideoDownloadMegabytes}MB");
         }
 
         var cacheKey = $"{request.CacheKeyPrefix}:v{video.Stream.QualityId}:{video.Stream.CodecName}:a{audio.Stream.StreamId}";
-        return await MyParserRuntime.GetOrAddVideoDownloadAsync(cacheKey, token => DownloadMuxedProviderVideoCoreAsync(config, request,
-            video.Stream with { Url = video.Url, BackupUrls = [] }, audio.Stream with { Url = audio.Url, BackupUrls = [] }, token), cancellationToken);
+        return await MyParserRuntime.GetOrAddVideoDownloadAsync(cacheKey,
+            token => DownloadMuxedProviderVideoCoreAsync(config, request, video, audio, token), cancellationToken);
     }
 
     public Task<long> DownloadAsync(
         PluginConfig config,
         HttpRangeDownloadRequest request,
-        bool logProgress,
-        int intervalSeconds,
-        string logPrefix,
-        string identifierName,
-        CancellationToken cancellationToken = default)
-    {
-        var downloader = new Downloader(new DownloadProgressLogger(logProgress, intervalSeconds, logPrefix, identifierName), config);
-        return downloader.DownloadAsync(request, cancellationToken);
-    }
-
-    public Task<(long? ContentLength, bool AcceptRanges)> ProbeDownloadAsync(
-        PluginConfig config,
-        HttpRangeDownloadRequest request,
-        bool logProgress,
-        int intervalSeconds,
-        string logPrefix,
-        string identifierName,
-        CancellationToken cancellationToken = default)
-    {
-        var downloader = new Downloader(new DownloadProgressLogger(logProgress, intervalSeconds, logPrefix, identifierName), config);
-        return downloader.ProbeAsync(request, cancellationToken);
-    }
+        CancellationToken cancellationToken = default) =>
+        new Downloader(config).DownloadAsync(request, cancellationToken);
 
     private async Task<(MuxedStreamProbe Video, MuxedStreamProbe Audio, long? EstimatedBytes)> SelectMuxedDownloadStreamsAsync(
         PluginConfig config,
@@ -543,8 +525,8 @@ internal sealed class ProviderDownloadService
             {
                 using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 probeCts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(config.RequestTimeoutSeconds, 5, 300)));
-                var downloadRequest = CreateMuxedRangeRequest(config, request, stream, url, string.Empty, label, maxBytes);
-                var probe = await ProbeDownloadAsync(config, downloadRequest, config.LogDownloadProgress, 2, "MyParser", request.IdentifierName, probeCts.Token);
+                var downloadRequest = CreateMuxedRangeRequest(config, request, url, string.Empty, label, maxBytes);
+                var probe = await new Downloader(config).ProbeAsync(downloadRequest, probeCts.Token);
                 return new MuxedStreamProbe(stream, url, probe.ContentLength);
             }
             catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
@@ -563,8 +545,8 @@ internal sealed class ProviderDownloadService
     private async Task<(string FileUri, string LocalPath)> DownloadMuxedProviderVideoCoreAsync(
         PluginConfig config,
         ProviderMuxedVideoDownloadRequest request,
-        ProviderMuxedMediaStream video,
-        ProviderMuxedMediaStream audio,
+        MuxedStreamProbe video,
+        MuxedStreamProbe audio,
         CancellationToken cancellationToken)
     {
         var dir = MyParserRuntime.CreateTempDirectory();
@@ -599,6 +581,8 @@ internal sealed class ProviderDownloadService
         }
 
         global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser {request.PlatformDisplayName} 音视频流并发下载完成，开始 SharpMP4 合并: {request.IdentifierName}={request.MediaId}");
+        ParseTaskLog.Stage(ParseTaskStage.Preparing, $"合并音视频, media_id={request.MediaId}");
+        using var preparation = ParseTaskLog.BeginStage(ParseTaskStage.Preparing);
         await MuxAsync(config, videoPath, audioPath, outputPath, cancellationToken);
         await ValidateMuxedVideoAsync(outputPath, cancellationToken);
 
@@ -608,25 +592,30 @@ internal sealed class ProviderDownloadService
     private async Task DownloadMuxedStreamAsync(
         PluginConfig config,
         ProviderMuxedVideoDownloadRequest request,
-        ProviderMuxedMediaStream stream,
+        MuxedStreamProbe stream,
         string path,
         string label,
         CancellationToken cancellationToken)
     {
-        var urls = stream.UrlCandidates.Where(i => !string.IsNullOrWhiteSpace(i)).Distinct().ToArray();
-        if (urls.Length == 0)
-        {
-            throw new InvalidOperationException($"{request.PlatformDisplayName} {label}没有可用下载地址。");
-        }
+        // Bilibili can list regular CDN and PCDN separately for the same representation.
+        // Keep quality selection intact and try those URLs only after this stream's own URLs.
+        var selected = stream.Stream;
+        var peers = selected.IsAudio ? request.AudioStreams : request.VideoStreams;
+        var alternatives = peers.Where(peer => peer.QualityId == selected.QualityId && peer.CodecName == selected.CodecName
+            && peer.Width == selected.Width && peer.Height == selected.Height && peer.Fps == selected.Fps)
+            .SelectMany(peer => peer.UrlCandidates);
+        var urls = LimitDownloadSources(config, selected.UrlCandidates.Prepend(stream.Url).Concat(alternatives));
 
         var maxBytes = GetMaxBytes(config);
         Exception? lastError = null;
         foreach (var url in urls)
         {
+            if (lastError is not null)
+                ParseTaskLog.Warning($"改用备用{label}下载源: media_id={request.MediaId}, {Services.FailureLogDetails.Describe(lastError)}");
             try
             {
-                var downloadRequest = CreateMuxedRangeRequest(config, request, stream, url, path, label, maxBytes);
-                var total = await DownloadAsync(config, downloadRequest, config.LogDownloadProgress, 2, "MyParser", request.IdentifierName, cancellationToken);
+                var downloadRequest = CreateMuxedRangeRequest(config, request, url, path, label, maxBytes);
+                var total = await DownloadAsync(config, downloadRequest, cancellationToken);
                 if (total <= 0)
                 {
                     throw new InvalidOperationException($"{request.PlatformDisplayName} {label}下载到空文件。");
@@ -652,10 +641,13 @@ internal sealed class ProviderDownloadService
         throw new InvalidOperationException($"{request.PlatformDisplayName} {label}下载失败：{lastError?.Message ?? "无可用地址"}", lastError);
     }
 
+    private static string[] LimitDownloadSources(PluginConfig config, IEnumerable<string> urls) =>
+        urls.Where(url => !string.IsNullOrWhiteSpace(url)).Distinct(StringComparer.Ordinal)
+            .Take(1 + Math.Clamp(config.MediaDownloadFallbackCount, 0, 5)).ToArray();
+
     private HttpRangeDownloadRequest CreateMuxedRangeRequest(
         PluginConfig config,
         ProviderMuxedVideoDownloadRequest request,
-        ProviderMuxedMediaStream stream,
         string url,
         string path,
         string label,
@@ -673,13 +665,7 @@ internal sealed class ProviderDownloadService
             statusCode => new InvalidOperationException($"{request.PlatformDisplayName} {label}下载 HTTP {(int)statusCode}"),
             bytes => new InvalidOperationException($"{request.PlatformDisplayName} {label}文件过大：{bytes / 1024 / 1024}MB > {config.MaxVideoDownloadMegabytes}MB"),
             () => new InvalidOperationException($"{request.PlatformDisplayName} {label}文件超过限制：{config.MaxVideoDownloadMegabytes}MB"),
-            (index, statusCode) => new InvalidOperationException($"{request.PlatformDisplayName} {label}分片 {index} 不支持 Range：HTTP {(int)statusCode}"),
-            (index, contentRange) => new InvalidOperationException($"{request.PlatformDisplayName} {label}分片 {index} Content-Range 不匹配：{contentRange}"),
-            (index, copied, expected) => new InvalidOperationException($"{request.PlatformDisplayName} {label}分片 {index} 大小不匹配：{copied} != {expected}"),
-            (total, expected) => new InvalidOperationException($"{request.PlatformDisplayName} {label}分片合并大小不一致：{total} != {expected}"),
-            ex => global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser {request.PlatformDisplayName} {label}并发下载失败，回退普通下载: {request.IdentifierName}={request.MediaId}, quality={stream.QualityName}, error={ex.Message}"),
-            config.GetHttpProxy(request.PlatformId),
-            request.PlatformId.Equals("youtube", StringComparison.OrdinalIgnoreCase));
+            config.GetHttpProxy(request.PlatformId));
     }
 
     private async Task<(string FileUri, string LocalPath)> DownloadProviderAudioCoreAsync(
@@ -709,13 +695,9 @@ internal sealed class ProviderDownloadService
             statusCode => new InvalidOperationException($"{request.PlatformDisplayName} 音频下载 HTTP {(int)statusCode}"),
             bytes => new InvalidOperationException($"{request.PlatformDisplayName} 音频文件过大：{bytes / 1024 / 1024}MB > {config.MaxVideoDownloadMegabytes}MB"),
             () => new InvalidOperationException($"{request.PlatformDisplayName} 音频文件超过限制：{config.MaxVideoDownloadMegabytes}MB"),
-            (index, statusCode) => new InvalidOperationException($"{request.PlatformDisplayName} 音频分片 {index} 不支持 Range：HTTP {(int)statusCode}"),
-            (index, contentRange) => new InvalidOperationException($"{request.PlatformDisplayName} 音频分片 {index} Content-Range 不匹配：{contentRange}"),
-            (index, copied, expected) => new InvalidOperationException($"{request.PlatformDisplayName} 音频分片 {index} 大小不匹配：{copied} != {expected}"),
-            (total, expected) => new InvalidOperationException($"{request.PlatformDisplayName} 音频分片合并大小不一致：{total} != {expected}"),
             HttpProxy: config.GetHttpProxy(request.PlatformId));
 
-        var total = await DownloadAsync(config, downloadRequest, config.LogDownloadProgress, 2, $"MyParser {request.PlatformDisplayName}", request.IdentifierName, cancellationToken).ConfigureAwait(false);
+        var total = await DownloadAsync(config, downloadRequest, cancellationToken).ConfigureAwait(false);
         if (total <= 0)
         {
             throw new InvalidDataException($"{request.PlatformDisplayName} 音频下载到空文件。");
@@ -851,14 +833,9 @@ internal sealed class ProviderDownloadService
             statusCode => new InvalidOperationException($"HTTP {(int)statusCode}"),
             bytes => new InvalidOperationException($"视频文件过大：{bytes / 1024 / 1024}MB > {config.MaxVideoDownloadMegabytes}MB"),
             () => new InvalidOperationException($"视频文件超过限制：{config.MaxVideoDownloadMegabytes}MB"),
-            (index, statusCode) => new InvalidOperationException($"分片 {index} 不支持 Range：HTTP {(int)statusCode}"),
-            (index, contentRange) => new InvalidOperationException($"分片 {index} Content-Range 不匹配：{contentRange}"),
-            (index, copied, expected) => new InvalidOperationException($"分片 {index} 大小不匹配：{copied} != {expected}"),
-            (total, expected) => new InvalidOperationException($"分片合并大小不一致：{total} != {expected}"),
-            ex => global::Shirobot.Plugin.MyParser.DiagnosticLog.Warning($"MyParser {request.PlatformDisplayName} 下载进度: {request.IdentifierName}={request.MediaId}, 并发下载失败，回退普通下载：{ex.Message}"),
             config.GetHttpProxy(request.PlatformId));
 
-        var total = await DownloadAsync(config, downloadRequest, config.LogDownloadProgress, 2, "MyParser", request.IdentifierName, cancellationToken);
+        var total = await DownloadAsync(config, downloadRequest, cancellationToken);
         if (total == 0)
         {
             throw new InvalidDataException("下载到空文件");

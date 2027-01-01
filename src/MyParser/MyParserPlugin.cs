@@ -16,7 +16,7 @@ namespace Shirobot.Plugin.MyParser;
 
 [BotPlugin(id: "MyParser",
     Name = "MyParser",
-    Version = "0.9.3",
+    Version = "0.9.4",
     Author = "ShirokaProject",
     Category = PluginCategory.Utility,
     Models = [BotPlatform.QQ, BotPlatform.Telegram],
@@ -43,6 +43,7 @@ public sealed class MyParserPlugin : PluginBase, IConfigurableComponent<PluginCo
     {
         cancellationToken.ThrowIfCancellationRequested();
         _config = config;
+        LogUnconfirmedRiskPlatforms(_config);
         return Task.CompletedTask;
     }
 
@@ -53,8 +54,17 @@ public sealed class MyParserPlugin : PluginBase, IConfigurableComponent<PluginCo
         foreach (var property in typeof(PluginConfig).GetProperties())
             if (property.CanRead && property.CanWrite) property.SetValue(_config, property.GetValue(current));
         _settingsMonitor?.ReloadCookies();
+        LogUnconfirmedRiskPlatforms(_config);
         BotLog.Info("MyParser 配置已热重载。");
         return Task.CompletedTask;
+    }
+
+    private static void LogUnconfirmedRiskPlatforms(PluginConfig config)
+    {
+        if (config.AutoParseYouTubeLinks && !config.ConfirmEnableYouTube)
+            BotLog.Warning("MyParser YouTube 仍处于关闭状态：请同时开启「【YouTube】确认启用（已知晓风险）」以完成二次确认。");
+        if (config.AutoParseXLinks && !config.ConfirmEnableX)
+            BotLog.Warning("MyParser X 仍处于关闭状态：请同时开启「【X】确认启用（已知晓风险）」以完成二次确认。");
     }
 
     protected override void ConfigureRoutes()
@@ -87,6 +97,7 @@ public sealed class MyParserPlugin : PluginBase, IConfigurableComponent<PluginCo
         _providerCatalog.LogCapabilities();
 
         _parseTaskManager = new ParseTaskManager(_config);
+        _hostServices.TaskManager = _parseTaskManager;
         _messageCoordinator = new MessageParseCoordinator(Context, _config, _providerCatalog, _parseTaskManager, _hostServices);
         _providerCatalog.CreateMessageHandlers(_messageCoordinator.HandleReplyPreviewAsync);
         foreach (var command in _providerCatalog.CreateCommands())
@@ -101,6 +112,10 @@ public sealed class MyParserPlugin : PluginBase, IConfigurableComponent<PluginCo
 
         DirectCommands.MapWhen(_messageCoordinator.ShouldAutoParse, _messageCoordinator.HandleAutoParseAsync);
         GroupCommands.MapWhen(_messageCoordinator.ShouldAutoParse, _messageCoordinator.HandleAutoParseAsync);
+
+        var articleReplies = _hostServices.ArticleImageReplies;
+        DirectCommands.MapWhen(articleReplies.CanHandle, message => _messageCoordinator.HandleArticleImageReplyAsync(message, articleReplies));
+        GroupCommands.MapWhen(articleReplies.CanHandle, message => _messageCoordinator.HandleArticleImageReplyAsync(message, articleReplies));
 
         _cookiePage = new CookieDashboardPage(_settingsMonitor).Register(Context.Dashboard);
         BotLog.Info("MyParser 已加载：自动检测平台链接，搜索命令：#wyy <歌名/歌手>。");

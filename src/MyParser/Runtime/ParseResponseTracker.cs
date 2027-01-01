@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
 
@@ -36,9 +37,61 @@ internal sealed class ParseResponseTracker(MessageEvent source, CancellationToke
         && tracker._source.MessageId == message.MessageId ? tracker : null;
 
     public static Task<SentMessage> SendAsync(IMessageContext messages, MessageEvent source,
-        Func<CancellationToken, Task<SentMessage>> send) => GetCurrent(source) is { } tracker
-            ? tracker.SendCoreAsync(messages, send)
-            : send(CancellationToken.None);
+        Func<CancellationToken, Task<SentMessage>> send, string? mediaType = null)
+    {
+        Task<SentMessage> Send(CancellationToken token) => SendLoggedAsync(send, mediaType, token);
+        return GetCurrent(source) is { } tracker
+            ? tracker.SendCoreAsync(messages, Send)
+            : Send(CancellationToken.None);
+    }
+
+    private static async Task<SentMessage> SendLoggedAsync(Func<CancellationToken, Task<SentMessage>> send,
+        string? mediaType, CancellationToken cancellationToken)
+    {
+        if (!ParseTaskLog.HasTask) return await send(cancellationToken).ConfigureAwait(false);
+        if (mediaType is null)
+        {
+            using var delivery = ParseTaskLog.BeginStage(ParseTaskStage.Delivering);
+            return await send(cancellationToken).ConfigureAwait(false);
+        }
+
+        using var activity = new Activity("ShiroBot.MediaUpload").Start();
+        using var adapterSend = ParseTaskLog.BeginStage(ParseTaskStage.AdapterSend);
+        var gate = new Lock();
+        ParseTaskLog.Transfer? upload = null;
+        IDisposable? deliveryStage = null;
+        var closed = false;
+        // An in-process adapter can report storage acknowledgements without changing its public send API.
+        activity.SetCustomProperty("ShiroBot.MediaUpload.Progress", (Action<long, long, bool>)((bytes, total, completed) =>
+        {
+            lock (gate)
+            {
+                if (closed) return;
+                adapterSend?.Dispose();
+                upload ??= ParseTaskLog.BeginTransfer(ParseTaskStage.Uploading, mediaType, total);
+                if (completed)
+                {
+                    upload.Complete(bytes);
+                    deliveryStage = ParseTaskLog.BeginStage(ParseTaskStage.Delivering);
+                    closed = true;
+                }
+                else upload.Report(bytes, total);
+            }
+        }));
+        try
+        {
+            return await send(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (gate)
+            {
+                closed = true;
+                deliveryStage?.Dispose();
+                upload?.Dispose();
+            }
+        }
+    }
 
     private async Task<SentMessage> SendCoreAsync(IMessageContext messages, Func<CancellationToken, Task<SentMessage>> send)
     {

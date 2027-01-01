@@ -17,14 +17,22 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
             ? bot.GetAdapterExtension<IQOfficialMessageApi>() : null;
 
     internal Func<Uri, string?>? ResolveRegisteredPath { get; init; }
+    internal PluginConfig? Config { get; init; }
 
     internal static bool CanStreamLocalMedia(IBotContext bot, MessageEvent message, string path) =>
         MyParserRuntime.IsTemporaryFile(path) && GetOfficialApi(bot, message) is not null;
 
-    public Task<SentMessage> ReplyTextAsync(PluginConfig config, MessageEvent message, string text) =>
-        ParseResponseTracker.SendAsync(context.Message, message, token => config.QuoteReply
+    public Task<SentMessage> ReplyTextAsync(PluginConfig config, MessageEvent message, string text)
+    {
+        if (FindBlockedPlatform(text, config) is { } blocked)
+        {
+            ParseTaskLog.Warning($"已拦截未启用平台外链发送: provider={blocked}, channel={message.Channel.Id}");
+            return Task.FromResult(Rejected("该高风险平台未完成二次确认启用，已拦截相关链接发送。"));
+        }
+        return ParseResponseTracker.SendAsync(context.Message, message, token => config.QuoteReply
             ? context.Message.QuoteReplyAsync(message, (IReadOnlyList<MessageSegment>)[new TextSegment(text)], token)
             : context.Message.ReplyAsync(message, (IReadOnlyList<MessageSegment>)[new TextSegment(text)], token));
+    }
 
     public Task<SentMessage> SendImageAsync(MessageEvent message, ImageSegment segment) => SendSegmentsAsync(message, [segment]);
 
@@ -34,10 +42,16 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
             || segments.OfType<RawSegment>().Any(raw => raw.Payload is QOutgoingForward forward
                 && forward.Messages.Count > MediaDeliveryLimits.MaxForwardNodes))
             return Rejected("消息为空或媒体数量超过投递上限。");
+        if (Config is { } config && FindBlockedPlatform(segments, config) is { } blocked)
+        {
+            ParseTaskLog.Warning($"已拦截未启用平台外链发送: provider={blocked}, channel={message.Channel.Id}");
+            return Rejected("该高风险平台未完成二次确认启用，已拦截相关链接发送。");
+        }
 
         var outgoing = segments.ToArray();
         try
         {
+            using var preparation = ParseTaskLog.BeginStage(ParseTaskStage.Preparing);
             for (var i = 0; i < outgoing.Length; i++)
             {
                 if (outgoing[i] is ImageSegment image)
@@ -70,6 +84,31 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
 
     private static SentMessage Rejected(string error) => new(string.Empty) { IsSuccess = false, ErrorMessage = error };
 
+    private static SharePlatform? FindBlockedPlatform(IReadOnlyList<MessageSegment> segments, PluginConfig config)
+    {
+        foreach (var segment in segments)
+        {
+            var found = segment switch
+            {
+                TextSegment text => FindBlockedPlatform(text.Text, config),
+                RawSegment { Payload: QOutgoingForward forward } => forward.Messages
+                    .SelectMany(node => node.Segments)
+                    .OfType<QOutgoingText>()
+                    .Select(text => FindBlockedPlatform(text.Text, config))
+                    .FirstOrDefault(platform => platform is not null),
+                _ => null,
+            };
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    private static SharePlatform? FindBlockedPlatform(string? text, PluginConfig config) =>
+        ShareLinkDomains.EnumerateLinks(text)
+            .Select(uri => ShareLinkDomains.FindPlatform(uri.IdnHost))
+            .FirstOrDefault(platform => platform is SharePlatform.YouTube or SharePlatform.X
+                && !config.IsPlatformEnabled(platform.Value));
+
     private async Task<QOutgoingForward> PrepareForwardAsync(QOutgoingForward forward)
     {
         var nodes = forward.Messages.ToArray();
@@ -95,7 +134,8 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
             || GetOfficialApi(context, message) is not { } officialApi)
         {
             return await ParseResponseTracker.SendAsync(context.Message, message,
-                token => context.Message.ReplyAsync(message, segments, token)).ConfigureAwait(false);
+                token => context.Message.ReplyAsync(message, segments, token),
+                segments.OfType<ResourceSegment>().FirstOrDefault()?.GetType().Name).ConfigureAwait(false);
         }
 
         var resources = segments.OfType<ResourceSegment>().Take(2).ToArray();
@@ -104,7 +144,7 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
                 or MentionSegment or MentionAllSegment or EmojiSegment)))
         {
             return await ParseResponseTracker.SendAsync(context.Message, message,
-                token => context.Message.ReplyAsync(message, segments, token)).ConfigureAwait(false);
+                token => context.Message.ReplyAsync(message, segments, token), resources[0].GetType().Name).ConfigureAwait(false);
         }
 
         var target = new QOfficialMessageTarget(
@@ -123,15 +163,20 @@ internal sealed class ProviderMessageSender(IBotContext context, ImageUploadPrep
         var resource = resources[0];
         var token = ParseResponseTracker.GetCancellationToken(message);
         token.ThrowIfCancellationRequested();
-        var (openedStream, response) = await OpenResourceStreamAsync(resource, token).ConfigureAwait(false);
+        (Stream openedStream, HttpResponseMessage? response) opened;
+        using (ParseTaskLog.BeginStage(ParseTaskStage.Preparing))
+            opened = await OpenResourceStreamAsync(resource, token).ConfigureAwait(false);
+        var (openedStream, response) = opened;
         using (response)
         {
             await using var stream = openedStream;
-            var officialMessage = QOfficialMessage.Media(GetOfficialMediaType(resource), stream,
+            var mediaType = GetOfficialMediaType(resource);
+            var officialMessage = QOfficialMessage.Media(mediaType, stream,
                 GetResourceFileName(resource), string.IsNullOrWhiteSpace(caption) ? null : caption);
             return await ParseResponseTracker.SendAsync(context.Message, message, async cancellationToken =>
                 new SentMessage(await officialApi.SendAsync(target, officialMessage,
-                    new QOfficialMessageReply { MessageId = replyMessageId }, cancellationToken).ConfigureAwait(false) ?? string.Empty)).ConfigureAwait(false);
+                    new QOfficialMessageReply { MessageId = replyMessageId }, cancellationToken).ConfigureAwait(false) ?? string.Empty),
+                mediaType.ToString()).ConfigureAwait(false);
         }
     }
 

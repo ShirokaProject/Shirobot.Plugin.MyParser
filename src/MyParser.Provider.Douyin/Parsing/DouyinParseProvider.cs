@@ -102,6 +102,8 @@ public sealed class DouyinParseProvider(DouyinParser parser) : IIncomingMessageP
             Description = result.Description,
             AuthorName = result.AuthorName,
             AuthorId = result.AuthorId,
+            PublishedAt = result.CreateTimeUnixSeconds is > 0 and <= 253402300799
+                ? DateTimeOffset.FromUnixTimeSeconds(result.CreateTimeUnixSeconds) : null,
             CoverUrl = result.CoverUrl,
             MusicUrl = result.MusicUrl,
             Tags = result.Tags,

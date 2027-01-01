@@ -38,10 +38,11 @@ public sealed class BilibiliArticleParseProvider(BilibiliParser parser) : IProvi
             Title = result.Title,
             AuthorName = result.AuthorName,
             AuthorId = result.AuthorId,
+            PublishedAt = result.PublishTime,
             CoverUrl = result.BannerUrl,
             Description = result.Summary,
             Tags = result.Categories,
-            Kind = ParsedMediaKind.Article,
+            Kind = result.IsDynamic ? ParsedMediaKind.Dynamic : ParsedMediaKind.Article,
             Assets = result.ImageUrls.Select(url => new MediaAsset
             {
                 Kind = MediaAssetKind.Image, Url = url, Referer = result.SourceUrl,

@@ -191,6 +191,7 @@
                                                 </Image>
                                                 <Border Background="#4D000000" IsVisible="{Binding HasBackdrop}" />
                                                 <Image Source="{Binding Image}" Stretch="Uniform" />
+                                                <cr:ArticleImageNumberBadge Number="{Binding ImageNumber}" />
                                             </Panel>
                                         </Border>
                                         <TextBlock IsVisible="{Binding HasCaption}" Text="{Binding Caption}" Foreground="{DynamicResource TextMeta}"

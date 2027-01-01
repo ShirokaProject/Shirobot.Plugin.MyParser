@@ -19,14 +19,13 @@ internal static class BilibiliPresentationVerification
             var media = new ParsedMedia
             {
                 ProviderId = live ? "bilibili-live" : "bilibili-article", ProviderName = "Bilibili",
-                MediaId = live ? "123" : "opus123", Kind = live ? ParsedMediaKind.Live : ParsedMediaKind.Article,
+                MediaId = live ? "123" : "opus123", Kind = live ? ParsedMediaKind.Live : ParsedMediaKind.Dynamic,
                 CoverUrl = "https://example.com/cover.jpg", Title = "测试动态",
-                Content = live ? [] : [new() { Kind = MediaContentKind.Text, Text = "动态正文" },
+                Content = live ? [] : scenario != "dynamic-forward" ? [new() { Kind = MediaContentKind.Text, Text = "动态正文" }]
+                    : [new() { Kind = MediaContentKind.Text, Text = "动态正文" },
                     new() { Kind = MediaContentKind.Image, Url = "https://example.com/image1.jpg" },
                     new() { Kind = MediaContentKind.Image, Url = "https://example.com/image2.jpg" }],
                 Assets = live ? [new() { Kind = MediaAssetKind.LiveStream, Url = "https://example.com/live.m3u8" }] : [],
-                // 图文动态：卡片之后把全部原图按聊天记录发出。
-                Attributes = scenario == "dynamic-forward" ? new Dictionary<string, string> { ["is_dynamic"] = "true" } : [],
             };
             var type = typeof(MyParser.Provider.Douyin.Parsing.DouyinParser).Assembly
                 .GetType("Shirobot.Plugin.MyParser.MessageHandling.UnifiedMediaMessageHandler", true)!;
@@ -46,8 +45,8 @@ internal static class BilibiliPresentationVerification
                 throw new Exception("Dynamic original images were not downloaded exactly once: " + scenario);
             if (host.ReplayDownloads != (scenario == "live-replay" ? 1 : 0) || host.VideoBuilds != host.ReplayDownloads)
                 throw new Exception("Removing live status text affected replay delivery.");
-            if (scenario == "dynamic-card" && card.Purpose != ProviderCardPurpose.Article)
-                throw new Exception("Dynamic did not render a full article card.");
+            if (scenario == "dynamic-card" && card.Purpose != ProviderCardPurpose.Main)
+                throw new Exception("Dynamic did not render its own card.");
         }
         Console.WriteLine("Bilibili dynamic cards forward originals once, disabled cards do not fall back to article text, and live replay delivery remains enabled.");
     }

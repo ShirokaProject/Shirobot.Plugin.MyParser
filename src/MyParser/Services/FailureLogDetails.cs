@@ -9,11 +9,17 @@ namespace Shirobot.Plugin.MyParser.Services;
 
 internal static class FailureLogDetails
 {
-    public static string Describe(Exception? exception, ProviderFailureKind kind = ProviderFailureKind.Unexpected, bool includeStack = false)
+    public static string CreateDiagnosticId() => Guid.NewGuid().ToString("N")[..12];
+
+    public static string Describe(Exception? exception, ProviderFailureKind kind = ProviderFailureKind.Unexpected, bool includeStack = false) =>
+        Describe(exception, kind, out _, includeStack);
+
+    public static string Describe(Exception? exception, ProviderFailureKind kind, out string? publicReason, bool includeStack = false)
     {
         if (exception is null)
         {
             var (code, description) = Classify([], kind);
+            publicReason = code == "unknown" ? null : description;
             return ParseTaskLog.Reason(code, description);
         }
 
@@ -22,13 +28,16 @@ internal static class FailureLogDetails
             causes.Add(cause);
 
         var http = causes.OfType<HttpRequestException>().FirstOrDefault();
+        var httpIo = causes.OfType<HttpIOException>().FirstOrDefault();
         var socket = causes.OfType<SocketException>().FirstOrDefault();
         var qq = causes.OfType<QPlatformException>().FirstOrDefault();
         var response = causes.OfType<DeliveryResponseException>().FirstOrDefault();
         var (reason, descriptionText) = Classify(causes, kind, http, socket, qq, response);
+        publicReason = reason == "unknown" ? null : descriptionText;
         var details = new List<string> { ParseTaskLog.Reason(reason, descriptionText) };
         if (http?.StatusCode is { } status) details.Add($"http_status={(int)status}");
         if (http is { StatusCode: null }) details.Add($"http_error={http.HttpRequestError}");
+        if (httpIo is not null) details.Add($"http_io_error={httpIo.HttpRequestError}");
         if (socket is not null) details.Add($"socket_error={socket.SocketErrorCode}");
         if (qq?.ErrorCode is { } platformCode) details.Add($"platform_code={platformCode}");
         if (qq is not null)
@@ -76,6 +85,13 @@ internal static class FailureLogDetails
         if (kind == ProviderFailureKind.Timeout || socket?.SocketErrorCode == SocketError.TimedOut
             || causes.Any(cause => cause is TimeoutException or TaskCanceledException))
             return ("timeout", "等待操作完成超时");
+        if (http?.HttpRequestError == HttpRequestError.InvalidResponse)
+            return ("http_invalid_response", "发送接口返回的响应格式不完整或无效");
+        if (http?.HttpRequestError == HttpRequestError.ResponseEnded
+            || causes.Any(cause => cause is HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded }))
+            return ("http_response_ended", "服务器响应在传输完成前中断");
+        if (socket?.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionAborted)
+            return ("connection_interrupted", "网络连接被重置或中断");
         if (http is not null || socket is not null) return ("network_error", "网络连接或响应传输失败");
         if (qq is QPermissionDeniedException) return ("platform_permission_denied", "QQ 平台拒绝操作，权限不足");
         if (qq is QLimitExceededException) return ("platform_limit_exceeded", "达到 QQ 平台的操作次数限制");

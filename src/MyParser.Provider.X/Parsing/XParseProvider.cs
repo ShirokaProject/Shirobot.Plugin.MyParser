@@ -117,6 +117,7 @@ internal sealed class XParseProvider(XParser parser) : IParseProvider, IParsePro
             MediaId = tweet.Id,
             SourceUrl = sourceUrl,
             Kind = ParsedMediaKind.Article,
+            PublishedAt = tweet.CreatedAt,
             Title = tweet.AuthorName,
             AuthorName = "@" + screenName,
             Description = tweet.Text,

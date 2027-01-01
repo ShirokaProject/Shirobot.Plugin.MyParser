@@ -154,7 +154,7 @@ internal static class YouTubeVerification
 
     public static async Task VerifyLiveDownloadAsync(string url, string outputDirectory)
     {
-        var config = new PluginConfig { RequestTimeoutSeconds = 60, MaxVideoDownloadMegabytes = 32, LogDownloadProgress = false };
+        var config = new PluginConfig { RequestTimeoutSeconds = 60, MaxVideoDownloadMegabytes = 32 };
         var provider = new YouTubeProviderModule().CreateProviders(config).Single();
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var media = await provider.ParseAsync(url, timeout.Token);

@@ -41,7 +41,7 @@ internal static class RemoteImageFetchService
                 return (cached.Uri, cached.LocalPath);
             }
 
-            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser {platformName} 图片下载开始: prefix={filePrefix}, source_url={imageUrl}, referer={referer}");
+            using var transfer = ParseTaskLog.BeginImageDownload($"图片, provider={platformName}, item={filePrefix}");
             var http = GetImageHttpClient(httpProxy);
             using var request = new HttpRequestMessage(HttpMethod.Get, imageUrl);
             configureRequest?.Invoke(request);
@@ -93,6 +93,7 @@ internal static class RemoteImageFetchService
                     if (total > maxBytes) throw new InvalidDataException("图片下载超过大小限制。");
                     if (file is not null) await file.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
                     memory?.Write(buffer, 0, read);
+                    transfer.Report(total, contentLength);
                 }
             }
             catch
@@ -124,9 +125,8 @@ internal static class RemoteImageFetchService
             var uri = preferFileUri && localPath is not null
                 ? new Uri(Path.GetFullPath(localPath)).AbsoluteUri
                 : MediaUriFormatter.ToBase64Uri(bytes.AsSpan(0, byteCount));
-            var uriMode = preferFileUri && localPath is not null ? "file" : "base64";
-            global::Shirobot.Plugin.MyParser.DiagnosticLog.Info($"MyParser {platformName} 图片下载完成: source_url={imageUrl}, content_type={contentType}, bytes={total}, mode={uriMode}, physical_path={localPath ?? "<none>"}");
             RemoteImageCache.Store(cacheKey, uri, localPath, total);
+            transfer.Complete(total);
             return (uri, localPath);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }

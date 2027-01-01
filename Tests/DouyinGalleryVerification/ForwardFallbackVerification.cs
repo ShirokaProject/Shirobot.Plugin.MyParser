@@ -38,16 +38,16 @@ internal static class ForwardFallbackVerification
         Check(level == "Nothing" && host.Segments.Count == 0 && messages.Subscriptions.Count == 0,
             "A failed gallery fell back to separate sends.");
 
-        await VerifyArticlePagesAsync(hasNativeQqMessages: true, rejectForward: false, [true]);
-        await VerifyArticlePagesAsync(hasNativeQqMessages: false, rejectForward: false, [false]);
-        await VerifyArticlePagesAsync(hasNativeQqMessages: true, rejectForward: true, [true, false]);
-        await VerifyArticlePagesAsync(hasNativeQqMessages: true, rejectForward: false, [true], unconfirmed: true);
+        await VerifyArticlePagesAsync(hasNativeQqMessages: true, rejectForward: false);
+        await VerifyArticlePagesAsync(hasNativeQqMessages: false, rejectForward: false);
+        await VerifyArticlePagesAsync(hasNativeQqMessages: true, rejectForward: true);
+        await VerifyArticlePagesAsync(hasNativeQqMessages: true, rejectForward: false, unconfirmed: true);
 
         Console.WriteLine("Forward fallback passed: single albums, bounded previews, and no one-by-one sends after a failure or an originals reply.");
-        Console.WriteLine("Article pages: QQ group forward and single bounded card on unsupported or rejected forwarding verified.");
+        Console.WriteLine("Article pages: one QQ group forward or all pages sent in order.");
     }
 
-    private static async Task VerifyArticlePagesAsync(bool hasNativeQqMessages, bool rejectForward, bool[] expectedRenderModes, bool unconfirmed = false)
+    private static async Task VerifyArticlePagesAsync(bool hasNativeQqMessages, bool rejectForward, bool unconfirmed = false)
     {
         var host = DispatchProxy.Create<IProviderHostServices, FallbackHost>();
         var recorder = (FallbackHost)host;
@@ -57,24 +57,18 @@ internal static class ForwardFallbackVerification
         var subscriptions = Activator.CreateInstance(Plugin.GetType("Shirobot.Plugin.MyParser.MessageHandling.ReplyDownloadSubscriptions", true)!, true)!;
         var senderType = Plugin.GetType("Shirobot.Plugin.MyParser.MessageHandling.ForwardFallbackSender", true)!;
         var sender = Activator.CreateInstance(senderType, [messages, host, subscriptions, (Func<bool>)(() => hasNativeQqMessages)])!;
-        var renderModes = new List<bool>();
-        Task<IReadOnlyList<string>> RenderAsync(bool paginate, CancellationToken _)
-        {
-            renderModes.Add(paginate);
-            return Task.FromResult<IReadOnlyList<string>>(paginate ? ["page1", "page2"] : ["bounded"]);
-        }
+        string[] pages = ["page1", "page2"];
 
         try
         {
             await (Task)senderType.GetMethod("SendArticleImagesAsync")!.Invoke(sender,
-                [Message("qq"), (Func<bool, CancellationToken, Task<IReadOnlyList<string>>>)RenderAsync, "文章", "id", CancellationToken.None, false])!;
+                [Message("qq"), pages, "文章", "id", CancellationToken.None, null])!;
             Check(!unconfirmed, "An unconfirmed forward was reported as delivered.");
         }
         catch (Exception ex) when (unconfirmed && ex is IProviderClassifiedException { FailureKind: ProviderFailureKind.MediaDelivery })
         {
             Check(recorder.Segments.Count == 1 && recorder.ImagesSent == 0, "An unconfirmed forward triggered another send.");
         }
-        Check(renderModes.SequenceEqual(expectedRenderModes), "Rendering did not match the group forwarding capability.");
         if (hasNativeQqMessages)
         {
             Check(recorder.Segments is [[RawSegment { Payload: QOutgoingForward { Messages: [
@@ -86,8 +80,8 @@ internal static class ForwardFallbackVerification
         {
             Check(recorder.Segments.Count == 0, "A group without forwarding support attempted to send a forward.");
         }
-        Check(recorder.ImageUris.SequenceEqual(!hasNativeQqMessages || rejectForward ? ["bounded"] : Array.Empty<string>()),
-            "The article was split into multiple ordinary image messages.");
+        Check(recorder.ImageUris.SequenceEqual(!hasNativeQqMessages || rejectForward ? pages : []),
+            "The article fallback lost or reordered rendered pages.");
     }
 
     private static async Task<(string Level, FallbackHost Host, FallbackMessages Messages)> SendAsync(

@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Avalonia.Headless" />
     <ProjectReference Include="../../src/MyParser/Shirobot.Plugin.MyParser.csproj" AdditionalProperties="ShiroBotPluginPackagingEnabled=false" />
     <Using Include="Shirobot.Plugin.MyParser" />
     <Using Include="Shirobot.Plugin.MyParser.Parsing" />

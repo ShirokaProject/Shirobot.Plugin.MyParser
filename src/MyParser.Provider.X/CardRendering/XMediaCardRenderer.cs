@@ -4,10 +4,11 @@ using MyParser.Provider.X.Views;
 using ShiroBot.AvaloniaSdk;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser.Parsing;
+using Shirobot.Plugin.MyParser.Views;
 
 namespace MyParser.Provider.X;
 
-internal sealed class XMediaCardRenderer(ProviderCardRenderContext context) : IProviderMediaCardRenderer
+internal sealed class XMediaCardRenderer(ProviderCardRenderContext context) : IProviderArticleCardRenderer
 {
     public async Task<string?> RenderAsync(ParsedMedia media, ProviderCardPurpose purpose, CancellationToken cancellationToken = default)
     {
@@ -20,38 +21,7 @@ internal sealed class XMediaCardRenderer(ProviderCardRenderContext context) : IP
             cover = await LoadImageAsync(media.CoverUrl, media, "cover", cancellationToken).ConfigureAwait(false);
             avatar = await LoadImageAsync(media.Attributes.GetValueOrDefault("author_avatar_url"), media, "avatar", cancellationToken, avatarSize: 44).ConfigureAwait(false);
 
-            var kindText = media.Kind switch
-            {
-                ParsedMediaKind.Video when media.Assets.Any(asset => IsGif(asset.Url)) => "动图",
-                ParsedMediaKind.Video => "视频",
-                ParsedMediaKind.Gallery => "图集",
-                _ => "推文",
-            };
-            var page = media.Kind == ParsedMediaKind.Gallery
-                ? $"1/{media.Assets.Count(asset => asset.Kind == MediaAssetKind.Image)}"
-                : string.Empty;
-
-            var model = new XCardViewModel
-            {
-                Cover = cover,
-                Avatar = avatar,
-                HasCover = cover is not null,
-                ShowCoverPlaceholder = cover is null,
-                HasAvatar = avatar is not null,
-                ShowAvatarPlaceholder = avatar is null,
-                Verified = media.Attributes.GetValueOrDefault("blue_verified") == "1",
-                DisplayName = media.Title ?? string.Empty,
-                ScreenName = media.AuthorName ?? string.Empty,
-                PublishTime = media.Attributes.GetValueOrDefault("发布于") ?? string.Empty,
-                KindText = kindText,
-                MediaPage = page,
-                Description = media.Description ?? string.Empty,
-                ReplyCount = FormatCount(media.Attributes.GetValueOrDefault("回复")),
-                RetweetCount = FormatCount(media.Attributes.GetValueOrDefault("转推")),
-                LikeCount = FormatCount(media.Attributes.GetValueOrDefault("点赞")),
-                ViewCount = FormatCount(media.Attributes.GetValueOrDefault("浏览")),
-                SourceUrl = FormatSourceUrl(media.SourceUrl),
-            };
+            var model = CreateModel(media, cover, avatar, complete: false);
             return await context.HostServices.RenderCardUriAsync<XCard>(model, media.ProviderId, media.MediaId, cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -60,6 +30,45 @@ internal sealed class XMediaCardRenderer(ProviderCardRenderContext context) : IP
             avatar?.Dispose();
         }
     }
+
+    public async Task<IReadOnlyList<string>> RenderArticleAsync(ParsedMedia media, int? maxPages, CancellationToken cancellationToken)
+    {
+        using var avatar = await LoadImageAsync(media.Attributes.GetValueOrDefault("author_avatar_url"),
+            media, "avatar", cancellationToken, avatarSize: 44).ConfigureAwait(false);
+        var model = CreateModel(media, null, avatar, complete: true);
+        return await ArticlePages<XCard>.RenderAsync(context.HostServices, model, media, maxPages, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static XCardViewModel CreateModel(ParsedMedia media, Bitmap? cover, Bitmap? avatar, bool complete) => new()
+    {
+        Cover = cover,
+        Avatar = avatar,
+        HasCover = cover is not null,
+        ShowCoverPlaceholder = cover is null && !complete,
+        HasAvatar = avatar is not null,
+        ShowAvatarPlaceholder = avatar is null,
+        Verified = media.Attributes.GetValueOrDefault("blue_verified") == "1",
+        DisplayName = media.Title ?? string.Empty,
+        ScreenName = media.AuthorName ?? string.Empty,
+        PublishTime = media.Attributes.GetValueOrDefault("发布于") ?? string.Empty,
+        KindText = media.Kind switch
+        {
+            ParsedMediaKind.Video when media.Assets.Any(asset => IsGif(asset.Url)) => "动图",
+            ParsedMediaKind.Video => "视频",
+            ParsedMediaKind.Gallery => "图集",
+            _ => "推文",
+        },
+        MediaPage = media.Kind == ParsedMediaKind.Gallery
+            ? $"1/{media.Assets.Count(asset => asset.Kind == MediaAssetKind.Image)}" : string.Empty,
+        Description = media.Description ?? string.Empty,
+        DescriptionMaxLines = complete ? 0 : 8,
+        ReplyCount = FormatCount(media.Attributes.GetValueOrDefault("回复")),
+        RetweetCount = FormatCount(media.Attributes.GetValueOrDefault("转推")),
+        LikeCount = FormatCount(media.Attributes.GetValueOrDefault("点赞")),
+        ViewCount = FormatCount(media.Attributes.GetValueOrDefault("浏览")),
+        SourceUrl = FormatSourceUrl(media.SourceUrl),
+    };
 
     private async Task<Bitmap?> LoadImageAsync(string? url, ParsedMedia media, string name, CancellationToken cancellationToken, double avatarSize = 0)
     {

@@ -35,7 +35,6 @@ public sealed class DouyinProviderModule : MyParserProviderModuleBase, ICookieVa
                 ParsedMediaKind.Gallery when gallery.ImageCount == 1 && gallery.LivePhotos.Count == 0 => CoverMode.Skip,
                 _ => CoverMode.Default,
             },
-            ForwardArticleTitle = media.Kind == ParsedMediaKind.Article ? "抖音文章" : null,
             SendArticleMusic = media.Kind == ParsedMediaKind.Article && media.Assets.Any(asset => asset.Kind == MediaAssetKind.Audio),
             Gallery = gallery,
             AudioReply = !config.DevelopmentMode && media.Kind == ParsedMediaKind.Track

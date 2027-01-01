@@ -11,13 +11,14 @@ using YoutubeExplode.Videos.Streams;
 namespace MyParser.Provider.YouTube;
 
 [MyParserProvider("youtube")]
-public sealed class YouTubeProviderModule : MyParserProviderModuleBase, IProviderAutoParsePolicy, IProviderResultMessageClassifier, IProviderMediaCardRendererFactory
+public sealed class YouTubeProviderModule : MyParserProviderModuleBase, IProviderAutoParsePolicy, IProviderAvailabilityPolicy, IProviderResultMessageClassifier, IProviderMediaCardRendererFactory
 {
     public override string Id => "youtube";
     public override string DisplayName => "YouTube";
     public override IReadOnlyList<IParseProvider> CreateProviders(PluginConfig config) => [new YouTubeParseProvider(config)];
     public IProviderMediaCardRenderer CreateMediaCardRenderer(ProviderCardRenderContext context) => new YouTubeMediaCardRenderer(context);
-    public bool IsAutoParseEnabled(PluginConfig config) => config.AutoParseYouTubeLinks;
+    public bool IsAutoParseEnabled(PluginConfig config) => config.IsPlatformEnabled(SharePlatform.YouTube);
+    public bool IsProviderEnabled(PluginConfig config) => config.IsPlatformEnabled(SharePlatform.YouTube);
     public bool IsPluginResultMessage(string text) => text.StartsWith("YouTube 解析", StringComparison.OrdinalIgnoreCase);
 }
 
@@ -132,7 +133,7 @@ internal sealed partial class YouTubeParseProvider(PluginConfig config, HttpClie
         }) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
-    private static string? TryExtractVideoId(string text)
+    internal static string? TryExtractVideoId(string text)
     {
         foreach (var uri in ShareLinkDomains.EnumerateLinks(text))
         {

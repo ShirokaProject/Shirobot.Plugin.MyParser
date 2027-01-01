@@ -18,9 +18,8 @@ internal sealed record MediaPresentation
 
     public bool PreviewOnly { get; init; }
     public CoverMode CoverMode { get; init; }
-    public bool UseMainCard { get; init; }
     public string? CoverCaption { get; init; }
-    public string? ForwardArticleTitle { get; init; }
+    public bool FullPostCard { get; init; }
     public bool SendArticleMusic { get; init; }
     public OriginalImagesPresentation? OriginalImages { get; init; }
     public bool SuppressCollectionLinks { get; init; }

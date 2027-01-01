@@ -10,7 +10,7 @@ using static Shirobot.Plugin.MyParser.MessageHandling.MediaRequests;
 namespace Shirobot.Plugin.MyParser.MessageHandling;
 
 internal sealed class VisualMediaDelivery(ProviderMessageHandlerContext context, MediaDeliveryContext delivery,
-    VideoDelivery videoDelivery, AudioDelivery audioDelivery)
+    AudioDelivery audioDelivery)
 {
     private readonly ProviderMediaCardRenderer _cardRenderer = new(context.HostServices);
     private ForwardFallbackSender ForwardSender => delivery.ForwardSender;
@@ -21,37 +21,11 @@ internal sealed class VisualMediaDelivery(ProviderMessageHandlerContext context,
     {
         if (!previewOnly && (!delivery.Config.IsCoverEnabled(media.ProviderId) || presentation.CoverMode == CoverMode.Skip))
             return null;
-        var isForwardedArticle = presentation.ForwardArticleTitle is not null;
-        if (!previewOnly && isForwardedArticle && !ForwardSender.CanForwardArticleContent(message, media.Content)
-            && !ForwardSender.CanForwardArticlePages(message))
-            return null;
         if (!previewOnly && string.IsNullOrWhiteSpace(media.CoverUrl) && media.Kind != ParsedMediaKind.Live
             && presentation.CoverMode != CoverMode.RenderWithoutImage)
             return null;
 
-        var purpose = !previewOnly && media.Kind == ParsedMediaKind.Article && !isForwardedArticle && !presentation.UseMainCard
-            ? ProviderCardPurpose.Article : ProviderCardPurpose.Main;
-        if (purpose == ProviderCardPurpose.Article && context.CardRenderer is IArticleCardRenderer article)
-        {
-            return await ForwardSender.SendArticleImagesAsync(message, RenderPagesAsync, media.Title, media.MediaId, cancellationToken)
-                .ConfigureAwait(false);
-
-            async Task<IReadOnlyList<string>> RenderPagesAsync(bool paginate, CancellationToken token)
-            {
-                try
-                {
-                    return await article.RenderArticleAsync(media, paginate, token).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    ParseTaskLog.Warning($"文章卡片渲染失败: provider={media.ProviderId}, media_id={media.MediaId}, stage=render_article, {FailureLogDetails.Describe(ex)}");
-                    var fallback = await _cardRenderer.RenderAsync(media, token).ConfigureAwait(false);
-                    return string.IsNullOrWhiteSpace(fallback) ? [] : [fallback];
-                }
-            }
-        }
-
-        var uri = await RenderCardAsync(media, purpose, cancellationToken).ConfigureAwait(false);
+        var uri = await RenderCardAsync(media, cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(uri)) return null;
         cancellationToken.ThrowIfCancellationRequested();
         var image = new ImageSegment(uri);
@@ -61,13 +35,13 @@ internal sealed class VisualMediaDelivery(ProviderMessageHandlerContext context,
         return MediaDeliveryFailure.EnsureImageSent(sent);
     }
 
-    private async Task<string?> RenderCardAsync(ParsedMedia media, ProviderCardPurpose purpose, CancellationToken cancellationToken)
+    private async Task<string?> RenderCardAsync(ParsedMedia media, CancellationToken cancellationToken)
     {
         if (context.CardRenderer is not null)
         {
             try
             {
-                var custom = await context.CardRenderer.RenderAsync(media, purpose, cancellationToken).ConfigureAwait(false);
+                var custom = await context.CardRenderer.RenderAsync(media, ProviderCardPurpose.Main, cancellationToken).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(custom)) return custom;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -81,83 +55,6 @@ internal sealed class VisualMediaDelivery(ProviderMessageHandlerContext context,
         }
 
         return await _cardRenderer.RenderAsync(media, cancellationToken).ConfigureAwait(false);
-    }
-
-    public async Task<bool> SendArticleForwardAsync(MessageEvent message, ParsedMedia media, string defaultArticleTitle, CancellationToken cancellationToken)
-    {
-        if (media.Content.Count == 0) return false;
-
-        var title = string.IsNullOrWhiteSpace(media.Title) ? defaultArticleTitle : TextPreviewFormatter.TrimLine(media.Title, 48);
-        if (!ForwardSender.CanForwardArticleContent(message, media.Content))
-            return await SendPreviewAsync(forwardSinglePage: true).ConfigureAwait(false);
-
-        using var gate = new SemaphoreSlim(4);
-        var nodes = await Task.WhenAll(media.Content.Select(async (block, index) =>
-        {
-            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                var segments = new List<MessageSegment>();
-                if (block.Kind == MediaContentKind.Image && !string.IsNullOrWhiteSpace(block.Url))
-                {
-                    var image = await delivery.HostServices.BuildProviderImageAsync(new ProviderImageBuildRequest(
-                        media.ProviderName, block.Url, media.SourceUrl, $"{media.ProviderId}_{media.MediaId}_article_{index}",
-                        request => ApplyHeaders(request, GetImageHeaders(media)), PersistLocalFile: false), cancellationToken).ConfigureAwait(false);
-                    if (!string.IsNullOrWhiteSpace(image.Uri)) segments.Add(new ImageSegment(image.Uri));
-                    else segments.Add(new TextSegment($"图片：{block.Url}"));
-                    if (!string.IsNullOrWhiteSpace(block.Caption)) segments.Add(new TextSegment(block.Caption));
-                }
-                else if (block.Kind == MediaContentKind.Video && !string.IsNullOrWhiteSpace(block.Url))
-                {
-                    var video = media.Assets.FirstOrDefault(asset => asset.Kind == MediaAssetKind.Video && asset.Url == block.Url);
-                    if (video is not null && delivery.Config.IsVideoDeliveryEnabled())
-                    {
-                        var (fileUri, path) = await videoDelivery.DownloadVideoAsync(media with { Kind = ParsedMediaKind.Video, Assets = [video] }, cancellationToken).ConfigureAwait(false);
-                        var local = await delivery.HostServices.BuildLocalVideoSegmentAsync(delivery.Config,
-                            new ProviderLocalVideoSegmentRequest(media.ProviderName, $"{media.MediaId}_{index}", path, fileUri, media.CoverUrl),
-                            cancellationToken).ConfigureAwait(false);
-                        segments.Add(local.Segment);
-                    }
-                    else segments.Add(new TextSegment($"正文视频：{block.Url}"));
-                }
-                else if (!string.IsNullOrWhiteSpace(block.Text))
-                {
-                    segments.Add(new TextSegment(block.Kind == MediaContentKind.Heading ? $"【{block.Text}】" : block.Text));
-                }
-                return new OutgoingForwardedMessage(message.Sender.Id,
-                    string.IsNullOrWhiteSpace(media.AuthorName) ? media.ProviderName : media.AuthorName, segments);
-            }
-            finally { gate.Release(); }
-        })).ConfigureAwait(false);
-        var content = nodes.Where(node => node.Segments.Count > 0).ToArray();
-        if (content.Length == 0) return false;
-        cancellationToken.ThrowIfCancellationRequested();
-        var preview = media.Content.Where(block => !string.IsNullOrWhiteSpace(block.Text)).Take(3)
-            .Select(block => TextPreviewFormatter.TrimLine(block.Text!, 48)).ToArray();
-        var forwarded = await ForwardSender.TrySendForwardAsync(message, new ForwardPackage(content, title)
-        {
-            Preview = preview, Summary = $"共 {content.Length} 条", Prompt = defaultArticleTitle,
-            ProviderId = media.ProviderId, MediaId = media.MediaId,
-        }).ConfigureAwait(false);
-        return forwarded is not null || await SendPreviewAsync().ConfigureAwait(false);
-
-        async Task<bool> SendPreviewAsync(bool forwardSinglePage = false)
-        {
-            var id = await ForwardSender.SendArticleImagesAsync(message, RenderArticleAsync, title,
-                media.MediaId, cancellationToken, forwardSinglePage).ConfigureAwait(false);
-            if (id is null) throw MediaDeliveryFailure.Image();
-            return true;
-        }
-
-        async Task<IReadOnlyList<string>> RenderArticleAsync(bool paginate, CancellationToken token)
-        {
-            if (context.CardRenderer is IArticleCardRenderer article)
-                return await article.RenderArticleAsync(media, paginate, token).ConfigureAwait(false);
-
-            var uri = context.CardRenderer is null ? null
-                : await context.CardRenderer.RenderAsync(media, ProviderCardPurpose.Article, token).ConfigureAwait(false);
-            return string.IsNullOrWhiteSpace(uri) ? [] : [uri];
-        }
     }
 
     public async Task SendOriginalImagesAsync(MessageEvent message, ParsedMedia media, string cardMessageId,
@@ -215,16 +112,18 @@ internal sealed class VisualMediaDelivery(ProviderMessageHandlerContext context,
         }
     }
 
-    public async Task<PreparedGalleryItem[]> PrepareGalleryAsync(ParsedMedia media, GalleryPresentation? gallery, CancellationToken cancellationToken)
+    public async Task<PreparedGalleryItem[]> PrepareGalleryAsync(ParsedMedia media, GalleryPresentation? gallery,
+        CancellationToken cancellationToken, bool livePhotosOnly = false)
     {
         var images = media.Assets.Where(asset => asset.Kind == MediaAssetKind.Image).Take(MediaDeliveryLimits.MaxForwardNodes).ToArray();
         using var slots = new SemaphoreSlim(4);
         var tasks = images.Select(async (image, index) =>
         {
+            var livePhoto = gallery?.LivePhotos.GetValueOrDefault(index);
+            if (livePhotosOnly && livePhoto is null) return new PreparedGalleryItem(null, null, null, 1);
             await slots.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                var livePhoto = gallery?.LivePhotos.GetValueOrDefault(index);
                 var imageTask = delivery.HostServices.BuildProviderImageAsync(new ProviderImageBuildRequest(
                     media.ProviderName, image.Url, media.SourceUrl, $"{image.FileNamePrefix ?? "image"}_{media.MediaId}_{index + 1:D2}",
                     request => ApplyHeaders(request, image.RequestHeaders), PersistLocalFile: livePhoto is not null), cancellationToken);
@@ -272,7 +171,8 @@ internal sealed class VisualMediaDelivery(ProviderMessageHandlerContext context,
         var audio = presentation.Gallery is not null
             ? media.Assets.FirstOrDefault(asset => asset.Kind == MediaAssetKind.Audio)
             : null;
-        var galleryTask = preparedGallery ?? PrepareGalleryAsync(media, presentation.Gallery, cancellationToken);
+        var galleryTask = preparedGallery ?? PrepareGalleryAsync(media, presentation.Gallery, cancellationToken,
+            livePhotosOnly: presentation.FullPostCard);
         var musicTask = preparedMusic ?? (audio is not null
             ? DownloadGalleryMusicAsync(media, cancellationToken)
             : Task.FromResult<string?>(null));
@@ -310,7 +210,7 @@ internal sealed class VisualMediaDelivery(ProviderMessageHandlerContext context,
                 musicMerged |= merged;
                 hasUnmergedVideo |= !merged;
             }
-            else if (!string.IsNullOrWhiteSpace(item.ImageUri))
+            else if (!presentation.FullPostCard && !string.IsNullOrWhiteSpace(item.ImageUri))
             {
                 galleryMessages.Add(new OutgoingForwardedMessage(senderId, senderName, [new ImageSegment(item.ImageUri)]));
                 hasStaticImages = true;
@@ -318,7 +218,7 @@ internal sealed class VisualMediaDelivery(ProviderMessageHandlerContext context,
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (galleryMessages.Count == 0 && images.Length > 0)
+        if (galleryMessages.Count == 0 && images.Length > 0 && !presentation.FullPostCard)
             throw MediaDeliveryFailure.Image("没有可发送的图集媒体。");
 
         var gallerySendTimer = Stopwatch.StartNew();

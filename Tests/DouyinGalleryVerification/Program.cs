@@ -1,6 +1,9 @@
 using System.Reflection;
 using System.Text.Json;
 using MyParser.Provider.Douyin.Parsing;
+using ShiroBot.SDK.Abstractions;
+using ShiroBot.SDK.Models;
+using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser;
 using Shirobot.Plugin.MyParser.Parsing;
 
@@ -22,7 +25,7 @@ if (args is ["--download-cookie-file" or "--download-fallback-cookie-file", var 
             Directory.CreateDirectory(path);
             return new ShiroBot.SDK.Plugin.TemporaryDirectory(path, DateTimeOffset.UtcNow.AddHours(1));
         }));
-    var config = new PluginConfig { DouyinFetchComments = false, LogDownloadProgress = false };
+    var config = new PluginConfig { DouyinFetchComments = false };
     using var http = new HttpClient(new NetworkProbe { InnerHandler = SafeHttpTransport.CreateHandler() }) { Timeout = TimeSpan.FromSeconds(20) };
     using var parser = new DouyinParser(config, http);
     using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
@@ -155,6 +158,50 @@ await BilibiliPresentationVerification.RunAsync();
 await ForwardFallbackVerification.RunAsync();
 await VoiceFallbackVerification.RunAsync();
 await FailureNotificationVerification.RunAsync();
+await TaskTimingVerification.RunAsync();
+
+internal sealed class TaskTimingVerification : IConsoleLogger
+{
+    private readonly TaskCompletionSource<string> _terminal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public bool IsEnabled { get; set; } = true;
+
+    public static async Task RunAsync()
+    {
+        var managerType = typeof(DouyinParser).Assembly.GetType("Shirobot.Plugin.MyParser.ParseTaskManager", true)!;
+        var triggerType = typeof(PluginConfig).Assembly.GetType("Shirobot.Plugin.MyParser.ParseTaskTrigger", true)!;
+        var manager = Activator.CreateInstance(managerType, [new PluginConfig()])!;
+        try
+        {
+            foreach (var (fail, result) in new[] { (false, "已完成"), (true, "已失败") })
+            {
+                var logger = new TaskTimingVerification();
+                using var scope = BotLog.BeginScope(logger);
+                var message = new MessageEvent
+                {
+                    Platform = "qq-official", MessageId = Guid.NewGuid().ToString("N"), Channel = Channel.Group("test"),
+                    Sender = new User("sender"), Segments = [], Timestamp = DateTimeOffset.UtcNow.AddSeconds(-7),
+                };
+                Func<CancellationToken, Task> action = _ => fail ? Task.FromException(new IOException("test failure")) : Task.CompletedTask;
+                await (Task)managerType.GetMethod("QueueAsync")!.Invoke(manager, [message, Enum.Parse(triggerType, "Auto"), action])!;
+                var line = await logger._terminal.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                var elapsed = line[(line.IndexOf("总耗时=", StringComparison.Ordinal) + "总耗时=".Length)..].Split(' ')[0];
+                if (!line.Contains($"状态={result}", StringComparison.Ordinal) || !double.TryParse(elapsed, out var seconds) || seconds < 6.9)
+                    throw new Exception($"Unexpected task result or end-to-end duration: {line}");
+            }
+        }
+        finally { await (Task)managerType.GetMethod("StopAsync")!.Invoke(manager, null)!; }
+        Console.WriteLine("Successful and failed tasks report seconds from the original message timestamp.");
+    }
+
+    public void Log(string message)
+    {
+        if (message.Contains("总耗时=", StringComparison.Ordinal)) _terminal.TrySetResult(message);
+    }
+    public void Info(string message) => Log(message);
+    public void Success(string message) => Log(message);
+    public void Warning(string message) => Log(message);
+    public void Error(string message) => Log(message);
+}
 
 internal sealed class DetailCapture : DelegatingHandler
 {

@@ -26,15 +26,19 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
     private LocalVideoHttpServer? _localVideoHttpServer;
     private readonly Lock _localMediaHttpLock = new();
 
+    internal ArticleImageReplies ArticleImageReplies { get; }
+    internal ParseTaskManager? TaskManager { get; set; }
+
     public ProviderHostServices(IBotContext context, PluginConfig pluginConfig)
     {
         this.context = context;
         this.pluginConfig = pluginConfig;
         string? ResolveLocalUrl(Uri uri) => _localVideoHttpServer?.ResolveRegisteredPath(uri);
+        ArticleImageReplies = new ArticleImageReplies(ResolveLocalUrl);
         _messageSender = new ProviderMessageSender(context, new ImageUploadPreparation(
             ResolveLocalUrl,
             (bytes, extension) => BuildImageUriAsync(bytes, "upload_image", extension, CancellationToken.None),
-            pluginConfig)) { ResolveRegisteredPath = ResolveLocalUrl };
+            pluginConfig)) { ResolveRegisteredPath = ResolveLocalUrl, Config = pluginConfig };
         _reactionService = new ProviderReactionService(context);
         _statusSender = new ProviderStatusSender(_messageSender, this);
         _failureReporter = new ProviderFailureReporter(_statusSender);
@@ -104,33 +108,54 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
 
     public void UnregisterLocalVideoFile(string? path) => _localVideoHttpServer?.UnregisterFile(path);
 
-    public async Task<string> RenderCardUriAsync<TControl>(object? model, string providerId, string mediaId,
-        CancellationToken cancellationToken = default, ControlRenderOptions? options = null) where TControl : Control, new()
+    public Task<string> RenderCardUriAsync<TControl>(object? model, string providerId, string mediaId,
+        CancellationToken cancellationToken = default, ControlRenderOptions? options = null) where TControl : Control, new() =>
+        RenderCardUriAsync<TControl>(model, providerId, mediaId, cancellationToken, options, preserveDetail: false);
+
+    public Task<string> RenderCardUriAsync<TControl>(object? model, string providerId, string mediaId,
+        CancellationToken cancellationToken, ControlRenderOptions? options, bool preserveDetail) where TControl : Control, new() =>
+        RenderCardUriAsync<TControl>(model, providerId, mediaId, cancellationToken, options, preserveDetail, pngReady: null);
+
+    internal async Task<string> RenderCardUriAsync<TControl>(object? model, string providerId, string mediaId,
+        CancellationToken cancellationToken, ControlRenderOptions? options, bool preserveDetail, Action? pngReady) where TControl : Control, new()
     {
+        ParseTaskLog.Stage(ParseTaskStage.Rendering, $"provider={providerId}, media_id={mediaId}");
         options ??= new ControlRenderOptions(RenderTheme.Auto, CardRenderSettings.Dpi);
         var protocol = pluginConfig.FileProtocol;
         if (protocol == 0)
         {
-            var png = await context.RenderControlPngAsync<TControl>(model, options, cancellationToken).ConfigureAwait(false);
-            return await BuildRenderedCardUriAsync(png, providerId, mediaId, cancellationToken).ConfigureAwait(false);
+            byte[] png;
+            using (ParseTaskLog.BeginStage(ParseTaskStage.Rendering))
+                png = await context.RenderControlPngAsync<TControl>(model, options, cancellationToken).ConfigureAwait(false);
+            pngReady?.Invoke();
+            return await BuildRenderedCardUriAsync(png, providerId, mediaId, cancellationToken, preserveDetail).ConfigureAwait(false);
         }
         if (protocol is not (1 or 2)) throw new InvalidOperationException("无效的 FileProtocol。");
-        var rendered = await context.RenderControlPngToFileUriAsync<TControl>(model, options, cancellationToken).ConfigureAwait(false);
+        string rendered;
+        using (ParseTaskLog.BeginStage(ParseTaskStage.Rendering))
+            rendered = await context.RenderControlPngToFileUriAsync<TControl>(model, options, cancellationToken).ConfigureAwait(false);
         var source = new Uri(rendered).LocalPath;
         try
         {
+            pngReady?.Invoke();
+            using var output = ParseTaskLog.BeginStage(ParseTaskStage.ProcessingCard);
             cancellationToken.ThrowIfCancellationRequested();
             var stem = CreateImagePath($"{providerId}_{mediaId}_card");
-            var path = await RenderedCardCompression.SaveFileAsync(source, stem, cancellationToken).ConfigureAwait(false);
+            var path = await RenderedCardCompression.SaveFileAsync(source, stem, cancellationToken, preserveDetail).ConfigureAwait(false);
             return PublishImageFile(path, protocol);
         }
         finally { File.Delete(source); }
     }
 
-    public async Task<string> BuildRenderedCardUriAsync(
-        byte[] png, string providerId, string mediaId, CancellationToken cancellationToken = default)
+    public Task<string> BuildRenderedCardUriAsync(
+        byte[] png, string providerId, string mediaId, CancellationToken cancellationToken = default) =>
+        BuildRenderedCardUriAsync(png, providerId, mediaId, cancellationToken, preserveDetail: false);
+
+    private async Task<string> BuildRenderedCardUriAsync(
+        byte[] png, string providerId, string mediaId, CancellationToken cancellationToken, bool preserveDetail)
     {
-        using var encoded = await RenderedCardCompression.TryEncodeAsync(png, cancellationToken).ConfigureAwait(false);
+        using var output = ParseTaskLog.BeginStage(ParseTaskStage.ProcessingCard);
+        using var encoded = await RenderedCardCompression.TryEncodeAsync(png, cancellationToken, preserveDetail).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var prefix = $"{providerId}_{mediaId}_card";
         if (encoded is null) return await BuildImageUriAsync(png, prefix, ".png", cancellationToken).ConfigureAwait(false);
@@ -432,26 +457,17 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
 
     public Bitmap? DecodeImageFileForRender(string path) => MediaBitmapDecoder.DecodeImageFileForRender(path);
 
+    public Bitmap? DecodeBase64ImageForRender(string uri, int maxWidth, int maxHeight) =>
+        MediaBitmapDecoder.DecodeBase64ImageForRender(uri, maxWidth, maxHeight);
+
+    public Bitmap? DecodeImageFileForRender(string path, int maxWidth, int maxHeight) =>
+        MediaBitmapDecoder.DecodeImageFileForRender(path, maxWidth, maxHeight);
+
     public Task<long> DownloadAsync(
         HttpRangeDownloadRequest request,
-        bool logProgress,
-        int intervalSeconds,
-        string logPrefix,
-        string identifierName,
         CancellationToken cancellationToken = default)
     {
-        return _downloadService.DownloadAsync(pluginConfig, request, logProgress, intervalSeconds, logPrefix, identifierName, cancellationToken);
-    }
-
-    public Task<(long? ContentLength, bool AcceptRanges)> ProbeDownloadAsync(
-        HttpRangeDownloadRequest request,
-        bool logProgress,
-        int intervalSeconds,
-        string logPrefix,
-        string identifierName,
-        CancellationToken cancellationToken = default)
-    {
-        return _downloadService.ProbeDownloadAsync(pluginConfig, request, logProgress, intervalSeconds, logPrefix, identifierName, cancellationToken);
+        return _downloadService.DownloadAsync(pluginConfig, request, cancellationToken);
     }
 
     private LocalVideoHttpServer GetLocalVideoHttpServer()
@@ -461,6 +477,7 @@ internal sealed class ProviderHostServices : IProviderHostServices, IDisposable
 
     public void Dispose()
     {
+        ArticleImageReplies.Dispose();
         _localVideoHttpServer?.Dispose();
         _localVideoHttpServer = null;
     }

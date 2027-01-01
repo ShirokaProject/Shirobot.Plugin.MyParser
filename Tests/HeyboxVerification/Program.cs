@@ -11,6 +11,7 @@ using Shirobot.Plugin.MyParser.MessageHandling;
 using MyParser.Provider.Heybox.Views;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Media;
 using Shirobot.Plugin.MyParser.Views;
 using ShiroBot.SDK.Models;
@@ -122,7 +123,6 @@ static void VerifyPost()
     if (!post.PlainText!.Contains("Hello & world")) throw new Exception("Missing body.");
     using var empty = JsonDocument.Parse("""{"status":"ok","result":{}}""");
     Throws<HeyboxParseException>(() => HeyboxPostReader.Read(empty.RootElement, "", "1"));
-    VerifyArticlePresentation(post);
     VerifyArticleImages();
 }
 
@@ -158,31 +158,13 @@ static void VerifyLivePhotoGallery()
     Equal(0, module.Describe(media, config).Gallery?.LivePhotos.Count ?? 0);
 }
 
-static void VerifyArticlePresentation(HeyboxParseResult post)
-{
-    VerifyArticleMediaPresentation(new ParsedMedia
-    {
-        ProviderId = "heybox", ProviderName = "小黑盒", MediaId = post.LinkId,
-        Kind = post.IsArticle ? ParsedMediaKind.Article : ParsedMediaKind.Gallery,
-    });
-}
-
-static void VerifyArticleMediaPresentation(ParsedMedia media)
-{
-    Equal(ParsedMediaKind.Article, media.Kind);
-    var presentation = ((IProviderMediaPresentation)new HeyboxProviderModule()).Describe(media, new PluginConfig());
-    Equal<string?>(null, presentation.ForwardArticleTitle);
-    Equal(false, presentation.UseMainCard);
-    Equal(CoverMode.RenderWithoutImage, presentation.CoverMode);
-}
-
 static void VerifyArticleImages()
 {
-    var body = JsonSerializer.Serialize(new object[]
+    var body = new object[]
     {
         new { type = "html", text = "<p>Before</p><img data-original=\"https://imgheybox.max-c.com/web/body/thumb.jpeg\"><p>After</p>" },
-        new { type = "img", url = "https://imgheybox1.max-c.com/web/body/thumb.jpeg?thumbnail/850x1450" },
-    });
+        new { type = "img", url = "https://imgheybox1.max-c.com/web/body/thumb.jpeg?thumbnail/850x1450", desc = "Original caption" },
+    };
     using var document = JsonDocument.Parse(JsonSerializer.Serialize(new { result = new
     {
         link = new { title = "Article", text = body, is_article = 0, use_concept_type = 0 },
@@ -192,6 +174,7 @@ static void VerifyArticleImages()
     Equal(1, article.ImageUrls.Count);
     Equal("Before", article.Blocks[0].Text);
     Equal(HeyboxArticleBlockType.Image, article.Blocks[1].Type);
+    Equal("Original caption", article.Blocks[1].Caption);
     Equal("After", article.Blocks[2].Text);
     Equal(3, article.Blocks.Count);
 }
@@ -211,7 +194,7 @@ static async Task VerifyArticleRenderer(ParsedMedia media)
         return Task.FromResult("file:///heybox-article.png");
     };
     var renderer = new HeyboxMediaCardRenderer(new ProviderCardRenderContext(null!, new PluginConfig(), host));
-    var cards = await renderer.RenderArticleAsync(media, paginate: true, default);
+    var cards = await renderer.RenderArticleAsync(media, maxPages: null, default);
     Equal(1, cards.Count);
     Equal(1, models.Count);
     var expectedText = media.Content.Where(block => !string.IsNullOrWhiteSpace(block.Text)).Select(block => block.Text!.Trim()).ToArray();
@@ -222,8 +205,11 @@ static async Task VerifyArticleRenderer(ParsedMedia media)
 
 static async Task VerifyCompleteLayout()
 {
+    if (Application.Current is null)
+        AppBuilder.Configure<Application>().UseSkia()
+            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
     var media = new ParsedMedia { ProviderId = "heybox", ProviderName = "小黑盒", MediaId = "layout" };
-    foreach (var paginate in new[] { true, false })
+    foreach (var (maxPages, expectedPages) in new (int?, int)[] { (null, 6), (3, 3), (1, 1) })
     {
         var host = DispatchProxy.Create<IProviderHostServices, RenderHost>();
         var ranges = new List<(double Top, double Bottom)>();
@@ -233,18 +219,19 @@ static async Task VerifyCompleteLayout()
             control.DataContext = arguments![0];
             control.Measure(Size.Infinity);
             control.Arrange(new Rect(control.DesiredSize));
-            var content = control.Children[0];
-            var scale = (content.RenderTransform as ScaleTransform)?.ScaleY ?? 1;
-            var top = -content.Bounds.Y / scale;
-            ranges.Add((top, top + control.DesiredSize.Height / scale));
+            var body = (Canvas)control.Children[0];
+            var article = body.Children[0];
+            var scale = (article.RenderTransform as ScaleTransform)?.ScaleY ?? 1;
+            var top = -Canvas.GetTop(article) / scale;
+            ranges.Add((top, top + body.Bounds.Height / scale));
             if (control.DesiredSize.Height * Shirobot.Plugin.MyParser.CardRendering.CardRenderSettings.Dpi / 96 > 12000.01) throw new Exception("Unbounded article image.");
             return Task.FromResult($"file:///page-{ranges.Count}.png");
         };
-        var pages = await ArticlePreview<FixedHeightArticle>.RenderAsync(host, new object(), media, paginate, default, complete: true);
-        Equal(paginate ? 5 : 1, pages.Count);
+        var pages = await ArticlePages<FixedHeightArticle>.RenderAsync(host, new object(), media, maxPages, default);
+        Equal(expectedPages, pages.Count);
         Equal(0d, ranges[0].Top);
         if (Math.Abs(ranges[^1].Bottom - FixedHeightArticle.ArticleHeight) > 0.01)
-            throw new Exception("Article tail was clipped.");
+            throw new Exception($"Article tail was clipped: cap={maxPages}, measured end={ranges[^1].Bottom}, expected end={FixedHeightArticle.ArticleHeight}.");
         for (var index = 1; index < ranges.Count; index++)
             if (ranges[index].Top > ranges[index - 1].Bottom)
                 throw new Exception("Article pagination skipped content.");
@@ -253,23 +240,26 @@ static async Task VerifyCompleteLayout()
 
 static async Task VerifyArticleDelivery()
 {
-    foreach (var scenario in new[] { "forward", "unsupported", "rejected" })
+    foreach (var scenario in new[] { "forward", "unsupported", "rejected", "over-limit" })
     {
         var host = DispatchProxy.Create<IProviderHostServices, RenderHost>();
         var images = new List<string>();
-        var renders = new List<bool>();
+        var anchors = new List<(string Id, string? Page)>();
+        var pages = Enumerable.Range(1, scenario == "over-limit" ? 31 : 3)
+            .Select(page => $"file:///page-{page}.png").ToArray();
         ((RenderHost)(object)host).InvokeMethod = (method, arguments) =>
         {
             if (method.Name == "SendSegmentsAsync")
             {
                 if (scenario == "rejected") throw new NotSupportedException("Forward unavailable.");
+                Equal("forward", scenario);
                 var raw = (RawSegment)((IReadOnlyList<MessageSegment>)arguments![1]!).Single();
                 Equal(3, ((ShiroBot.Model.QQ.QOutgoingForward)raw.Payload).Messages.Count);
                 return Task.FromResult(new SentMessage("forward"));
             }
             if (method.Name != "SendImageAsync") throw new NotSupportedException(method.Name);
             images.Add(((ImageSegment)arguments![1]!).Uri);
-            return Task.FromResult(new SentMessage("image"));
+            return Task.FromResult(new SentMessage($"image-{images.Count}"));
         };
         using var replies = new ReplyDownloadSubscriptions();
         var sender = new ForwardFallbackSender(null, host, replies, () => scenario != "unsupported");
@@ -278,17 +268,14 @@ static async Task VerifyArticleDelivery()
             Platform = "qq", SelfId = "bot", MessageId = "source",
             Channel = Channel.Group("group"), Sender = new User("user"), Segments = [],
         };
-        var id = await sender.SendArticleImagesAsync(message, (paginate, _) =>
-        {
-            renders.Add(paginate);
-            return Task.FromResult<IReadOnlyList<string>>(paginate
-                ? ["file:///page-1.png", "file:///page-2.png", "file:///page-3.png"] : ["file:///full.png"]);
-        }, "Article", "article", default);
-        Equal(scenario == "forward" ? "forward" : "image", id);
-        Equal(scenario == "forward" ? 0 : 1, images.Count);
-        if (images.Count > 0) Equal("file:///full.png", images[0]);
-        Equal(scenario == "rejected" ? 2 : 1, renders.Count);
-        if (scenario != "forward") Equal(false, renders[^1]);
+        var id = await sender.SendArticleImagesAsync(message, pages, "Article", "article", default,
+            (messageId, page) => anchors.Add((messageId, page)));
+        Equal(scenario == "forward" ? "forward" : "image-1", id);
+        Equal(true, images.SequenceEqual(scenario == "forward" ? [] : pages));
+        var expectedAnchors = scenario == "forward"
+            ? new (string Id, string? Page)[] { ("forward", null) }
+            : pages.Select((page, index) => ($"image-{index + 1}", (string?)page)).ToArray();
+        Equal(true, anchors.SequenceEqual(expectedAnchors));
     }
 }
 
@@ -361,7 +348,7 @@ static async Task VerifyRequests()
         }));
         if (media.Kind == ParsedMediaKind.Article)
         {
-            VerifyArticleMediaPresentation(media);
+            Equal(ParsedMediaKind.Article, media.Kind);
             await VerifyArticleRenderer(media);
         }
         if (Environment.GetEnvironmentVariable("HEYBOX_RAW_PATH") is { Length: > 0 } output)

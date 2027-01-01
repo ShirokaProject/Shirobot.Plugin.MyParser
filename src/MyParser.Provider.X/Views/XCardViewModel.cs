@@ -38,6 +38,7 @@ public sealed class XCardViewModel
     public string KindText { get; init; } = string.Empty;
     public string MediaPage { get; init; } = string.Empty;
     public string Description { get; init; } = string.Empty;
+    public int DescriptionMaxLines { get; init; } = 8;
     public string ReplyCount { get; init; } = string.Empty;
     public string RetweetCount { get; init; } = string.Empty;
     public string LikeCount { get; init; } = string.Empty;

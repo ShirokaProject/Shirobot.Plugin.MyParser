@@ -117,12 +117,6 @@ internal sealed class ForwardFallbackSender(
         return Log(package, ForwardDeliveryLevel.OnReply);
     }
 
-    public bool CanForwardArticleContent(MessageEvent message, IReadOnlyList<MediaContentBlock> content) =>
-        content.Count <= MediaDeliveryLimits.MaxArticleForwardNodes
-        && content.Count(block => block.Kind is MediaContentKind.Image or MediaContentKind.Video) <= MediaDeliveryLimits.MaxArticleForwardMedia
-        && content.Sum(block => (long)(block.Text?.Length ?? 0) + (block.Caption?.Length ?? 0)) <= MediaDeliveryLimits.MaxArticleForwardTextLength
-        && (CanSendForward(message, GetCapabilities(message), content.Count) || CanForwardArticlePages(message));
-
     private MessageCapabilities? GetCapabilities(MessageEvent message) => MessageCapabilityProbe.Get(messages, message);
 
     /// <summary>QQ 合并转发走 Raw 段；能力未知（老适配器）时只要是 QQ 就先试一次。</summary>
@@ -131,7 +125,7 @@ internal sealed class ForwardFallbackSender(
         && string.Equals(message.Platform, "qq", StringComparison.OrdinalIgnoreCase)
         && (capabilities is null || capabilities.NativeFeatures.HasFlag(MessageFeatures.Raw));
 
-    public bool CanForwardArticlePages(MessageEvent message)
+    public bool CanForwardArticle(MessageEvent message)
     {
         if (message.Channel.Type != ChannelType.Group || string.IsNullOrWhiteSpace(message.SelfId)
             || !string.Equals(message.Platform, "qq", StringComparison.OrdinalIgnoreCase))
@@ -231,36 +225,36 @@ internal sealed class ForwardFallbackSender(
         }
     }
 
-    public async Task<string?> SendArticleImagesAsync(
-        MessageEvent message, Func<bool, CancellationToken, Task<IReadOnlyList<string>>> render,
-        string? title, string mediaId, CancellationToken cancellationToken, bool forwardSinglePage = false)
+    public async Task<string?> SendArticleImagesAsync(MessageEvent message, IReadOnlyList<string> pages,
+        string title, string mediaId, CancellationToken cancellationToken, Action<string, string?>? onSent = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var canForward = CanForwardArticlePages(message);
-        var pages = await render(canForward, cancellationToken).ConfigureAwait(false);
-        if (canForward && (pages.Count > 1 || forwardSinglePage && pages.Count == 1))
+        if (pages.Count is > 1 and <= MediaDeliveryLimits.MaxForwardNodes && CanForwardArticle(message))
         {
             var nodes = pages.Select((page, index) => new OutgoingForwardedMessage(
                 message.SelfId!, "MyParser", [new ImageSegment(page) { Summary = $"第 {index + 1} 页" }])).ToArray();
-            var package = new ForwardPackage(nodes, string.IsNullOrWhiteSpace(title) ? "文章预览" : TextPreviewFormatter.TrimLine(title, 48))
+            var package = new ForwardPackage(nodes, TextPreviewFormatter.TrimLine(title, 48))
             {
                 Summary = $"共 {nodes.Length} 页",
                 MediaId = mediaId,
             };
             cancellationToken.ThrowIfCancellationRequested();
             var forwarded = await TrySendForwardAsync(message, package).ConfigureAwait(false);
-            if (forwarded is not null) return forwarded;
-
-            if (pages.Count > 1)
+            if (forwarded is not null)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                pages = await render(false, cancellationToken).ConfigureAwait(false);
+                onSent?.Invoke(forwarded, null);
+                return forwarded;
             }
         }
 
-        return pages.Count == 0
-            ? null
-            : await SendImageGetIdAsync(message, pages[0], cancellationToken).ConfigureAwait(false);
+        string? firstId = null;
+        foreach (var page in pages)
+        {
+            var id = await SendImageGetIdAsync(message, page, cancellationToken).ConfigureAwait(false);
+            onSent?.Invoke(id, page);
+            firstId ??= id;
+        }
+        return firstId;
     }
 
     private async Task<string> SendImageGetIdAsync(MessageEvent message, string uri, CancellationToken cancellationToken)

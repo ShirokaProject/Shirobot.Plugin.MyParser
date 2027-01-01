@@ -89,7 +89,7 @@
 
             <!-- 正文 -->
             <TextBlock Text="{Binding Description}" FontSize="13" Foreground="{DynamicResource CardTextPrimary}"
-                       TextWrapping="Wrap" MaxLines="8" LineHeight="19" />
+                       TextWrapping="Wrap" MaxLines="{Binding DescriptionMaxLines}" LineHeight="19" />
 
             <!-- 统计 -->
             <Border Height="1" Background="{DynamicResource CardDivider}" />

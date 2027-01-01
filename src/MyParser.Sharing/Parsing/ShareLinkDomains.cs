@@ -45,9 +45,12 @@ internal static partial class ShareLinkDomains
         return null;
     }
 
-    public static string? ExtractSupportedLink(string text) =>
-        EnumerateLinks(text).FirstOrDefault(uri => uri.AbsolutePath.Length > 1
-            && FindPlatform(uri.IdnHost) is not null)?.AbsoluteUri;
+    public static bool IsSupportedUri(Uri uri) =>
+        FindPlatform(uri.IdnHost) is not null
+        && (uri.AbsolutePath.Length > 1 || uri.Query.Length > 0 || uri.Fragment.StartsWith("#/", StringComparison.Ordinal));
+
+    public static string? ExtractSupportedLink(string? text) =>
+        EnumerateLinks(text).FirstOrDefault(IsSupportedUri)?.AbsoluteUri;
 
     public static IEnumerable<Uri> EnumerateLinks(string? text) =>
         EnumerateCandidates(text?.Replace("\\/", "/", StringComparison.Ordinal)).Select(link => link.Uri);
@@ -57,7 +60,7 @@ internal static partial class ShareLinkDomains
         if (string.IsNullOrWhiteSpace(text)) yield break;
         foreach (Match match in LinkRegex().Matches(text))
         {
-            var candidate = match.Value.TrimEnd('.', ',', ';', '!', '?', '，', '。', '；', '！', '？', '、', ')', '）', ']', '】', '》', '}');
+            var candidate = match.Value.TrimEnd('.', ',', ';', '!', '?', '，', '。', '；', '！', '？', '、', ')', '）', ']', '】', '》', '”', '’', '}');
             var url = candidate.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
                       || candidate.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
                 ? candidate

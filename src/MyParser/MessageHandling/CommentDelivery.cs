@@ -101,7 +101,7 @@ internal sealed class CommentDelivery(ProviderMessageHandlerContext context, Med
 
         contentReplies.Register(context.BotContext.Message, message, cardMessageId, ReplyDownloadSubscriptions.Lifetime, async reply =>
         {
-            var numbers = ParseRequestedImageNumbers(reply.GetPlainText());
+            var numbers = ReplyDownloadSubscriptions.ParseImageNumbers(reply.GetPlainText());
             BotLog.Info($"MyParser 开始处理评论图片编号取图请求: media_id={media.MediaId}, numbers={string.Join(',', numbers)}, total={slots.Count}, target={cardMessageId}");
             var selected = numbers.Where(n => n >= 1 && n <= slots.Count).Select(n => slots[n - 1]).ToArray();
             if (selected.Length == 0)
@@ -369,22 +369,7 @@ internal sealed class CommentDelivery(ProviderMessageHandlerContext context, Med
             || value.Equals("next", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsImageNumberReplyKeyword(string text) => ParseRequestedImageNumbers(text).Count > 0;
-
-    /// <summary>解析 "3"、"#3" 或多个编号 "1 3、5"。</summary>
-    private static IReadOnlyList<int> ParseRequestedImageNumbers(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return [];
-        var tokens = text.Trim().Split([' ', '\t', ',', '，', '、', '/'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (tokens.Length == 0 || tokens.Length > 10) return [];
-        var numbers = new List<int>(tokens.Length);
-        foreach (var raw in tokens)
-        {
-            if (!int.TryParse(raw.TrimStart('#', '＃'), out var number) || number <= 0) return [];
-            if (!numbers.Contains(number)) numbers.Add(number);
-        }
-        return numbers;
-    }
+    private static bool IsImageNumberReplyKeyword(string text) => ReplyDownloadSubscriptions.ParseImageNumbers(text).Count > 0;
 
     public async Task<string?> PrepareCardAsync(ParsedMedia media, CancellationToken cancellationToken)
     {

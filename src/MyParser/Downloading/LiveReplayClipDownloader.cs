@@ -42,9 +42,12 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
         Directory.CreateDirectory(dir);
         var outputPath = Path.Combine(dir, $"live_{SanitizeFileName(request.MediaId, 40)}_{DateTimeOffset.UtcNow:yyyyMMddHHmmss}.mp4");
         var durationSeconds = Math.Clamp(targetSeconds, 3, 3000);
-        var playlist = await BuildStaticReplayPlaylistAsync(request, stream.Url, dir, durationSeconds, cancellationToken);
+        LiveStaticPlaylistResult playlist;
+        using (ParseTaskLog.BeginStage(ParseTaskStage.Downloading))
+            playlist = await BuildStaticReplayPlaylistAsync(request, stream.Url, dir, durationSeconds, cancellationToken);
         var timeoutSeconds = Math.Max(30, durationSeconds * 2 + 60);
 
+        using var preparation = ParseTaskLog.BeginStage(ParseTaskStage.Preparing);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         linkedCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
         if (!await TryBuildSharpMp4ClipAsync(request, stream, playlist.Path, outputPath, linkedCts.Token))
@@ -363,13 +366,9 @@ internal sealed class LiveReplayClipDownloader(PluginConfig config, ProviderDown
             statusCode => new InvalidOperationException($"直播分片下载 HTTP {(int)statusCode}"),
             _ => new InvalidOperationException($"直播片段超过大小限制：{maxMegabytes}MB。"),
             () => new InvalidOperationException($"直播片段超过大小限制：{maxMegabytes}MB。"),
-            (index, statusCode) => new InvalidOperationException($"直播分片 {index} 不支持 Range：HTTP {(int)statusCode}"),
-            (index, contentRange) => new InvalidOperationException($"直播分片 {index} Content-Range 不匹配：{contentRange}"),
-            (index, copied, expected) => new InvalidOperationException($"直播分片 {index} 大小不匹配：{copied} != {expected}"),
-            (actual, expected) => new InvalidOperationException($"直播分片合并大小不匹配：{actual} != {expected}"),
             HttpProxy: config.GetHttpProxy(request.PlatformId));
 
-        var total = await hostServices.DownloadAsync(config, downloadRequest, config.LogDownloadProgress, 2, $"MyParser {request.PlatformDisplayName} 直播", "segment", cancellationToken);
+        var total = await hostServices.DownloadAsync(config, downloadRequest, cancellationToken);
         if (total <= 0)
         {
             throw new InvalidOperationException("直播分片下载到空文件。");

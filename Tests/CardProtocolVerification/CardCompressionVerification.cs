@@ -1,4 +1,6 @@
 using Avalonia.Controls;
+using System.Net;
+using System.Text.Json;
 using ShiroBot.SDK.Models;
 using Shirobot.Plugin.MyParser.Parsing;
 using SkiaSharp;
@@ -53,6 +55,11 @@ internal static class CardCompressionVerification
         }
 
         if (protocol is 1 or 2) await VerifyFileCardAllocationsAsync(services, protocol, http);
+        if (protocol == 0)
+        {
+            await VerifyArticlePagesAsync(services);
+            await VerifyQuotedArticleImageAsync();
+        }
 
         if (protocol == 0 && Environment.GetEnvironmentVariable("CARD_COMPRESSION_INPUT") is { Length: > 0 } path)
         {
@@ -66,6 +73,31 @@ internal static class CardCompressionVerification
             Console.WriteLine($"Card compression: {png.Length:N0} -> {output.Length:N0} bytes, {after.Width}x{after.Height}.");
         }
         Console.WriteLine($"Rendered card compression and upload verified: protocol={protocol}");
+    }
+
+    private static async Task VerifyArticlePagesAsync(IProviderHostServices services)
+    {
+        const int limit = 5 * 1024 * 1024;
+        CardRender.OutputOverride = Photo;
+        try
+        {
+            var uri = await services.RenderCardUriAsync<Border>(null, "compression", "article-small",
+                CancellationToken.None, options: null, preserveDetail: true);
+            if (!Photo.SequenceEqual(Convert.FromBase64String(uri[9..])))
+                throw new Exception("A rendered article page within the upload limit was re-encoded.");
+
+            var large = CreatePng(width: 1440, height: 1600);
+            if (large.Length <= limit) throw new Exception("Oversized article fixture is too small.");
+            CardRender.OutputOverride = large;
+            uri = await services.RenderCardUriAsync<Border>(null, "compression", "article-large",
+                CancellationToken.None, options: null, preserveDetail: true);
+            var output = Convert.FromBase64String(uri[9..]);
+            using var decoded = SKBitmap.Decode(output);
+            if (output.Length > limit || decoded.Width != 1440 || decoded.Height != 1600)
+                throw new Exception("Article encoding exceeded the upload budget or reduced pixel dimensions.");
+            Console.WriteLine($"Article page kept dimensions at {decoded.Width}x{decoded.Height}: {large.Length:N0} -> {output.Length:N0} bytes.");
+        }
+        finally { CardRender.OutputOverride = null; }
     }
 
     private static async Task VerifyFileCardAllocationsAsync(IProviderHostServices services, int protocol, HttpClient http)
@@ -92,6 +124,60 @@ internal static class CardCompressionVerification
         finally { CardRender.OutputOverride = null; }
     }
 
+    private static async Task VerifyQuotedArticleImageAsync()
+    {
+        var type = typeof(MyParser.Provider.Douyin.Parsing.DouyinParser).Assembly
+            .GetType("Shirobot.Plugin.MyParser.MessageHandling.ArticleImageReplies", true)!;
+        using var page = new SKBitmap(400, 800);
+        page.Erase(SKColors.WhiteSmoke);
+        using (var canvas = new SKCanvas(page))
+        using (var paint = new SKPaint { Color = SKColors.DarkSlateBlue })
+            canvas.DrawRect(32, 100, 285, 600, paint);
+        using var quoted = page.Resize(new SKImageInfo(240, 480), new SKSamplingOptions(SKCubicResampler.Mitchell));
+        using var jpeg = quoted.Encode(SKEncodedImageFormat.Jpeg, 76);
+        using var png = page.Encode(SKEncodedImageFormat.Png, 100);
+        using var replies = (IDisposable)Activator.CreateInstance(type,
+            [(Func<Uri, string?>)(_ => null), new QuoteImageTransport(jpeg.ToArray())])!;
+        var source = new MessageEvent
+        {
+            Platform = "qq-official", InstanceId = "test", MessageId = "card", Channel = Channel.Group("test"),
+            Sender = new User("tester"), Segments = [],
+        };
+        var sent = 0;
+        void Register(Func<MessageEvent, Task> send) => type.GetMethod("Register")!.Invoke(replies,
+            [source, $"base64://{Convert.ToBase64String(png.ToArray())}", send]);
+        Register(_ => { sent++; return Task.CompletedTask; });
+
+        var reply = source with
+        {
+            MessageId = "reply", Segments = [new QuoteSegment("REFIDX_unknown"), new TextSegment("#9")],
+            Raw = JsonSerializer.Deserialize<JsonElement>("""
+                {"resolved_reply_chain":[{"sender":{"id":"unknown"},"segments":[
+                  {"type":"image","url":"https://multimedia.nt.qq.com.cn/download?spec=0"}
+                ]}]}
+                """),
+        };
+        var canHandle = type.GetMethod("CanHandle")!;
+        var handle = type.GetMethod("HandleAsync")!;
+        if (!(bool)canHandle.Invoke(replies, [reply])! ||
+            (bool)canHandle.Invoke(replies, [reply with { Channel = Channel.Group("other") }])!)
+            throw new Exception("Image-only article replies ignored the channel scope.");
+
+        await (Task)handle.Invoke(replies, [reply, CancellationToken.None])!;
+        if (sent != 1) throw new Exception("Resized JPEG quote did not match its PNG article page.");
+
+        Register(_ => throw new Exception("An ambiguous quote selected a second article."));
+        await (Task)handle.Invoke(replies, [reply, CancellationToken.None])!;
+        if (sent != 1) throw new Exception("An ambiguous quote selected the first article.");
+        Console.WriteLine("Image-only QQ article replies matched a recompressed page and rejected ambiguous matches.");
+    }
+
+    private sealed class QuoteImageTransport(byte[] jpeg) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(jpeg) });
+    }
+
     private static async Task<byte[]> ReadAsync(string uri, int protocol, HttpClient http, string mime)
     {
         if (protocol == 0) return Convert.FromBase64String(uri[9..]);
@@ -103,9 +189,9 @@ internal static class CardCompressionVerification
         return await response.Content.ReadAsByteArrayAsync();
     }
 
-    private static byte[] CreatePng(bool transparent = false, bool monochrome = false)
+    private static byte[] CreatePng(bool transparent = false, bool monochrome = false, int width = 768, int height = 1024)
     {
-        using var bitmap = new SKBitmap(768, 1024, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var bitmap = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
         var random = new Random(42);
         var pixels = new SKColor[bitmap.Width * bitmap.Height];
         for (var index = 0; index < pixels.Length; index++)
