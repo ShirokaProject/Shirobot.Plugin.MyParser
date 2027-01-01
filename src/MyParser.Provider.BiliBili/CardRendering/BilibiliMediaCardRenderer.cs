@@ -10,14 +10,17 @@ using Shirobot.Plugin.MyParser.Views;
 
 namespace MyParser.Provider.BiliBili;
 
-internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext context) : IProviderMediaCardRenderer, IArticleCardRenderer
+internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext context) : IProviderArticleCardRenderer
 {
     public async Task<string?> RenderAsync(ParsedMedia media, ProviderCardPurpose purpose, CancellationToken cancellationToken = default)
     {
         if (purpose == ProviderCardPurpose.Article && media.Kind == ParsedMediaKind.Article)
         {
-            return (await RenderArticleAsync(media, paginate: false, cancellationToken).ConfigureAwait(false))[0];
+            return (await RenderArticleAsync(media, maxPages: 1, cancellationToken).ConfigureAwait(false))[0];
         }
+
+        if (purpose == ProviderCardPurpose.Main && media.Kind == ParsedMediaKind.Dynamic)
+            return await RenderDynamicAsync(media, cancellationToken).ConfigureAwait(false);
 
         if (purpose == ProviderCardPurpose.Comments)
         {
@@ -342,21 +345,21 @@ internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext contex
         }
     }
 
-    public async Task<IReadOnlyList<string>> RenderArticleAsync(ParsedMedia media, bool paginate, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<string>> RenderArticleAsync(ParsedMedia media, int? maxPages, CancellationToken cancellationToken)
     {
-        if (Value(media, "is_dynamic") == "true")
-            return [await RenderDynamicAsync(media, cancellationToken).ConfigureAwait(false)];
-
         var bitmaps = new ConcurrentBag<Bitmap>();
+        var imageNumbers = ArticleContent.NumberImages(media.Content);
         using var slots = new SemaphoreSlim(4);
 
-        async Task<Bitmap?> LoadAsync(string? url, string name, double avatarSize = 0)
+        async Task<Bitmap?> LoadAsync(string? url, string name, double avatarSize = 0, int? bodyIndex = null)
         {
             if (string.IsNullOrWhiteSpace(url)) return null;
             await slots.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                var bitmap = await LoadOptionalImageAsync(url, media, name, cancellationToken, avatarSize).ConfigureAwait(false);
+                var bitmap = bodyIndex is { } index
+                    ? await ArticleImageRendering.LoadBodyImageAsync(context.HostServices, media, index, cancellationToken).ConfigureAwait(false)
+                    : await LoadOptionalImageAsync(url, media, name, cancellationToken, avatarSize).ConfigureAwait(false);
                 if (bitmap is not null) bitmaps.Add(bitmap);
                 return bitmap;
             }
@@ -368,19 +371,21 @@ internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext contex
             var coverTask = LoadAsync(media.CoverUrl, "article_cover");
             var avatarTask = LoadAsync(Value(media, "author_avatar_url"), "article_avatar", 40);
             var pendantTask = LoadAsync(Value(media, "author_pendant_url"), "article_pendant", 70);
-            var blocksTask = Task.WhenAll(ArticlePreview<BiliArticleDocument>.SelectBlocks(media, paginate).Select(async (block, index) =>
+            var blocksTask = Task.WhenAll(media.Content.Select(async (block, index) =>
             {
                 switch (block.Kind)
                 {
                     case MediaContentKind.Image:
-                        var bitmap = await LoadAsync(block.Url, $"article_{index:D2}").ConfigureAwait(false);
-                        return bitmap is null ? null : BiliArticleBlockViewModel.Picture(bitmap, block.Caption ?? string.Empty);
+                        var bitmap = await LoadAsync(block.Url, $"article_{index:D2}", bodyIndex: index).ConfigureAwait(false);
+                        var number = imageNumbers.GetValueOrDefault(index);
+                        return bitmap is null ? BiliArticleBlockViewModel.Paragraph(ArticleContent.UnavailableImageText(block, number))
+                            : BiliArticleBlockViewModel.Picture(bitmap, block.Caption, number);
                     case MediaContentKind.Heading:
                         return string.IsNullOrWhiteSpace(block.Text) ? null : BiliArticleBlockViewModel.Heading(block.Text.Trim(), block.Level);
                     case MediaContentKind.Quote:
                         return string.IsNullOrWhiteSpace(block.Text) ? null : BiliArticleBlockViewModel.Quote(block.Text.Trim());
                     case MediaContentKind.Video:
-                        return null;
+                        return string.IsNullOrWhiteSpace(block.Url) ? null : BiliArticleBlockViewModel.Paragraph($"正文视频：{block.Url}");
                     default:
                         return string.IsNullOrWhiteSpace(block.Text) ? null : BiliArticleBlockViewModel.Paragraph(block.Text.Trim());
                 }
@@ -416,8 +421,8 @@ internal sealed class BilibiliMediaCardRenderer(ProviderCardRenderContext contex
                 ],
                 Blocks = (await blocksTask.ConfigureAwait(false)).OfType<BiliArticleBlockViewModel>().ToArray(),
             };
-            return await ArticlePreview<BiliArticleDocument>.RenderAsync(
-                context.HostServices, model, media, paginate, cancellationToken).ConfigureAwait(false);
+            return await ArticlePages<BiliArticleDocument>.RenderAsync(
+                context.HostServices, model, media, maxPages, cancellationToken).ConfigureAwait(false);
         }
         finally
         {

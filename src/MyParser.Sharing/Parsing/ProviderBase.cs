@@ -34,14 +34,16 @@ public abstract class ProviderMessageHandlerBase(ProviderMessageHandlerContext c
         CancellationToken cancellationToken = default,
         ParseRequestMode mode = ParseRequestMode.Full)
     {
-        ParseTaskLog.Info($"开始解析: provider={PrimaryProvider.Id}, mode={mode}, stage=parse");
+        ParseTaskLog.Stage(ParseTaskStage.Parsing, $"provider={PrimaryProvider.Id}, mode={mode}");
         await ReactAsync(message, "351", ReactionPlatformName).ConfigureAwait(false);
         var timer = Stopwatch.StartNew();
-        var stage = "parse";
+        var stage = ParseTaskStage.Parsing;
         try
         {
-            var result = await NetworkRetry.ExecuteAsync(token => PrimaryProvider.ParseWithResultAsync(text, token),
-                Config.NetworkRetryCount, cancellationToken, "parse").ConfigureAwait(false);
+            ProviderParseResult result;
+            using (ParseTaskLog.BeginStage(ParseTaskStage.Parsing))
+                result = await NetworkRetry.ExecuteAsync(token => PrimaryProvider.ParseWithResultAsync(text, token),
+                    Config.NetworkRetryCount, cancellationToken, "parse").ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             if (result.Media is not { } media)
             {
@@ -53,7 +55,7 @@ public abstract class ProviderMessageHandlerBase(ProviderMessageHandlerContext c
             }
 
             ParseTaskLog.Success($"作品解析成功: provider={media.ProviderId}, kind={media.Kind}, assets={media.Assets.Count}, elapsed_ms={timer.ElapsedMilliseconds}");
-            stage = "delivery";
+            stage = ParseTaskStage.Delivering;
             timer.Restart();
             if (mode == ParseRequestMode.CommentsOnly)
                 await PresentCommentsOnlyAsync(message, media, cancellationToken).ConfigureAwait(false);
@@ -67,11 +69,7 @@ public abstract class ProviderMessageHandlerBase(ProviderMessageHandlerContext c
         catch (Exception ex) when (silentProviderMismatch && ParseProviderRegistry.IsProviderMismatch(ex))
         {
             await RemoveReactionAsync(message, "351", ReactionPlatformName).ConfigureAwait(false);
-            if (Config.LogParseSkipReasons || Config.DevelopmentMode)
-            {
-                var reason = ParseTaskLog.Reason("provider_mismatch", "链接与已识别的解析平台不匹配");
-                ParseTaskLog.Info($"跳过解析: stage={stage}, provider={PrimaryProvider.Id}, {reason}, elapsed_ms={timer.ElapsedMilliseconds}");
-            }
+            ParseTaskLog.Skip(ParseTaskLog.Reason("provider_mismatch", "链接与已识别的解析平台不匹配"));
         }
         catch (Exception ex)
         {

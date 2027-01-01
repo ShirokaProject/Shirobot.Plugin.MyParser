@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <Version>0.9.3</Version>
+        <Version>0.9.4</Version>
         <TargetFramework>net11.0</TargetFramework>
         <Nullable>enable</Nullable>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -49,7 +49,8 @@
                           Condition="'$(UseShiroBotSource)' == 'true'" />
     </ItemGroup>
 
-    <ItemGroup>
+    <!-- The IDE can load the project before the local codec build has produced any files. -->
+    <ItemGroup Condition="'$(DesignTimeBuild)' != 'true' or Exists('$(LocalSharpMp4Bin)SharpMP4.dll')">
         <Reference Include="SharpMP4" HintPath="$(LocalSharpMp4Bin)SharpMP4.dll" />
         <Reference Include="SharpISOBMFF" HintPath="$(LocalSharpMp4Bin)SharpISOBMFF.dll" />
         <Reference Include="SharpMP4Common" HintPath="$(LocalSharpMp4Bin)SharpMP4Common.dll" />
@@ -82,7 +83,8 @@
                       Link="Providers\%(RecursiveDir)%(Filename)%(Extension)" />
     </ItemGroup>
 
-    <Target Name="BuildLocalSharpMp4" BeforeTargets="ResolveAssemblyReferences">
+    <Target Name="BuildLocalSharpMp4" BeforeTargets="ResolveAssemblyReferences"
+            Condition="'$(DesignTimeBuild)' != 'true'">
         <MSBuild Projects="$(LocalSharpMp4Root)\SharpMP4\SharpMP4.csproj"
                  Targets="Restore;Build"
                  Properties="Configuration=$(Configuration);TargetFramework=net11.0;LangVersion=15.0;Features=runtime-async=on;AutoGenerateCode=false;GeneratePackageOnBuild=false;ManagePackageVersionsCentrally=false" />

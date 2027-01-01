@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using ShiroBot.Model.QQ;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
@@ -14,16 +13,19 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
     private readonly AudioDelivery _audio;
     private readonly VideoDelivery _video;
     private readonly VisualMediaDelivery _visual;
+    private readonly ArticleDelivery _articles;
     private readonly CommentDelivery _comments;
 
     public UnifiedMediaMessageHandler(ProviderMessageHandlerContext context) : base(context)
     {
         _replyPreviewHandler = context.ReplyPreviewHandler;
         _presentation = context.Module as IProviderMediaPresentation;
+        _contentReplies.TaskManager = (context.HostServices as ProviderHostServices)?.TaskManager;
         var delivery = new MediaDeliveryContext(context, ReactionPlatformName, _contentReplies);
         _audio = new AudioDelivery(context, delivery, _contentReplies);
         _video = new VideoDelivery(context, delivery);
-        _visual = new VisualMediaDelivery(context, delivery, _video, _audio);
+        _visual = new VisualMediaDelivery(context, delivery, _audio);
+        _articles = new ArticleDelivery(context.CardRenderer as IProviderArticleCardRenderer, delivery, _video);
         _comments = new CommentDelivery(context, delivery, _contentReplies);
     }
 
@@ -42,14 +44,15 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
         CancellationToken cancellationToken)
     {
         var presentation = _presentation?.Describe(media, Config) ?? MediaPresentation.Default;
-        var timer = Stopwatch.StartNew();
         // 开发模式必须在启动任何媒体预下载、编码或原文件回复订阅之前返回。
         if (Config.DevelopmentMode)
         {
             LogDevelopmentDownloadLinks(media);
-            var previewId = await _visual.SendCoverAsync(message, media, presentation, cancellationToken, previewOnly: true).ConfigureAwait(false);
+            if (media.Kind == ParsedMediaKind.Article || presentation.FullPostCard)
+                await _articles.SendAsync(message, media, cancellationToken, previewOnly: true).ConfigureAwait(false);
+            else
+                await _visual.SendCoverAsync(message, media, presentation, cancellationToken, previewOnly: true).ConfigureAwait(false);
             await ReactAsync(message, "426", ReactionPlatformName).ConfigureAwait(false);
-            ParseTaskLog.Info($"开发模式预览: provider={media.ProviderId}, stage=delivery, card_sent={previewId is not null}, elapsed_ms={timer.ElapsedMilliseconds}");
             return;
         }
 
@@ -67,7 +70,8 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
                 ? _visual.DownloadGalleryMusicAsync(media, preparationCts.Token)
                 : null;
         var galleryDownload = media.Kind == ParsedMediaKind.Gallery
-            ? _visual.PrepareGalleryAsync(media, presentation.Gallery, preparationCts.Token)
+            && (!presentation.FullPostCard || presentation.Gallery?.LivePhotos.Count > 0)
+            ? _visual.PrepareGalleryAsync(media, presentation.Gallery, preparationCts.Token, livePhotosOnly: presentation.FullPostCard)
             : null;
         var prepareVoice = media.Kind == ParsedMediaKind.Track
             || hasArticleMusic
@@ -80,7 +84,7 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
         try
         {
             await PresentPreparedAsync(message, media, presentation, videoDownload, audioDownload, galleryDownload, recordPreparation,
-                timer, preparationCts.Token).ConfigureAwait(false);
+                preparationCts.Token).ConfigureAwait(false);
         }
         finally
         {
@@ -124,10 +128,10 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
         Task<string?>? audioDownload,
         Task<VisualMediaDelivery.PreparedGalleryItem[]>? galleryDownload,
         Task<IReadOnlyList<RecordOutgoingSegment>>? recordPreparation,
-        Stopwatch timer,
         CancellationToken cancellationToken)
     {
-        var coverMessageId = await _visual.SendCoverAsync(message, media, presentation, cancellationToken).ConfigureAwait(false);
+        var coverMessageId = media.Kind == ParsedMediaKind.Article || presentation.FullPostCard ? null
+            : await _visual.SendCoverAsync(message, media, presentation, cancellationToken).ConfigureAwait(false);
         if (coverMessageId is not null)
         {
             if (presentation.Selection is { RegisterOnCover: true } coverSelection)
@@ -177,16 +181,22 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
                         preparedDownload: audioDownload, preparedRecords: recordPreparation,
                         preferFileInQqGroups: presentation.PreferAudioFileInQqGroups).ConfigureAwait(false);
                     break;
-                case ParsedMediaKind.Article when presentation.ForwardArticleTitle is { } articleTitle:
-                    succeeded = await _visual.SendArticleForwardAsync(message, media, articleTitle, cancellationToken).ConfigureAwait(false);
-                    break;
                 case ParsedMediaKind.Article:
+                    await _articles.SendAsync(message, media, cancellationToken).ConfigureAwait(false);
+                    break;
+                case ParsedMediaKind.Other when presentation.FullPostCard:
+                    await _articles.SendAsync(message, media, cancellationToken, preferCard: true).ConfigureAwait(false);
+                    break;
+                case ParsedMediaKind.Dynamic:
                     succeeded = coverSent;
                     if (coverMessageId is not null && presentation.OriginalImages is { } originals)
                         await _visual.SendOriginalImagesAsync(message, media, coverMessageId, originals, cancellationToken).ConfigureAwait(false);
                     break;
                 case ParsedMediaKind.Gallery:
-                    await _visual.SendGalleryAsync(message, media, presentation, cancellationToken, galleryDownload, audioDownload, recordPreparation).ConfigureAwait(false);
+                    if (presentation.FullPostCard)
+                        await _articles.SendAsync(message, media, cancellationToken, preferCard: true).ConfigureAwait(false);
+                    if (!presentation.FullPostCard || galleryDownload is not null)
+                        await _visual.SendGalleryAsync(message, media, presentation, cancellationToken, galleryDownload, audioDownload, recordPreparation).ConfigureAwait(false);
                     break;
                 case ParsedMediaKind.Collection:
                     if (!presentation.SuppressCollectionLinks) await SendCollectionAsync(message, media).ConfigureAwait(false);
@@ -210,7 +220,6 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
                 var commentsCard = await commentsTask.ConfigureAwait(false);
                 await _comments.SendPreparedAsync(message, media, commentsCard, cancellationToken).ConfigureAwait(false);
             }
-            ParseTaskLog.Info($"投递流程结束: provider={media.ProviderId}, stage=delivery, kind={media.Kind}, cover_sent={coverSent}, elapsed_ms={timer.ElapsedMilliseconds}");
         }
         finally
         {
@@ -229,7 +238,6 @@ internal sealed class UnifiedMediaMessageHandler : ProviderMessageHandlerBase
     public override void Dispose()
     {
         _presentation?.DisposePresentation(ProviderId);
-        _audio.Dispose();
         _contentReplies.Dispose();
         base.Dispose();
     }

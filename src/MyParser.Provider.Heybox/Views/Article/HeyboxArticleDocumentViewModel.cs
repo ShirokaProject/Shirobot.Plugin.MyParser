@@ -25,6 +25,7 @@ public sealed class HeyboxArticleDocumentViewModel
     public string FooterText { get; init; } = "小黑盒 · heybox";
     public string BrandIcon { get; init; } = HeyboxIcons.Brand;
     public string KindText { get; init; } = "文章";
+    public string HeaderText => $"{BrandName} · {KindText}";
     public string Title { get; init; } = "《黑神话：悟空》全收集路线整理：每一章的隐藏 Boss 与珍玩位置";
     public string AuthorName { get; init; } = "盒友小黑";
     public string MetaText { get; init; } = "2026-11-25 发布";
@@ -72,6 +73,7 @@ public sealed class HeyboxArticleBlockViewModel
     public string Text { get; init; } = string.Empty;
     public Bitmap? Image { get; init; }
     public string Caption { get; init; } = string.Empty;
+    public int ImageNumber { get; init; }
     public int Level { get; init; } = 2;
 
     public bool IsParagraph => Kind == HeyboxArticleBlockKind.Paragraph;
@@ -103,5 +105,6 @@ public sealed class HeyboxArticleBlockViewModel
     public static HeyboxArticleBlockViewModel Heading(string text, int level) => new() { Kind = HeyboxArticleBlockKind.Heading, Text = text, Level = level };
     public static HeyboxArticleBlockViewModel Quote(string text) => new() { Kind = HeyboxArticleBlockKind.Quote, Text = text };
     public static HeyboxArticleBlockViewModel Video(string url) => new() { Kind = HeyboxArticleBlockKind.Video, Text = url };
-    public static HeyboxArticleBlockViewModel Picture(Bitmap image, string caption) => new() { Kind = HeyboxArticleBlockKind.Image, Image = image, Caption = caption };
+    public static HeyboxArticleBlockViewModel Picture(Bitmap image, string caption, int imageNumber = 0) =>
+        new() { Kind = HeyboxArticleBlockKind.Image, Image = image, Caption = caption, ImageNumber = imageNumber };
 }

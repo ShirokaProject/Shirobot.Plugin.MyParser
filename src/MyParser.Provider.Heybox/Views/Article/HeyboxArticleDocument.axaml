@@ -101,7 +101,7 @@
                                         </Canvas>
                                     </Viewbox>
                                 </Border>
-                                <TextBlock Text="小黑盒 · 文章" Foreground="{DynamicResource TextTitle}" FontSize="12"
+                                <TextBlock Text="{Binding HeaderText}" Foreground="{DynamicResource TextTitle}" FontSize="12"
                                            FontWeight="SemiBold" VerticalAlignment="Center" />
                             </StackPanel>
                         </Border>
@@ -143,13 +143,16 @@
                                        Text="{Binding Text}" FontSize="{Binding TextSize}" />
                             <StackPanel IsVisible="{Binding IsImage}" Spacing="6">
                                 <Border CornerRadius="6" ClipToBounds="True" HorizontalAlignment="Center">
-                                    <Image Source="{Binding Image}" MaxHeight="520" Stretch="Uniform" />
+                                    <Panel>
+                                        <Image Source="{Binding Image}" MaxHeight="520" Stretch="Uniform" />
+                                        <cr:ArticleImageNumberBadge Number="{Binding ImageNumber}" />
+                                    </Panel>
                                 </Border>
                                 <TextBlock IsVisible="{Binding HasCaption}" Text="{Binding Caption}" Foreground="{DynamicResource TextMeta}"
                                            FontSize="12" TextAlignment="Center" TextWrapping="Wrap" />
                             </StackPanel>
                             <TextBlock IsVisible="{Binding IsVideo}" Text="{Binding Text, StringFormat='视频 · {0}'}"
-                                       Foreground="{DynamicResource TextMeta}" FontSize="13" TextTrimming="CharacterEllipsis" />
+                                       Foreground="{DynamicResource TextMeta}" FontSize="13" TextWrapping="Wrap" />
                         </Panel>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>

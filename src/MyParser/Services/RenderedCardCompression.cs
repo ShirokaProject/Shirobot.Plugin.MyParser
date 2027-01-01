@@ -8,14 +8,15 @@ internal static class RenderedCardCompression
     private const long MaximumPixels = 64_000_000;
     private static readonly SemaphoreSlim Slots = new(2);
 
-    internal static Task<EncodedCard?> TryEncodeAsync(byte[] png, CancellationToken cancellationToken) =>
-        TryEncodeAsync(png.Length, () => SKCodec.Create(new MemoryStream(png, writable: false)), cancellationToken);
+    internal static Task<EncodedCard?> TryEncodeAsync(byte[] png, CancellationToken cancellationToken, bool preserveDetail = false) =>
+        TryEncodeAsync(png.Length, () => SKCodec.Create(new MemoryStream(png, writable: false)), cancellationToken, preserveDetail);
 
-    internal static async Task<string> SaveFileAsync(string source, string destinationStem, CancellationToken cancellationToken)
+    internal static async Task<string> SaveFileAsync(string source, string destinationStem, CancellationToken cancellationToken,
+        bool preserveDetail = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var encoded = await TryEncodeAsync(new FileInfo(source).Length, () => SKCodec.Create(source),
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken, preserveDetail).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (encoded is not null) return encoded.Save(destinationStem, cancellationToken);
         // The renderer already wrote a PNG. Transfer it directly when recompression would not help.
@@ -51,15 +52,16 @@ internal static class RenderedCardCompression
         public void Dispose() => Data.Dispose();
     }
 
-    private static async Task<EncodedCard?> TryEncodeAsync(long length, Func<SKCodec?> open, CancellationToken cancellationToken)
+    private static async Task<EncodedCard?> TryEncodeAsync(long length, Func<SKCodec?> open, CancellationToken cancellationToken,
+        bool preserveDetail)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (length < MinimumBytes) return null;
+        if (length < MinimumBytes || preserveDetail && length <= ImageUploadPreparation.MaxBytes) return null;
 
         await Slots.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return await Task.Run(() => Compress(length, open, cancellationToken), cancellationToken).ConfigureAwait(false);
+            return await Task.Run(() => Compress(length, open, cancellationToken, preserveDetail), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
@@ -72,7 +74,7 @@ internal static class RenderedCardCompression
         }
     }
 
-    private static EncodedCard? Compress(long length, Func<SKCodec?> open, CancellationToken cancellationToken)
+    private static EncodedCard? Compress(long length, Func<SKCodec?> open, CancellationToken cancellationToken, bool preserveDetail)
     {
         using var codec = open();
         if (codec is null || codec.FrameCount > 1
@@ -87,11 +89,39 @@ internal static class RenderedCardCompression
         if (pixels is null) return null;
         var opaque = pixels.ComputeIsOpaque();
         cancellationToken.ThrowIfCancellationRequested();
+        if (preserveDetail) return EncodeArticlePage(pixels, opaque, cancellationToken);
+
         using var image = SKImage.FromBitmap(bitmap);
         var encoded = image.Encode(opaque ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Webp, 88);
         if (encoded is not null && encoded.Size < length && !cancellationToken.IsCancellationRequested)
             return new EncodedCard(encoded, opaque ? ".jpg" : ".webp");
         encoded?.Dispose();
+        cancellationToken.ThrowIfCancellationRequested();
+        return null;
+    }
+
+    private static EncodedCard? EncodeArticlePage(SKPixmap pixels, bool opaque, CancellationToken cancellationToken)
+    {
+        var lossless = pixels.Encode(new SKWebpEncoderOptions(SKWebpEncoderCompression.Lossless, 50));
+        if (lossless is not null)
+        {
+            if (lossless.Size <= ImageUploadPreparation.MaxBytes && !cancellationToken.IsCancellationRequested)
+                return new EncodedCard(lossless, ".webp");
+            lossless.Dispose();
+        }
+
+        // Avoid color subsampling on opaque screenshots so colored text stays sharp.
+        foreach (var quality in new[] { 94, 88, 82 })
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var encoded = opaque
+                ? pixels.Encode(new SKJpegEncoderOptions(quality, SKJpegEncoderDownsample.Downsample444, SKJpegEncoderAlphaOption.Ignore))
+                : pixels.Encode(new SKWebpEncoderOptions(SKWebpEncoderCompression.Lossy, quality));
+            if (encoded is null) continue;
+            if (encoded.Size <= ImageUploadPreparation.MaxBytes && !cancellationToken.IsCancellationRequested)
+                return new EncodedCard(encoded, opaque ? ".jpg" : ".webp");
+            encoded.Dispose();
+        }
         cancellationToken.ThrowIfCancellationRequested();
         return null;
     }

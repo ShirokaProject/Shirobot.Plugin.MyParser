@@ -27,7 +27,7 @@ public sealed class BilibiliProviderModule : MyParserProviderModuleBase, IProvid
             CoverCaption = media.ProviderId == "bilibili-live" && media.Kind == ParsedMediaKind.Live
                 ? $"📺 播放地址: https://live.bilibili.com/blackboard/activity-player-v3.html?cid={Uri.EscapeDataString(media.MediaId)}&danmaku=0&entrance=0&recommend=0"
                 : null,
-            OriginalImages = media.ProviderId == "bilibili-article" && media.Attributes.GetValueOrDefault("is_dynamic") == "true"
+            OriginalImages = media.Kind == ParsedMediaKind.Dynamic
                 ? new OriginalImagesPresentation("哔哩哔哩动态", MediaCardPlatform.Bilibili)
                 : null,
             SuppressCollectionLinks = media.ProviderId is "bilibili" or "bilibili-bangumi",

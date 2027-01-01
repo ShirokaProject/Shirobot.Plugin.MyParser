@@ -85,9 +85,19 @@ jobs:
           Compress-Archive -Path $packageRoot -DestinationPath "release/Shirobot.Plugin.MyParser.zip" -Force
           Get-ChildItem release -Recurse -File | Select-Object FullName, Length
 
+      - name: Generate release notes
+        id: notes
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}"
+          & ./scripts/build-release-notes.ps1 -Tag $tag -Repository "${{ github.repository }}" -PackagePath "release/Shirobot.Plugin.MyParser.zip" -OutputPath "release/release-notes.md" -HostPropsPath ".shirobot-source/Directory.Build.props"
+          "tag_name=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
       - name: Upload package to Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
+          tag_name: ${{ steps.notes.outputs.tag_name }}
+          name: ${{ steps.notes.outputs.tag_name }}
           target_commitish: ${{ github.sha }}
+          body_path: release/release-notes.md
           files: release/Shirobot.Plugin.MyParser.zip

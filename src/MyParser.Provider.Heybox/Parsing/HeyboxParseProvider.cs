@@ -46,9 +46,10 @@ public sealed class HeyboxParseProvider(HeyboxParser parser) : IIncomingMessageP
             Title = result.Title,
             AuthorName = result.AuthorName,
             AuthorId = result.AuthorId,
+            PublishedAt = result.PublishTime,
             CoverUrl = result.CoverUrl,
             Description = result.Description,
-            Tags = [],
+            Tags = result.Topics,
             Kind = result.IsArticle ? ParsedMediaKind.Article : result.VideoUrls.Count > 0 ? ParsedMediaKind.Video
                 : result.ImageUrls.Count > 0 ? ParsedMediaKind.Gallery : ParsedMediaKind.Other,
             Assets = result.VideoUrls.Select(url => new MediaAsset { Kind = MediaAssetKind.Video, Url = url, Referer = result.SourceUrl })

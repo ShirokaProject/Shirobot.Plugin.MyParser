@@ -14,11 +14,12 @@ public sealed class HeyboxProviderModule : MyParserProviderModuleBase, ICookieVa
 
     MediaPresentation IProviderMediaPresentation.Describe(ParsedMedia media, PluginConfig config)
     {
-        if (media.Kind == ParsedMediaKind.Article)
-            return new() { CoverMode = CoverMode.RenderWithoutImage };
+        if (media.Kind == ParsedMediaKind.Gallery)
+            return new() { FullPostCard = true, Gallery = GalleryPresentation.FromMedia(media, config, DisplayName) };
 
-        var gallery = GalleryPresentation.FromMedia(media, config, DisplayName);
-        return gallery.LivePhotos.Count > 0 ? new() { Gallery = gallery } : MediaPresentation.Default;
+        return media.Kind == ParsedMediaKind.Other && media.Content.Any(block => !string.IsNullOrWhiteSpace(block.Text))
+            ? new() { FullPostCard = true }
+            : MediaPresentation.Default;
     }
 
     public IReadOnlyList<ProviderCookieDescriptor> CookieDescriptors =>

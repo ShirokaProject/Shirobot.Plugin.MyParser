@@ -38,17 +38,17 @@ public sealed class PluginConfig
     [ConfigField("达到上限后跳过新消息。", Label = "待处理任务上限", Min = 1, Max = 4096)]
     public int MaxPendingParseTasks { get; set; } = 64;
 
+    [ConfigField("在同一个会话中，短时间内只处理一次相同作品和解析模式。", Label = "解析防抖")]
+    public bool EnableParseDebounce { get; set; } = true;
+
+    [ConfigField("同一文本或作品可再次触发解析前的等待时间，重复触发会重置窗口，默认 3 秒。", Label = "解析防抖（秒）", Min = 1, Max = 300)]
+    public int ParseDebounceSeconds { get; set; } = 3;
+
+    [ConfigField("短时间内连续触发解析防抖时，临时拉黑该发送者并直接跳过消息。设为 0 关闭。", Label = "刷屏拉黑（秒）", Min = 0, Max = 3600)]
+    public int ParseSpamBlockSeconds { get; set; } = 60;
+
     [ConfigField("所有平台仅发送预览卡片，跳过详细内容下载，并在日志中输出待下载链接。", Label = "开发模式")]
     public bool DevelopmentMode { get; set; } = false;
-
-    [ConfigField("记录链接识别失败、配置限制和重复作品冷却等跳过原因，不影响媒体发送。", Label = "记录解析跳过原因")]
-    public bool LogParseSkipReasons { get; set; }
-
-    [ConfigField("记录选中的清晰度和编码。", Label = "记录画质")]
-    public bool LogSelectedQualityInfo { get; set; } = true;
-
-    [ConfigField("在日志中显示视频下载进度。", Label = "记录下载进度")]
-    public bool LogDownloadProgress { get; set; } = true;
 
     // 媒体
     [ConfigField("控制各平台封面，不影响正文图片。", Label = "【媒体】发送封面")]
@@ -207,8 +207,11 @@ public sealed class PluginConfig
     [ConfigField("解析和媒体下载使用通用设置中的 HTTP 代理。关闭或未填写地址时使用系统网络设置。", Label = "【YouTube】使用代理")]
     public bool YouTubeUseProxy { get; set; } = true;
 
-    [ConfigField("识别聊天中的视频链接。", Label = "【YouTube】自动解析")]
+    [ConfigField("需同时开启下方二次确认开关才会真正生效；未确认时拒绝自动解析、#解析、#纯净 与短链展开。", Label = "【YouTube】自动解析")]
     public bool AutoParseYouTubeLinks { get; set; } = false;
+
+    [ConfigField("【高风险二次确认】在 QQ 群发送 YouTube 链接存在封号风险。仅在同时开启“自动解析”和本开关后才允许处理 YouTube 链接；默认关闭。", Label = "【YouTube】确认启用（已知晓风险）")]
+    public bool ConfirmEnableYouTube { get; set; } = false;
 
     [ConfigField("仅机器人所有者和管理员可触发。", Label = "【YouTube】仅管理员触发")]
     public bool YouTubeAdminOnly { get; set; } = true;
@@ -220,8 +223,11 @@ public sealed class PluginConfig
     [ConfigField("解析和媒体下载使用通用设置中的 HTTP 代理。关闭或未填写地址时使用系统网络设置。", Label = "【X】使用代理")]
     public bool XUseProxy { get; set; } = true;
 
-    [ConfigField("识别聊天中的帖子链接。", Label = "【X】自动解析")]
+    [ConfigField("需同时开启下方二次确认开关才会真正生效；未确认时拒绝自动解析、#解析、#纯净 与短链展开。", Label = "【X】自动解析")]
     public bool AutoParseXLinks { get; set; } = false;
+
+    [ConfigField("【高风险二次确认】在 QQ 群发送 X 链接存在封号风险。仅在同时开启“自动解析”和本开关后才允许处理 X 链接；默认关闭。", Label = "【X】确认启用（已知晓风险）")]
+    public bool ConfirmEnableX { get; set; } = false;
 
     [ConfigField(Label = "【X】发送封面")]
     public bool SendXCover { get; set; } = true;
@@ -237,6 +243,15 @@ public sealed class PluginConfig
     public bool IsVideoFileUploadEnabled() => !DevelopmentMode && UploadVideoAsFile;
     public bool IsBilibiliLiveReplayEnabled() => !DevelopmentMode && SendBilibiliLiveReplayClip;
     public bool IsDouyinLiveReplayEnabled() => !DevelopmentMode && SendDouyinLiveReplayClip;
+
+    internal bool IsPlatformEnabled(SharePlatform platform) => platform switch
+    {
+        SharePlatform.Heybox => EnableHeybox,
+        SharePlatform.NetEase => EnableNetEaseCloudMusic,
+        SharePlatform.YouTube => AutoParseYouTubeLinks && ConfirmEnableYouTube,
+        SharePlatform.X => AutoParseXLinks && ConfirmEnableX,
+        _ => true,
+    };
 
     public string? GetHttpProxy(string platform) => GetHttpProxy(PlatformId(platform));
 

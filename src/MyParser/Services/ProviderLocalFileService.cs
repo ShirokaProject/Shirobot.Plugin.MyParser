@@ -71,7 +71,6 @@ internal sealed class ProviderLocalFileService(IBotContext context, ProviderMess
         var scene = GetMessageScene(message);
         var route = fileApi is null ? "file_message" : "qq_file_api";
         var contextText = $"provider={platformName}, media_id={mediaId}, stage=upload, route={route}, scene={scene}, mode={uploadMode}, bytes={fileSize}";
-        ParseTaskLog.Info($"开始上传文件: {contextText}");
 
         if (fileApi is null)
         {
@@ -95,6 +94,7 @@ internal sealed class ProviderLocalFileService(IBotContext context, ProviderMess
             return $"MessageId={sent.MessageId} Mode={uploadMode} elapsed={stopwatch.Elapsed:mm\\:ss}";
         }
 
+        using var upload = ParseTaskLog.BeginTransfer(ParseTaskStage.Uploading, $"文件, provider={platformName}, media_id={mediaId}", fileSize);
         var fileId = message.Channel.Type == ChannelType.Group
             ? await fileApi.UploadGroupFileAsync(peerId, fileUri, fileName, cancellationToken: cancellationToken).ConfigureAwait(false)
             : await fileApi.UploadPrivateFileAsync(peerId, fileUri, fileName, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -104,7 +104,7 @@ internal sealed class ProviderLocalFileService(IBotContext context, ProviderMess
             ParseTaskLog.Warning($"文件上传未确认: {contextText}, {reason}, elapsed_ms={stopwatch.ElapsedMilliseconds}");
             return $"{scene} Mode={uploadMode} status=unconfirmed (no FileId) elapsed={stopwatch.Elapsed:mm\\:ss}";
         }
-        ParseTaskLog.Success($"文件上传已确认: {contextText}, elapsed_ms={stopwatch.ElapsedMilliseconds}");
+        upload.Complete(null); // This file API does not report transferred bytes.
         return $"{scene} FileId={fileId} Mode={uploadMode} elapsed={stopwatch.Elapsed:mm\\:ss}";
     }
 

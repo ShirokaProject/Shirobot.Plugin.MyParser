@@ -84,6 +84,7 @@ public class GalleryHost : DispatchProxy
     public int SilkBuilds { get; private set; }
     public int ImagesSent { get; private set; }
     public int ImageBuilds { get; private set; }
+    public ProviderImageBuildRequest? LastImageRequest { get; private set; }
     public int ForwardAttempts { get; private set; }
     public int StandaloneSegmentSends { get; private set; }
     public List<string> Sends { get; } = [];
@@ -97,6 +98,7 @@ public class GalleryHost : DispatchProxy
         {
             case "BuildProviderImageAsync":
                 ImageBuilds++;
+                LastImageRequest = (ProviderImageBuildRequest)args![0]!;
                 return Task.FromResult(new ProviderImageBuildResult(MissingThumbnail ? "" : "base64://image", MissingThumbnail ? null : ImagePath));
             case "DownloadProviderAudioAsync":
                 AudioDownloads++;
@@ -115,8 +117,10 @@ public class GalleryHost : DispatchProxy
             case "BuildRecordUriAsync": return Task.FromResult(new Uri((string)args![0]!).AbsoluteUri);
             case "SendImageAsync":
                 ImagesSent++;
-                Sends.Add(((ImageSegment)args![1]!).Uri);
-                return Task.FromResult(new SentMessage("sent"));
+                var image = (ImageSegment)args![1]!;
+                Sends.Add(image.Uri);
+                return Task.FromResult(new SentMessage(image.Uri.StartsWith("base64://article", StringComparison.Ordinal)
+                    ? $"article-{ImagesSent}" : "sent"));
             case "SendSegmentsAsync":
                 var segments = (IReadOnlyList<MessageSegment>)args![1]!;
                 if (segments is [RawSegment { Payload: QOutgoingForward forward }])

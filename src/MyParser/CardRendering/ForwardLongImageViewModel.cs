@@ -36,6 +36,7 @@ public sealed class ForwardLongImageItem
 
     public string Text { get; init; } = string.Empty;
     public Bitmap? Image { get; init; }
+    public int ImageNumber { get; init; }
 
     public bool IsText => Image is null && !string.IsNullOrWhiteSpace(Text);
     public bool IsImage => Image is not null;

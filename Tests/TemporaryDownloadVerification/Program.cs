@@ -16,7 +16,7 @@ context.Root = root;
 var settings = Activator.CreateInstance(pluginAssembly.GetType("Shirobot.Plugin.MyParser.ProviderSettingsMonitor", true)!, bot, new PluginConfig())!;
 settings.GetType().GetMethod("InitializeRuntimeDirectories")!.Invoke(settings, null);
 var service = Activator.CreateInstance(pluginAssembly.GetType("Shirobot.Plugin.MyParser.Downloading.ProviderDownloadService", true)!)!;
-var config = new PluginConfig { LogDownloadProgress=false, MaxVideoDownloadMegabytes=2 };
+var config = new PluginConfig { MaxVideoDownloadMegabytes=2 };
 try
 {
     var fixtures = (string)runtime.GetMethod("CreateTempDirectory")!.Invoke(null, null)!;

@@ -3,7 +3,7 @@ using MyParser.Provider.X.Parsing;
 namespace MyParser.Provider.X;
 
 [MyParserProvider("x")]
-public sealed class XProviderModule : MyParserProviderModuleBase, IProviderAutoParsePolicy, IProviderResultMessageClassifier, IProviderMediaCardRendererFactory
+public sealed class XProviderModule : MyParserProviderModuleBase, IProviderAutoParsePolicy, IProviderAvailabilityPolicy, IProviderResultMessageClassifier, IProviderMediaCardRendererFactory
 {
     public override string Id => "x";
     public override string DisplayName => "X (Twitter)";
@@ -14,7 +14,9 @@ public sealed class XProviderModule : MyParserProviderModuleBase, IProviderAutoP
 
     public IProviderMediaCardRenderer CreateMediaCardRenderer(ProviderCardRenderContext context) => new XMediaCardRenderer(context);
 
-    public bool IsAutoParseEnabled(PluginConfig config) => config.AutoParseXLinks;
+    public bool IsAutoParseEnabled(PluginConfig config) => config.IsPlatformEnabled(SharePlatform.X);
+
+    public bool IsProviderEnabled(PluginConfig config) => config.IsPlatformEnabled(SharePlatform.X);
 
     public bool IsPluginResultMessage(string text)
     {

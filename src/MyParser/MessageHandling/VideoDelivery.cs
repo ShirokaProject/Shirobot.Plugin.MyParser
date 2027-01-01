@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
 using Shirobot.Plugin.MyParser.Parsing;
@@ -79,14 +81,7 @@ internal sealed class VideoDelivery(ProviderMessageHandlerContext context, Media
                 cancellationToken).ConfigureAwait(false);
 
             stage = MediaDeliveryStage.Send;
-            cancellationToken.ThrowIfCancellationRequested();
-            var sent = await delivery.HostServices.SendSegmentsAsync(message, [segment]).ConfigureAwait(false);
-            DeliveryResponseException.EnsureAccepted(sent, "video_message");
-            if (string.IsNullOrWhiteSpace(sent.MessageId))
-            {
-                stage = MediaDeliveryStage.Unconfirmed;
-                throw new DeliveryResponseException("video_message", "视频发送没有返回消息 ID，无法确认是否送达。", unconfirmed: true);
-            }
+            await SendWithConfirmationAsync(message, segment, "video_message", cancellationToken).ConfigureAwait(false);
 
             ParseTaskLog.Success($"视频已发送: provider={media.ProviderId}, stage=send");
             if (delivery.Config.IsVideoFileUploadEnabled() && !delivery.Config.UploadVideoAsFileOnlyOnVideoSendFailure)
@@ -107,8 +102,11 @@ internal sealed class VideoDelivery(ProviderMessageHandlerContext context, Media
             {
                 throw;
             }
-            if (stage == MediaDeliveryStage.Send && NetworkRetry.IsTransient(ex))
-                stage = MediaDeliveryStage.Unconfirmed;
+            if (stage == MediaDeliveryStage.Send && IsUnconfirmedSend(ex))
+            {
+                LogUnconfirmedSend(message, media, "video_message", ex);
+                return false;
+            }
 
             var fallbackUploadFailed = false;
             if (stage is MediaDeliveryStage.Prepare or MediaDeliveryStage.Send
@@ -170,14 +168,7 @@ internal sealed class VideoDelivery(ProviderMessageHandlerContext context, Media
                 cancellationToken).ConfigureAwait(false);
 
             stage = MediaDeliveryStage.Send;
-            cancellationToken.ThrowIfCancellationRequested();
-            var sent = await delivery.HostServices.SendSegmentsAsync(message, [video]).ConfigureAwait(false);
-            DeliveryResponseException.EnsureAccepted(sent, "live_replay_message");
-            if (string.IsNullOrWhiteSpace(sent.MessageId))
-            {
-                stage = MediaDeliveryStage.Unconfirmed;
-                throw new DeliveryResponseException("live_replay_message", "直播回看片段发送没有返回消息 ID，无法确认是否送达。", unconfirmed: true);
-            }
+            await SendWithConfirmationAsync(message, video, "live_replay_message", cancellationToken).ConfigureAwait(false);
             return true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -187,8 +178,11 @@ internal sealed class VideoDelivery(ProviderMessageHandlerContext context, Media
         catch (Exception ex)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (stage == MediaDeliveryStage.Send && NetworkRetry.IsTransient(ex))
-                stage = MediaDeliveryStage.Unconfirmed;
+            if (stage == MediaDeliveryStage.Send && IsUnconfirmedSend(ex))
+            {
+                LogUnconfirmedSend(message, media, "live_replay_message", ex);
+                return false;
+            }
             var fallbackUploadFailed = false;
             if (stage is MediaDeliveryStage.Prepare or MediaDeliveryStage.Send
                 && delivery.Config.IsVideoFileUploadEnabled() && !string.IsNullOrWhiteSpace(localPath))
@@ -204,6 +198,45 @@ internal sealed class VideoDelivery(ProviderMessageHandlerContext context, Media
             await delivery.ReactAsync(message, "9").ConfigureAwait(false);
             return false;
         }
+    }
+
+    private async Task SendWithConfirmationAsync(MessageEvent message, VideoSegment video, string operation,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var sent = await delivery.HostServices.SendSegmentsAsync(message, [video]).ConfigureAwait(false);
+        DeliveryResponseException.EnsureAccepted(sent, operation);
+        if (string.IsNullOrWhiteSpace(sent.MessageId))
+            throw new DeliveryResponseException(operation, "适配器返回成功状态，但消息 ID 为空。", unconfirmed: true);
+    }
+
+    private static bool IsUnconfirmedSend(Exception exception)
+    {
+        for (var cause = exception; cause is not null; cause = cause.InnerException)
+        {
+            switch (cause)
+            {
+                case DeliveryResponseException response:
+                    return response.IsUnconfirmed;
+                case TimeoutException or TaskCanceledException:
+                case HttpRequestException { StatusCode: HttpStatusCode.RequestTimeout or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout }:
+                case HttpRequestException { HttpRequestError: HttpRequestError.ResponseEnded or HttpRequestError.InvalidResponse }:
+                case HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded or HttpRequestError.InvalidResponse }:
+                case SocketException { SocketErrorCode: SocketError.TimedOut or SocketError.ConnectionReset or SocketError.ConnectionAborted }:
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private static void LogUnconfirmedSend(MessageEvent message, ParsedMedia media, string operation, Exception exception)
+    {
+        var diagnosticId = FailureLogDetails.CreateDiagnosticId();
+        ParseTaskLog.Fail($"diagnostic_id={diagnosticId}, result=unconfirmed");
+        ParseTaskLog.Warning($"媒体发送结果未确认: diagnostic_id={diagnosticId}, " +
+            $"provider={media.ProviderId}, media_id={media.MediaId}, instance={message.InstanceId}, " +
+            $"source_message_id={message.MessageId}, channel={message.Channel.Type}:{message.Channel.Id}, " +
+            $"delivery_stage=Unconfirmed, send_operation={operation}, {FailureLogDetails.Describe(exception, includeStack: true)}");
     }
 
     private async Task<bool> TryUploadFallbackAsync(MessageEvent message, ParsedMedia media, string localPath,

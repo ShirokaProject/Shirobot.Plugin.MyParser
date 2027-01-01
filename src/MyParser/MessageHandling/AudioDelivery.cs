@@ -9,17 +9,14 @@ using static Shirobot.Plugin.MyParser.MessageHandling.MediaRequests;
 namespace Shirobot.Plugin.MyParser.MessageHandling;
 
 internal sealed class AudioDelivery(ProviderMessageHandlerContext context, MediaDeliveryContext delivery,
-    ReplyDownloadSubscriptions contentReplies) : IDisposable
+    ReplyDownloadSubscriptions contentReplies)
 {
     private static readonly SemaphoreSlim CoverVideoGate = new(1);
-    private readonly ReplyDownloadSubscriptions _audioDownloads = new();
     private VoiceFallbackSender? _voiceSender;
     private VoiceFallbackSender VoiceSender => _voiceSender ??= new VoiceFallbackSender(context.BotContext?.Message, context.HostServices, context.Config);
 
     public bool NeedsSilk(MessageEvent message, bool preferFileInQqGroups = false) =>
         VoiceSender.NeedsSilk(message, preferFileInQqGroups);
-
-    public void Dispose() => _audioDownloads.Dispose();
 
     public void RegisterAudioReply(MessageEvent message, string messageId, ParsedMedia media, AudioReplyPresentation? options, Task<string?>? audioDownload)
     {
@@ -27,7 +24,7 @@ internal sealed class AudioDelivery(ProviderMessageHandlerContext context, Media
         if (!options.RefreshMissingAudio)
         {
             if (audioDownload is not null)
-                _audioDownloads.Register(context.BotContext.Message, message, messageId, ReplyDownloadSubscriptions.Lifetime,
+                contentReplies.Register(context.BotContext.Message, message, messageId, ReplyDownloadSubscriptions.Lifetime,
                     reply => UploadOriginalAudioAsync(reply, media, () => audioDownload, options.MissingAudioHint));
             return;
         }

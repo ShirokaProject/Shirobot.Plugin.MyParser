@@ -22,6 +22,9 @@ if (args is ["--youtube-video-thumbnail"])
     return;
 }
 
+await ArticlePageConcurrencyVerification.RunAsync();
+if (args is ["--article-parallel"]) return;
+
 AppBuilder.Configure<Application>().UseSkia()
     .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
 // This console verifier has no dispatcher loop; only bitmap decoding needs Avalonia.
@@ -30,6 +33,7 @@ var directory = Path.Combine(Path.GetTempPath(), "myparser-card-protocol-" + Gui
 Directory.CreateDirectory(directory);
 var runtime = typeof(PluginConfig).Assembly.GetType("Shirobot.Plugin.MyParser.MyParserRuntime", true)!;
 RemoteImageCacheVerification.Run();
+runtime.GetMethod("ResetForLoad")!.Invoke(null, null);
 var factory = runtime.GetProperty("TemporaryDirectoryFactory")!;
 var previousFactory = factory.GetValue(null);
 factory.SetValue(null, (Func<TemporaryDirectory>)(() => new TemporaryDirectory(directory, DateTimeOffset.UtcNow.AddHours(1))));
@@ -145,20 +149,25 @@ try
         var noticeUri = noticeSegments.OfType<ImageSegment>().Single().Uri;
         if (services.GetUriMode(noticeUri) != (protocol == 0 ? "base64" : protocol == 1 ? "file" : "http"))
             throw new Exception("Notice card ignored selected protocol.");
-        config.QuoteReply = false;
         foreach (var providerName in new[] { "Bilibili", "抖音", "网易云音乐" })
         {
-            await services.ReportFailureAsync(config, noticeSource, providerName, ProviderFailureKind.AuthenticationRequired);
-            if (((CardRender)renderer).LastModel is not ProviderFailureCardViewModel failureModel
-                || !((CardMessages)messages).LastSegments.OfType<ImageSegment>().Any())
-                throw new Exception($"Failure did not use a status card: {providerName}");
+            var error = new InvalidOperationException("private token or local path");
+            await services.ReportFailureAsync(config, noticeSource, providerName, ProviderFailureKind.AuthenticationRequired, error);
+            if (((CardRender)renderer).LastModel is not ProviderFailureCardViewModel { IsGeneric: true, OtherProviderName: "MyParser" } failureModel
+                || ((CardMessages)messages).LastSegments is not [ImageSegment]
+                || failureModel.Description.Contains("private token", StringComparison.Ordinal)
+                || !failureModel.Hint.Contains("排查编号：", StringComparison.Ordinal))
+                throw new Exception($"Group failure did not use the sanitized status card: {providerName}");
             config.SendProviderFailureCards = false;
-            await services.ReportFailureAsync(config, noticeSource, providerName, ProviderFailureKind.AuthenticationRequired);
+            await services.ReportFailureAsync(config, noticeSource, providerName, ProviderFailureKind.AuthenticationRequired, error);
             var fallbackText = string.Concat(((CardMessages)messages).LastSegments.OfType<TextSegment>().Select(segment => segment.Text));
-            if (fallbackText != $"{failureModel.Title}：{failureModel.Description} {failureModel.Hint}".TrimEnd())
-                throw new Exception($"Card and text descriptions diverged: {providerName}");
+            if (((CardMessages)messages).LastSegments is not [TextSegment]
+                || fallbackText.Split("排查编号：")[0].TrimEnd() != $"{failureModel.Title}：{failureModel.Description} {failureModel.Hint}".Split("排查编号：")[0].TrimEnd()
+                || fallbackText.Split("排查编号：").Last().Length != 12)
+                throw new Exception($"Group card and text fallback diverged: {providerName}");
             config.SendProviderFailureCards = true;
         }
+        config.QuoteReply = false;
         if (protocol != 0)
         {
             using var lateCancellation = new CancellationTokenSource();
@@ -217,6 +226,7 @@ try
         if (probe.SendCount != before) throw new Exception("Notice ignored failure-message switches.");
         Console.WriteLine("Generic notice cards, text fallback and message switches verified.");
     }
+    if (args is ["--status-cards"]) return;
     var requestsBeforeCacheCheck = imageFixture.Requests;
     foreach (var protocol in new[] { 1, 0, 1, 2, 0 })
     {
@@ -231,7 +241,7 @@ try
     if (imageFixture.Requests - requestsBeforeCacheCheck != 2) throw new Exception("Image cache did not reuse files across protocol changes.");
 
     using (var lifetime = (IDisposable)Activator.CreateInstance(assembly.GetType("Shirobot.Plugin.MyParser.ProviderHostServices", true)!,
-        [bot, new PluginConfig { FileProtocol = 1, HttpProxy = imageFixture.Url, NetworkRetryCount = 2 }])!)
+        [bot, new PluginConfig { FileProtocol = 1, HttpProxy = imageFixture.Url, MediaDownloadRetryCount = 2 }])!)
     {
         var image = await ((IProviderHostServices)lifetime).BuildProviderImageAsync(new ProviderImageBuildRequest("test", imageFixture.Url + "retry", null, "retry-image"));
         if (!new Uri(image.Uri).IsFile || imageFixture.RetryRequests != 3) throw new Exception("Remote image did not retry transient HTTP failures.");

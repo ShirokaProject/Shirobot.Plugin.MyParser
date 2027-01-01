@@ -11,13 +11,13 @@ using Shirobot.Plugin.MyParser.Views;
 
 namespace MyParser.Provider.Douyin;
 
-internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context) : IProviderMediaCardRenderer, IArticleCardRenderer
+internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context) : IProviderArticleCardRenderer
 {
     public async Task<string?> RenderAsync(ParsedMedia media, ProviderCardPurpose purpose, CancellationToken cancellationToken = default)
     {
         if (purpose == ProviderCardPurpose.Article && media.Kind == ParsedMediaKind.Article)
         {
-            return (await RenderArticleAsync(media, paginate: false, cancellationToken).ConfigureAwait(false))[0];
+            return (await RenderArticleAsync(media, maxPages: 1, cancellationToken).ConfigureAwait(false))[0];
         }
 
         if (purpose == ProviderCardPurpose.Comments)
@@ -260,17 +260,20 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
             : context.HostServices.DecodeBase64ImageForRender(image.Uri);
     }
 
-    public async Task<IReadOnlyList<string>> RenderArticleAsync(ParsedMedia media, bool paginate, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<string>> RenderArticleAsync(ParsedMedia media, int? maxPages, CancellationToken cancellationToken)
     {
         var bitmaps = new ConcurrentBag<Bitmap>();
+        var imageNumbers = ArticleContent.NumberImages(media.Content);
         using var slots = new SemaphoreSlim(4);
-        async Task<Bitmap?> LoadArticleImageAsync(string? url, string label, double avatarSize = 0)
+        async Task<Bitmap?> LoadArticleImageAsync(string? url, string label, double avatarSize = 0, int? bodyIndex = null)
         {
             if (string.IsNullOrWhiteSpace(url)) return null;
             await slots.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                var bitmap = await LoadImageAsync(url, media, label, cancellationToken, avatarSize).ConfigureAwait(false);
+                var bitmap = bodyIndex is { } index
+                    ? await ArticleImageRendering.LoadBodyImageAsync(context.HostServices, media, index, cancellationToken).ConfigureAwait(false)
+                    : await LoadImageAsync(url, media, label, cancellationToken, avatarSize).ConfigureAwait(false);
                 if (bitmap is not null) bitmaps.Add(bitmap);
                 return bitmap;
             }
@@ -286,14 +289,15 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
         {
             var coverTask = LoadArticleImageAsync(media.CoverUrl, "article_cover");
             var avatarTask = LoadArticleImageAsync(Value(media, "author_avatar_url"), "article_avatar", 72);
-            var blocksTask = Task.WhenAll(ArticlePreview<DouyinArticleDocument>.SelectBlocks(media, paginate)
-                .Select(async (block, index) =>
+            var blocksTask = Task.WhenAll(media.Content.Select(async (block, index) =>
                 {
                     switch (block.Kind)
                     {
                         case MediaContentKind.Image:
-                            var bitmap = await LoadArticleImageAsync(block.Url, $"article_{index}").ConfigureAwait(false);
-                            return bitmap is null ? null : HeyboxArticleBlockViewModel.Picture(bitmap, block.Caption ?? string.Empty);
+                            var bitmap = await LoadArticleImageAsync(block.Url, $"article_{index}", bodyIndex: index).ConfigureAwait(false);
+                            var number = imageNumbers.GetValueOrDefault(index);
+                            return bitmap is null ? HeyboxArticleBlockViewModel.Paragraph(ArticleContent.UnavailableImageText(block, number))
+                                : HeyboxArticleBlockViewModel.Picture(bitmap, block.Caption, number);
                         case MediaContentKind.Video:
                             return string.IsNullOrWhiteSpace(block.Url) ? null : HeyboxArticleBlockViewModel.Video(block.Url);
                         case MediaContentKind.Heading:
@@ -322,7 +326,7 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
                 AuthorName = string.IsNullOrWhiteSpace(media.AuthorName) ? "未知用户" : media.AuthorName.Trim(),
                 MetaText = metaText,
                 Topics = media.Tags.Where(tag => !string.IsNullOrWhiteSpace(tag))
-                    .Select(tag => "#" + tag.Trim().TrimStart('#')).Distinct().Take(4).ToArray(),
+                    .Select(tag => "#" + tag.Trim().TrimStart('#')).Distinct().ToArray(),
                 Stats = HeyboxCardViewModel.CreateStats(
                     string.Empty,
                     Value(media, "likes"),
@@ -330,8 +334,8 @@ internal sealed class DouyinMediaCardRenderer(ProviderCardRenderContext context)
                     Value(media, "comments")),
                 Blocks = (await blocksTask.ConfigureAwait(false)).OfType<HeyboxArticleBlockViewModel>().ToArray(),
             };
-            return await ArticlePreview<DouyinArticleDocument>.RenderAsync(
-                context.HostServices, model, media, paginate, cancellationToken).ConfigureAwait(false);
+            return await ArticlePages<DouyinArticleDocument>.RenderAsync(
+                context.HostServices, model, media, maxPages, cancellationToken).ConfigureAwait(false);
         }
         finally
         {

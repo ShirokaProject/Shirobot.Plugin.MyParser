@@ -8,12 +8,12 @@ using Shirobot.Plugin.MyParser.Views;
 
 namespace MyParser.Provider.Heybox;
 
-internal sealed class HeyboxMediaCardRenderer(ProviderCardRenderContext context) : IProviderMediaCardRenderer, IArticleCardRenderer
+internal sealed class HeyboxMediaCardRenderer(ProviderCardRenderContext context) : IProviderArticleCardRenderer
 {
     public async Task<string?> RenderAsync(ParsedMedia media, ProviderCardPurpose purpose, CancellationToken cancellationToken = default)
     {
         if (purpose == ProviderCardPurpose.Article)
-            return (await RenderArticleAsync(media, paginate: false, cancellationToken).ConfigureAwait(false))[0];
+            return (await RenderArticleAsync(media, maxPages: 1, cancellationToken).ConfigureAwait(false))[0];
         if (purpose != ProviderCardPurpose.Main) return null;
         Bitmap? cover = null;
         Bitmap? avatar = null;
@@ -94,16 +94,24 @@ internal sealed class HeyboxMediaCardRenderer(ProviderCardRenderContext context)
         };
     }
 
-    public async Task<IReadOnlyList<string>> RenderArticleAsync(ParsedMedia media, bool paginate, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<string>> RenderArticleAsync(ParsedMedia media, int? maxPages, CancellationToken cancellationToken)
     {
         var bitmaps = new System.Collections.Concurrent.ConcurrentBag<Bitmap>();
+        var imageNumbers = ArticleContent.NumberImages(media.Content);
         using var slots = new SemaphoreSlim(4);
-        async Task<Bitmap?> LoadAsync(string? url, string label, double avatarSize = 0)
+        async Task<Bitmap?> LoadAsync(string? url, string label, double avatarSize = 0, int? bodyIndex = null)
         {
             if (string.IsNullOrWhiteSpace(url)) return null;
             await slots.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                if (bodyIndex is { } index)
+                {
+                    var body = await ArticleImageRendering.LoadBodyImageAsync(context.HostServices, media, index,
+                        cancellationToken, maxHeight: 520).ConfigureAwait(false);
+                    if (body is not null) bitmaps.Add(body);
+                    return body;
+                }
                 var image = await context.HostServices.BuildProviderImageAsync(new ProviderImageBuildRequest(
                     media.ProviderName, url, media.SourceUrl, $"heybox_{media.MediaId}_{label}", PersistLocalFile: true), cancellationToken).ConfigureAwait(false);
                 var bitmap = avatarSize > 0
@@ -116,26 +124,27 @@ internal sealed class HeyboxMediaCardRenderer(ProviderCardRenderContext context)
                 if (bitmap is not null) bitmaps.Add(bitmap);
                 return bitmap;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
             {
-                // 单张图片失败只少一张图，不影响整篇文章。
+                // 正文图片下载失败时，正文会显示原图链接和图片说明。
                 return null;
             }
             finally { slots.Release(); }
         }
         try
         {
-            var coverTask = LoadAsync(media.CoverUrl, "article_cover");
+            // 图文的分享封面就是正文首图，正文内保留一次完整、带编号的展示。
+            var coverTask = LoadAsync(media.Kind == ParsedMediaKind.Gallery ? null : media.CoverUrl, "article_cover");
             var avatarTask = LoadAsync(Value(media, "author_avatar_url"), "article_avatar", 72);
-            var blocksTask = Task.WhenAll(media.Content
-                .Where(block => block.Attributes.GetValueOrDefault("category") is not ("comment" or "comment_overflow"))
-                .Select(async (block, index) =>
+            var blocksTask = Task.WhenAll(media.Content.Select(async (block, index) =>
             {
                 switch (block.Kind)
                 {
                     case MediaContentKind.Image:
-                        var bitmap = await LoadAsync(block.Url, $"article_{index}").ConfigureAwait(false);
-                        return bitmap is null ? null : HeyboxArticleBlockViewModel.Picture(bitmap, block.Caption ?? string.Empty);
+                        var bitmap = await LoadAsync(block.Url, $"article_{index}", bodyIndex: index).ConfigureAwait(false);
+                        var number = imageNumbers.GetValueOrDefault(index);
+                        return bitmap is null ? HeyboxArticleBlockViewModel.Paragraph(ArticleContent.UnavailableImageText(block, number))
+                            : HeyboxArticleBlockViewModel.Picture(bitmap, block.Caption, number);
                     case MediaContentKind.Video:
                         return string.IsNullOrWhiteSpace(block.Url) ? null : HeyboxArticleBlockViewModel.Video(block.Url);
                     case MediaContentKind.Heading:
@@ -153,18 +162,18 @@ internal sealed class HeyboxMediaCardRenderer(ProviderCardRenderContext context)
             {
                 Cover = await coverTask.ConfigureAwait(false),
                 Avatar = await avatarTask.ConfigureAwait(false),
-                KindText = "文章",
+                KindText = media.Kind == ParsedMediaKind.Article ? "文章" : media.Kind == ParsedMediaKind.Gallery ? "图文" : "帖子",
                 Title = string.IsNullOrWhiteSpace(media.Title) ? "小黑盒文章" : media.Title.Trim(),
                 AuthorName = card.AuthorName,
                 MetaText = DateTimeOffset.TryParse(Value(media, "publish_time"), out var time)
                     ? time.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture) + " 发布"
                     : string.Empty,
-                Topics = card.Topics,
+                Topics = media.Tags,
                 Stats = card.Stats,
                 Blocks = (await blocksTask.ConfigureAwait(false)).OfType<HeyboxArticleBlockViewModel>().ToArray(),
             };
-            return await ArticlePreview<HeyboxArticleDocument>.RenderAsync(
-                context.HostServices, model, media, paginate, cancellationToken, complete: true).ConfigureAwait(false);
+            return await ArticlePages<HeyboxArticleDocument>.RenderAsync(
+                context.HostServices, model, media, maxPages, cancellationToken).ConfigureAwait(false);
         }
         finally { foreach (var bitmap in bitmaps) bitmap.Dispose(); }
     }

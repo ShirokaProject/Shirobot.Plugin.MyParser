@@ -3,6 +3,7 @@ using MyParser.Provider.BiliBili.Parsing;
 using ShiroBot.Model.QQ;
 using ShiroBot.SDK.Models;
 using ShiroBot.SDK.Plugin;
+using Shirobot.Plugin.MyParser.MessageHandling;
 using Shirobot.Plugin.MyParser.Parsing;
 using Shirobot.Plugin.MyParser.Services;
 
@@ -23,7 +24,7 @@ internal sealed partial class MessageParseCoordinator(
     {
         if (IsOwnMessage(message)) return false;
         // 显式命令不受自动解析开关影响。
-        if (TryGetExplicitCommand(message, out _)) return true;
+        if (TryParseCleanLinkCommand(GetPlainText(message), out _) || TryGetExplicitCommand(message, out _)) return true;
         if (!catalog.HasAnyAutoParseProviderEnabled()) return false;
         if (catalog.TryBuildReplyParseText(message, out _)) return true;
 
@@ -44,7 +45,6 @@ internal sealed partial class MessageParseCoordinator(
             && !string.IsNullOrWhiteSpace(incomingText)
             && catalog.IsAutoParseEnabled(incomingProvider))
             return true;
-        if (ContainsHttpUrl(text)) return true;
         if (ShareLinkDomains.ExtractSupportedLink(text) is not null) return true;
 
         return message.Segments.Any(segment => segment is not TextSegment and not QuoteSegment
@@ -54,10 +54,16 @@ internal sealed partial class MessageParseCoordinator(
     public Task HandleAutoParseAsync(MessageEvent message)
     {
         if (IsOwnMessage(message)) return Task.CompletedTask;
+        if (TryParseCleanLinkCommand(GetPlainText(message), out var shareText))
+        {
+            message.MarkHandled();
+            return QueueWithFailureNoticeAsync(message, ParseTaskTrigger.Command,
+                token => HandleCleanLinkAsync(message, shareText, token));
+        }
         if (TryGetExplicitCommand(message, out var command))
         {
             message.MarkHandled();
-            return QueueWithFailureNoticeAsync(message, "command", cancellationToken => HandleExplicitCommandAsync(message, command, cancellationToken));
+            return QueueWithFailureNoticeAsync(message, ParseTaskTrigger.Command, cancellationToken => HandleExplicitCommandAsync(message, command, cancellationToken));
         }
 
         if (catalog.TryBuildReplyParseText(message, out var replyParseText))
@@ -84,13 +90,11 @@ internal sealed partial class MessageParseCoordinator(
         }
 
         var plainText = GetPlainText(message);
-        if (ShareLinkDomains.ExtractSupportedLink(plainText) is { } supportedLink && !ContainsHttpUrl(plainText))
-        {
-            message.MarkHandled();
-            return QueueParse(message, supportedLink, silentProviderMismatch: true, isAutoParse: true);
-        }
+        if (ShareLinkDomains.ExtractSupportedLink(plainText) is null)
+            return Task.CompletedTask;
+        if (FindDisallowedPlatform(message, plainText, out _) is not null)
+            return Task.CompletedTask;
 
-        if (!ContainsHttpUrl(plainText)) return Task.CompletedTask;
         if (catalog.Registry.FindProvider(plainText, isAutoParse: true, out _) is { } urlProvider
             && catalog.IsAutoParseEnabled(urlProvider))
             message.MarkHandled();
@@ -133,7 +137,7 @@ internal sealed partial class MessageParseCoordinator(
         var commandName = command.Mode == ParseRequestMode.CommentsOnly ? CommentsCommand : ParseCommand;
         var text = command.Text;
         // 命令后没带可解析的内容时，改为解析引用的消息。
-        if (!CanParse(text) && HasQuote(message))
+        if (HasQuote(message) && !CanParse(text))
             text = await ReadQuotedParseTextAsync(message, cancellationToken).ConfigureAwait(false) ?? string.Empty;
 
         if (string.IsNullOrWhiteSpace(text))
@@ -147,59 +151,90 @@ internal sealed partial class MessageParseCoordinator(
         }
 
         await DispatchParseAsync(message, text, silentProviderMismatch: false, isAutoParse: false, cancellationToken,
-            command.Mode, bypassCooldown: true).ConfigureAwait(false);
+            command.Mode, skipTextDebounce: false).ConfigureAwait(false);
     }
 
     private bool CanParse(string text) =>
         !string.IsNullOrWhiteSpace(text) && catalog.Registry.FindProvider(text, isAutoParse: false, out _) is not null;
 
-    /// <summary>从引用的消息里取可解析的文本：先用回复段自带的内容，不够再通过 QQ 接口读取原消息（含小程序卡片）。</summary>
-    private async Task<string?> ReadQuotedParseTextAsync(MessageEvent message, CancellationToken cancellationToken)
+    private async Task<string?> ReadQuotedParseTextAsync(MessageEvent message, CancellationToken cancellationToken,
+        bool requireSupportedLink = false)
     {
-        var reply = message.GetQqReply();
-        if (reply is not null)
-        {
-            var embedded = BuildQuotedParseText(reply.Segments);
-            if (embedded is not null) return embedded;
-        }
+        bool AcceptsText(string? text) => requireSupportedLink
+            ? ShareLinkDomains.ExtractSupportedLink(text) is not null
+            : CanParse(text ?? string.Empty) || ShareLinkDomains.EnumerateCandidates(text).Any();
 
-        var quotedId = message.GetQuote()?.MessageId ?? reply?.MessageId;
-        if (string.IsNullOrWhiteSpace(quotedId) || botContext.GetAdapterExtension<IQMessageApi>() is not { } api) return null;
-        var scene = message.Channel.Type == ChannelType.Group ? QMessageScene.Group : QMessageScene.Friend;
+        var reply = message.GetQqReply();
+        if (reply is not null && BuildQuotedParseText(reply.Segments, requireSupportedLink) is { } embedded) return embedded;
+
+        var quote = message.GetQuote();
+        var quotedId = quote?.MessageId ?? reply?.MessageId;
+        if (string.IsNullOrWhiteSpace(quotedId)) return null;
         try
         {
-            var quoted = await api.GetMessageAsync(scene, message.Channel.Id, quotedId, cancellationToken).ConfigureAwait(false);
-            return quoted is null ? null : BuildQuotedParseText(quoted.Segments);
+            var quoted = message.InstanceId is { Length: > 0 } instance
+                ? await botContext.Message.GetMessageAsync(new MessageReference(instance, message.Channel, quotedId), cancellationToken).ConfigureAwait(false)
+                : await botContext.Message.GetMessageAsync(message.Channel, quotedId, cancellationToken).ConfigureAwait(false);
+            if (quoted is not null)
+            {
+                var plain = GetPlainText(quoted);
+                if (AcceptsText(plain)) return plain;
+                var segments = quoted.Raw is QIncomingMessage qq ? qq.Segments
+                    : quoted.Segments.OfType<RawSegment>().Select(segment => segment.Payload).OfType<QIncomingSegment>().ToArray();
+                if (BuildQuotedParseText(segments, requireSupportedLink) is { } card) return card;
+            }
         }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
-            ParseTaskLog.Warning($"读取引用消息失败: stage=read_quote, {FailureLogDetails.Describe(ex, includeStack: true)}");
-            return null;
+            DiagnosticLog.Warning($"读取引用消息失败: {FailureLogDetails.Describe(ex, includeStack: config.DevelopmentMode)}");
         }
+
+        if (botContext.GetAdapterExtension<IQMessageApi>() is { } api)
+        {
+            var scene = message.Channel.Type == ChannelType.Group ? QMessageScene.Group : QMessageScene.Friend;
+            try
+            {
+                var quoted = await api.GetMessageAsync(scene, message.Channel.Id, quotedId, cancellationToken).ConfigureAwait(false);
+                if (quoted is not null && BuildQuotedParseText(quoted.Segments, requireSupportedLink) is { } found) return found;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
+            {
+                DiagnosticLog.Warning($"读取 QQ 引用消息失败: {FailureLogDetails.Describe(ex, includeStack: config.DevelopmentMode)}");
+            }
+        }
+
+        return AcceptsText(quote?.Preview) ? quote?.Preview : null;
     }
 
-    private string? BuildQuotedParseText(IReadOnlyList<QIncomingSegment> segments)
+    private string? BuildQuotedParseText(IReadOnlyList<QIncomingSegment> segments, bool requireSupportedLink)
     {
         var text = string.Concat(segments.OfType<QIncomingText>().Select(segment => segment.Text)).Trim();
-        if (CanParse(text)) return text;
+        if (requireSupportedLink ? ShareLinkDomains.ExtractSupportedLink(text) is not null : CanParse(text)) return text;
 
         // B 站小程序卡片走专门的提取；其他卡片取 JSON / XML 里第一个能被解析的链接。
         if (BilibiliLightAppUrlExtractor.ExtractCardUrl(segments) is { } bilibiliUrl) return bilibiliUrl;
-        var payloads = segments.Select(segment => segment switch
-        {
-            QIncomingLightApp app => app.JsonPayload,
-            QIncomingXml xml => xml.XmlPayload,
-            _ => null,
-        }).Where(payload => !string.IsNullOrWhiteSpace(payload));
-        foreach (var payload in payloads)
-            foreach (Match match in UrlRegex().Matches(payload!.Replace("\\/", "/")))
-                if (CanParse(match.Value)) return match.Value;
+        if (EnumerateQuotedCardUrls(segments).FirstOrDefault(url => requireSupportedLink
+                ? ShareLinkDomains.ExtractSupportedLink(url) is not null
+                : CanParse(url)) is { } card) return card;
 
-        return ShareLinkDomains.ExtractSupportedLink(text) ?? (text.Length > 0 && ContainsHttpUrl(text) ? text : null);
+        return ShareLinkDomains.ExtractSupportedLink(text)
+            ?? (!requireSupportedLink && text.Length > 0 && ShareLinkDomains.EnumerateCandidates(text).Any() ? text : null);
     }
 
-    [GeneratedRegex(@"https?://[^\s""'<>\\]+", RegexOptions.IgnoreCase)]
-    private static partial Regex UrlRegex();
+    private static IEnumerable<string> EnumerateQuotedCardUrls(IEnumerable<QIncomingSegment> segments)
+    {
+        foreach (var segment in segments)
+        {
+            var payload = segment switch
+            {
+                QIncomingLightApp app => app.JsonPayload,
+                QIncomingXml xml => xml.XmlPayload,
+                _ => null,
+            };
+            foreach (var link in ShareLinkDomains.EnumerateLinks(System.Net.WebUtility.HtmlDecode(payload)))
+                yield return link.AbsoluteUri;
+        }
+    }
 
     public bool IsProviderCommand(MessageEvent message, ProviderCommandDescriptor descriptor) =>
         IsProviderCommand(GetPlainText(message).TrimStart(), descriptor);
@@ -210,11 +245,18 @@ internal sealed partial class MessageParseCoordinator(
         return text.Length == descriptor.Command.Length || char.IsWhiteSpace(text[descriptor.Command.Length]);
     }
 
-    public async Task HandleProviderCommandAsync(MessageEvent message, ProviderCommandDescriptor descriptor)
+    public Task HandleProviderCommandAsync(MessageEvent message, ProviderCommandDescriptor descriptor)
     {
         message.MarkHandled();
-        await descriptor.HandleAsync(message).ConfigureAwait(false);
+        return QueueWithFailureNoticeAsync(message, ParseTaskTrigger.ProviderCommand, _ =>
+        {
+            ParseTaskLog.Stage(ParseTaskStage.Parsing, descriptor.Command);
+            return descriptor.HandleAsync(message);
+        });
     }
+
+    public Task HandleArticleImageReplyAsync(MessageEvent message, ArticleImageReplies replies) =>
+        QueueWithFailureNoticeAsync(message, ParseTaskTrigger.ArticleImageReply, token => replies.HandleAsync(message, token));
 
     public Task HandleReplyPreviewAsync(MessageEvent message, string text) =>
         QueueParse(message, text, silentProviderMismatch: true, isAutoParse: false);
@@ -226,10 +268,12 @@ internal sealed partial class MessageParseCoordinator(
     public Task StopAsync() => taskManager.StopAsync();
 
     private Task QueueParse(MessageEvent message, string text, bool silentProviderMismatch, bool isAutoParse) =>
-        QueueWithFailureNoticeAsync(message, isAutoParse ? "auto" : "reply", cancellationToken =>
-            DispatchParseAsync(message, text, silentProviderMismatch, isAutoParse, cancellationToken));
+        QueueWithFailureNoticeAsync(message, isAutoParse ? ParseTaskTrigger.Auto : ParseTaskTrigger.Reply, cancellationToken =>
+            DispatchParseAsync(message, text, silentProviderMismatch, isAutoParse, cancellationToken, skipTextDebounce: true),
+            debounceText: text, debounceMode: ParseRequestMode.Full);
 
-    private Task QueueWithFailureNoticeAsync(MessageEvent message, string trigger, Func<CancellationToken, Task> parse) =>
+    private Task QueueWithFailureNoticeAsync(MessageEvent message, ParseTaskTrigger trigger, Func<CancellationToken, Task> parse,
+        string? debounceText = null, ParseRequestMode debounceMode = ParseRequestMode.Full) =>
         taskManager.QueueAsync(message, trigger, async cancellationToken =>
         {
             try
@@ -241,7 +285,7 @@ internal sealed partial class MessageParseCoordinator(
                 await hostServices.ReportFailureAsync(config, message, "MyParser", ProviderFailureKind.Unexpected,
                     ex, "stage=task").ConfigureAwait(false);
             }
-        });
+        }, debounceText, debounceMode);
 
     private async Task DispatchParseAsync(
         MessageEvent message,
@@ -250,15 +294,29 @@ internal sealed partial class MessageParseCoordinator(
         bool isAutoParse,
         CancellationToken cancellationToken,
         ParseRequestMode mode = ParseRequestMode.Full,
-        bool bypassCooldown = false)
+        bool skipTextDebounce = false)
     {
         if (taskManager.IsResponseSuppressed(message))
         {
             LogSkip("muted", "当前处于禁言状态");
             return;
         }
+        if (taskManager.IsSpamBlocked(message, out var blockedRemaining))
+        {
+            LogSkip("spam_blocked", $"发送者触发刷屏保护，约 {Math.Ceiling(blockedRemaining.TotalSeconds):F0} 秒后解除");
+            return;
+        }
+        if (!skipTextDebounce && taskManager.IsDuplicateText(message, text, mode, out var textRemaining))
+        {
+            LogDebounceSkip(message, textRemaining, "同一文本刚触发解析");
+            return;
+        }
 
-        text = await UrlRedirectResolver.ResolveTextAsync(text, cancellationToken, config).ConfigureAwait(false);
+        if (await RejectDisallowedPlatformAsync(message, text, silentProviderMismatch).ConfigureAwait(false))
+            return;
+
+        using (ParseTaskLog.BeginStage(ParseTaskStage.Parsing))
+            text = await UrlRedirectResolver.ResolveTextAsync(text, cancellationToken, config).ConfigureAwait(false);
         text = catalog.NormalizeParseText(text);
         if (catalog.IsDeferredParseText(text))
         {
@@ -293,6 +351,9 @@ internal sealed partial class MessageParseCoordinator(
         if (provider.Id == "youtube" && config.YouTubeAdminOnly && !botContext.IsAdmin(message.Sender.Id))
         {
             LogSkip("admin_only", "只有管理员可以触发 YouTube 解析", provider.Id, report: !silentProviderMismatch);
+            if (!silentProviderMismatch)
+                await ReplyNoticeAsync(message, "无权处理", "仅管理员可触发 YouTube 链接处理。",
+                    "请联系管理员检查插件配置。").ConfigureAwait(false);
             return;
         }
 
@@ -306,35 +367,74 @@ internal sealed partial class MessageParseCoordinator(
             return;
         }
 
-        // 显式命令（#解析 / #评论解析）是用户主动要求，不受重复作品冷却限制。
-        if (!bypassCooldown && taskManager.TryEnterProviderCooldown(message.Platform, message.Channel, provider.Id, parseText, out _, out var remaining))
-        {
-            LogSkip("cooldown", $"同一作品刚处理过，约 {Math.Ceiling(remaining.TotalSeconds):F0} 秒后可再次自动解析", provider.Id);
-            return;
-        }
-
         if (taskManager.IsResponseSuppressed(message))
         {
             LogSkip("muted", "当前处于禁言状态", provider.Id);
             return;
         }
 
+        if (taskManager.IsDuplicateParse(message, provider.Id, parseText, mode, out var remaining))
+        {
+            LogDebounceSkip(message, remaining, "同一作品刚触发解析", provider.Id);
+            return;
+        }
+
         await handler.ParseAndReplyAsync(message, parseText, silentProviderMismatch, cancellationToken, mode).ConfigureAwait(false);
+    }
+
+    private void LogDebounceSkip(MessageEvent message, TimeSpan remaining, string label, string? provider = null)
+    {
+        if (taskManager.IsSpamBlocked(message, out var blocked))
+            LogSkip("spam_blocked", $"发送者触发刷屏保护，约 {Math.Ceiling(blocked.TotalSeconds):F0} 秒后解除", provider);
+        else
+            LogSkip("cooldown", $"{label}，约 {Math.Ceiling(remaining.TotalSeconds):F0} 秒后可重试", provider);
     }
 
     private void LogSkip(string code, string description, string? provider = null, bool report = false)
     {
-        if (report || config.LogParseSkipReasons || config.DevelopmentMode)
-            ParseTaskLog.Info($"跳过解析: stage=identify, provider={provider ?? "unknown"}, {ParseTaskLog.Reason(code, description)}");
+        var reason = $"provider={provider ?? "unknown"}, {ParseTaskLog.Reason(code, description)}";
+        if (ParseTaskLog.HasTask) ParseTaskLog.Skip(reason);
+        else if (report || config.DevelopmentMode) ParseTaskLog.Info($"跳过解析: {reason}");
+    }
+
+    private async Task<bool> RejectDisallowedPlatformAsync(MessageEvent message, string text, bool silent)
+    {
+        if (FindDisallowedPlatform(message, text, out var isAdminOnly) is not { } platform) return false;
+        var code = isAdminOnly ? "admin_only" : "provider_disabled";
+        var description = isAdminOnly
+            ? "只有管理员可以触发 YouTube 处理"
+            : $"{platform} 未启用或未完成二次确认";
+        LogSkip(code, description, platform.ToString().ToLowerInvariant(), report: !silent);
+        if (!silent)
+            await ReplyNoticeAsync(message, isAdminOnly ? "无权处理" : "解析已关闭",
+                isAdminOnly ? "仅管理员可触发 YouTube 链接处理。" : $"{platform} 未启用或未完成二次确认。",
+                "请联系管理员检查插件配置。").ConfigureAwait(false);
+        return true;
+    }
+
+    private SharePlatform? FindDisallowedPlatform(MessageEvent message, string text, out bool isAdminOnly)
+    {
+        isAdminOnly = false;
+        foreach (var uri in ShareLinkDomains.EnumerateLinks(text))
+        {
+            if (ShareLinkDomains.FindPlatform(uri.IdnHost) is not { } platform) continue;
+            if (!config.IsPlatformEnabled(platform))
+            {
+                isAdminOnly = false;
+                return platform;
+            }
+            if (platform == SharePlatform.YouTube && config.YouTubeAdminOnly && !botContext.IsAdmin(message.Sender.Id))
+            {
+                isAdminOnly = true;
+                return platform;
+            }
+        }
+        return null;
     }
 
     private Task ReplyNoticeAsync(MessageEvent message, string title, string description, string hint = "") =>
         hostServices.ReplyNoticeAsync(config, message, "MyParser", title, description, hint);
 
-    private static bool ContainsHttpUrl(string? text) =>
-        !string.IsNullOrWhiteSpace(text)
-        && (text.Contains("https://", StringComparison.OrdinalIgnoreCase)
-            || text.Contains("http://", StringComparison.OrdinalIgnoreCase));
 
     private static string GetPlainText(MessageEvent message) => message.GetPlainText();
 }

@@ -16,14 +16,25 @@ internal sealed class ProviderFailureReporter(ProviderStatusSender statusSender)
     {
         var contextText = string.IsNullOrWhiteSpace(diagnosticContext) ? string.Empty
             : $", context={(config.DevelopmentMode ? diagnosticContext : FailureLogDetails.SingleLine(diagnosticContext))}";
-        var log = $"处理失败: provider={providerName}, kind={kind}";
+        var diagnosticId = FailureLogDetails.CreateDiagnosticId();
+        var log = $"处理失败: diagnostic_id={diagnosticId}, provider={providerName}, kind={kind}, " +
+            $"instance={message.InstanceId}, source_message_id={message.MessageId}, channel={message.Channel.Type}:{message.Channel.Id}";
         if (exception is MediaDeliveryFailure deliveryFailure)
         {
             log += $", delivery_stage={deliveryFailure.Stage}";
             if (deliveryFailure.FallbackUploadFailed) log += ", fallback_upload_failed=true";
         }
         log += contextText;
-        ParseTaskLog.Error($"{log}, {FailureLogDetails.Describe(exception, kind, includeStack: true)}");
+        var details = FailureLogDetails.Describe(exception, kind, out var publicReason, includeStack: config.DevelopmentMode);
+        ParseTaskLog.Fail($"diagnostic_id={diagnosticId}, provider={providerName}, kind={kind}");
+        ParseTaskLog.Error($"{log}, {details}");
+
+        if (message.Channel.Type is ChannelType.Group or ChannelType.Thread)
+        {
+            var publicStatus = DescribePublicFailure(kind, exception, publicReason) with { DiagnosticId = diagnosticId };
+            await statusSender.SendAsync(config, message, publicStatus).ConfigureAwait(false);
+            return;
+        }
 
         var status = providerName switch
         {
@@ -42,7 +53,30 @@ internal sealed class ProviderFailureReporter(ProviderStatusSender statusSender)
             var (title, description, hint) = delivery.Describe(message.Platform);
             status = status with { Title = title, Description = description, Hint = hint };
         }
-        await statusSender.SendAsync(config, message, status).ConfigureAwait(false);
+        await statusSender.SendAsync(config, message, status with { DiagnosticId = diagnosticId }).ConfigureAwait(false);
+    }
+
+    private static ProviderStatus DescribePublicFailure(ProviderFailureKind kind, Exception? exception, string? reason)
+    {
+        if (exception is MediaDeliveryFailure delivery)
+        {
+            var (mediaTitle, description, hint) = delivery.Describe(string.Empty);
+            return new ProviderStatus("MyParser", "媒体发送", mediaTitle, WithReason(description, reason), hint);
+        }
+
+        var (category, title, descriptionText) = kind switch
+        {
+            ProviderFailureKind.AuthenticationRequired => ("登录状态", "登录态不可用", "此内容需要登录。"),
+            ProviderFailureKind.Timeout => ("请求超时", "处理超时", "处理请求超过等待时间。"),
+            ProviderFailureKind.UnsupportedContent => ("内容类型", "暂不支持此内容", "可通过原应用查看。"),
+            ProviderFailureKind.MediaDelivery => ("媒体发送", "媒体发送失败", "媒体发送未完成。"),
+            ProviderFailureKind.Parse => ("作品解析", "内容解析失败", "无法读取完整内容。"),
+            _ => ("处理异常", "内容处理失败", "本次处理未完成。"),
+        };
+        return new ProviderStatus("MyParser", category, title, WithReason(descriptionText, reason), string.Empty);
+
+        static string WithReason(string description, string? reason) =>
+            string.IsNullOrWhiteSpace(reason) ? description : $"{description}\n{reason}。";
     }
 
     private static ProviderStatus DescribeGenericFailure(PluginConfig config, string providerName,

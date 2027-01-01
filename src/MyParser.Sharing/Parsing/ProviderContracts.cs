@@ -72,6 +72,12 @@ public interface IProviderMediaCardRenderer
     Task<string?> RenderAsync(ParsedMedia media, ProviderCardPurpose purpose, CancellationToken cancellationToken = default);
 }
 
+/// <summary>Renders the complete article as an ordered set of cards, within the page limit when supplied.</summary>
+public interface IProviderArticleCardRenderer : IProviderMediaCardRenderer
+{
+    Task<IReadOnlyList<string>> RenderArticleAsync(ParsedMedia media, int? maxPages, CancellationToken cancellationToken);
+}
+
 public interface IProviderMediaCardRendererFactory
 {
     IProviderMediaCardRenderer CreateMediaCardRenderer(ProviderCardRenderContext context);
@@ -200,6 +206,9 @@ public interface IProviderHostServices
     void UnregisterLocalVideoFile(string? path);
     Task<string> RenderCardUriAsync<TControl>(object? model, string providerId, string mediaId,
         CancellationToken cancellationToken = default, ControlRenderOptions? options = null) where TControl : Control, new();
+    Task<string> RenderCardUriAsync<TControl>(object? model, string providerId, string mediaId,
+        CancellationToken cancellationToken, ControlRenderOptions? options, bool preserveDetail) where TControl : Control, new() =>
+        RenderCardUriAsync<TControl>(model, providerId, mediaId, cancellationToken, options);
     Task<string> BuildRenderedCardUriAsync(
         byte[] png, string providerId, string mediaId, CancellationToken cancellationToken = default);
     Task<ProviderImageBuildResult> BuildProviderImageAsync(
@@ -251,19 +260,10 @@ public interface IProviderHostServices
         Func<TSource, Task<TResult>> selector);
     Bitmap? DecodeBase64ImageForRender(string uri);
     Bitmap? DecodeImageFileForRender(string path);
+    Bitmap? DecodeBase64ImageForRender(string uri, int maxWidth, int maxHeight) => DecodeBase64ImageForRender(uri);
+    Bitmap? DecodeImageFileForRender(string path, int maxWidth, int maxHeight) => DecodeImageFileForRender(path);
     Task<long> DownloadAsync(
         HttpRangeDownloadRequest request,
-        bool logProgress,
-        int intervalSeconds,
-        string logPrefix,
-        string identifierName,
-        CancellationToken cancellationToken = default);
-    Task<(long? ContentLength, bool AcceptRanges)> ProbeDownloadAsync(
-        HttpRangeDownloadRequest request,
-        bool logProgress,
-        int intervalSeconds,
-        string logPrefix,
-        string identifierName,
         CancellationToken cancellationToken = default);
 }
 
@@ -464,10 +464,4 @@ public sealed record HttpRangeDownloadRequest(
     Func<HttpStatusCode, Exception> CreateHttpException,
     Func<long, Exception> CreateTooLargeException,
     Func<Exception> CreateExceededLimitException,
-    Func<int, HttpStatusCode, Exception> CreateRangeNotSupportedException,
-    Func<int, string, Exception> CreateContentRangeMismatchException,
-    Func<int, long, long, Exception> CreatePartSizeMismatchException,
-    Func<long, long, Exception> CreateMergedSizeMismatchException,
-    Action<Exception>? OnParallelDownloadFailed = null,
-    string? HttpProxy = null,
-    bool RetryForbiddenWithLowerConcurrency = false);
+    string? HttpProxy = null);

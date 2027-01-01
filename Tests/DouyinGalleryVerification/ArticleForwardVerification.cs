@@ -9,202 +9,211 @@ internal static class ArticleForwardVerification
 {
     public static async Task RunAsync()
     {
-        foreach (var scenario in new[] { "mixed-links", "text-only", "mixed-video", "non-qq", "no-raw",
-                     "forward-rejected", "long-text", "many-blocks", "many-images" })
+        var douyin = new MyParser.Provider.Douyin.DouyinProviderModule();
+        var article = new ParsedMedia
         {
-            var single = scenario == "text-only";
-            var exceedsForwardLimits = scenario is "long-text" or "many-blocks" or "many-images";
-            var videoEnabled = scenario == "mixed-video" || exceedsForwardLimits;
-            var services = DispatchProxy.Create<IProviderHostServices, GalleryHost>();
-            var captured = (GalleryHost)services;
-            captured.RejectForward = scenario == "forward-rejected";
-            var messages = DispatchProxy.Create<IMessageContext, ArticleMessages>();
-            ((ArticleMessages)messages).SupportsRaw = scenario != "no-raw";
-            var bot = DispatchProxy.Create<IBotContext, GalleryBot>();
-            ((GalleryBot)bot).Messages = messages;
-            var media = new ParsedMedia
-            {
-                ProviderId = "douyin", ProviderName = "抖音", MediaId = "article", Title = "测试文章",
-                AuthorName = "作者", Kind = ParsedMediaKind.Article, CoverUrl = "https://example.com/cover.jpg",
-                Assets = [new() { Kind = MediaAssetKind.Video, Url = "https://example.com/video.mp4" }],
-                Content = single ? [new() { Kind = MediaContentKind.Text, Text = "只有正文" }]
-                    : [new() { Kind = MediaContentKind.Heading, Text = "标题" },
-                       new() { Kind = MediaContentKind.Text, Text = "第一段" },
-                       new() { Kind = MediaContentKind.Image, Url = "https://example.com/image.jpg", Caption = "图片说明" },
-                       new() { Kind = MediaContentKind.Video, Url = "https://example.com/video.mp4" },
-                       new() { Kind = MediaContentKind.Text, Text = "最后一段" }],
-            };
-            IEnumerable<MediaContentBlock> extra = scenario switch
-            {
-                "long-text" => [new MediaContentBlock { Kind = MediaContentKind.Text, Text = new string('文', 4000) }],
-                "many-blocks" => Enumerable.Range(1, 16).Select(i => new MediaContentBlock { Kind = MediaContentKind.Text, Text = $"段落 {i}" }),
-                "many-images" => Enumerable.Range(1, 6).Select(i => new MediaContentBlock { Kind = MediaContentKind.Image, Url = $"https://example.com/{i}.jpg" }),
-                _ => Enumerable.Empty<MediaContentBlock>(),
-            };
-            media = media with { Content = [.. media.Content, .. extra] };
-            var type = typeof(MyParser.Provider.Douyin.Parsing.DouyinParser).Assembly
-                .GetType("Shirobot.Plugin.MyParser.MessageHandling.UnifiedMediaMessageHandler", true)!;
-            var card = new ArticleCard();
-            var handler = Activator.CreateInstance(type, [new ProviderMessageHandlerContext(bot,
-                 new PluginConfig { SendCoverImages = true, SendVideoSegment = videoEnabled }, new GalleryProvider(), services, card)
-                 { Module = new MyParser.Provider.Douyin.DouyinProviderModule() }])!;
-            var source = new MessageEvent
-            {
-                Platform = scenario == "non-qq" ? "telegram" : "qq", InstanceId = "test", Channel = new Channel("group", ChannelType.Group),
-                SelfId = scenario == "many-images" ? "bot" : null,
-                MessageId = "source", Sender = new User("tester"), Segments = [],
-            };
-            try
-            {
-                await ((Task)type.GetMethod("PresentAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
-                    .Invoke(handler, [source, media, false, CancellationToken.None])!).WaitAsync(TimeSpan.FromSeconds(5));
-            }
-            catch (Exception ex) { throw new Exception($"Article scenario {scenario} failed: {ex.Message}", ex); }
-            if (exceedsForwardLimits || scenario is "non-qq" or "no-raw" or "forward-rejected")
-            {
-                string[] expectedSends = scenario switch
-                {
-                    "forward-rejected" => ["base64://cover", "forward", "base64://article"],
-                    "many-images" => ["base64://cover", "forward"],
-                    _ => ["base64://article"],
-                };
-                if (card.ArticleRenders != 1 || !captured.Sends.SequenceEqual(expectedSends))
-                    throw new Exception($"{scenario}: article previews were missing, duplicated, or out of order.");
-                if (captured.ForwardAttempts != (scenario is "forward-rejected" or "many-images" ? 1 : 0))
-                    throw new Exception($"{scenario}: unexpected article forward attempt.");
-                if (scenario == "many-images" && captured.Forward is not
-                    { Messages: [{ Segments: [QOutgoingImage { Uri: "base64://article" }] }] })
-                    throw new Exception("The long article forward must contain only rendered preview pages.");
-                if (captured.StandaloneSegmentSends != 0)
-                    throw new Exception($"{scenario}: sent article content outside the forward or preview.");
-                if (exceedsForwardLimits && (captured.VideoBuilds != 0 || captured.ImageBuilds != 0))
-                    throw new Exception($"{scenario}: prepared media for a full article forward before rendering the preview.");
-                continue;
-            }
-            if (captured.ForwardAttempts != 1 || captured.Forward is null) throw new Exception("Article escaped the merged forward.");
-            var expected = single ? new[] { "只有正文" } : new[] { "【标题】", "第一段", "base64://image", "图片说明",
-                videoEnabled ? "file:///tmp/live.mp4" : "正文视频：https://example.com/video.mp4", "最后一段" };
-            // Inspect node payloads rather than preview text, which also contains the article text.
-            var payload = string.Join("\n", captured.Forward.Messages.SelectMany(node => node.Segments).Select(segment =>
-                System.Text.Json.JsonSerializer.Serialize(segment, segment.GetType(), new System.Text.Json.JsonSerializerOptions
-                { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping })));
-            var previous = -1;
-            foreach (var value in expected)
-            {
-                var position = payload.IndexOf(value, StringComparison.Ordinal);
-                if (position <= previous) throw new Exception("Article content lost or reordered: " + value);
-                previous = position;
-            }
-            if (!captured.Sends.SequenceEqual(["base64://cover", "forward"]) || captured.StandaloneSegmentSends != 0)
-                throw new Exception("Expected a summary card followed by one merged forward.");
-            if (captured.VideoBuilds != (videoEnabled ? 1 : 0)) throw new Exception("Article video delivery setting was ignored.");
-        }
-        Console.WriteLine("Douyin articles: summary before a QQ forward, and previews for long text, many blocks, or many images.");
-        await VerifyHeyboxArticleAsync();
-        await VerifyDouyinArticleMusicAsync();
-    }
-
-    private static async Task VerifyHeyboxArticleAsync()
-    {
-        var services = DispatchProxy.Create<IProviderHostServices, GalleryHost>();
-        var host = (GalleryHost)services;
-        var messages = DispatchProxy.Create<IMessageContext, ArticleMessages>();
-        var bot = DispatchProxy.Create<IBotContext, GalleryBot>();
-        ((GalleryBot)bot).Messages = messages;
-        var media = new ParsedMedia
-        {
-            ProviderId = "heybox", ProviderName = "小黑盒", MediaId = "article", Kind = ParsedMediaKind.Article,
-            Title = "文章", Content = [new() { Kind = MediaContentKind.Text, Text = "正文" }],
+            ProviderId = "douyin", ProviderName = "抖音", MediaId = "article", Kind = ParsedMediaKind.Article,
+            Title = "测试文章", AuthorName = "作者", SourceUrl = "https://example.com/article",
+            CoverUrl = "https://example.com/cover.jpg",
+            Assets = [new() { Kind = MediaAssetKind.Video, Url = "https://example.com/video.mp4" }],
+            Content = [
+                new() { Kind = MediaContentKind.Heading, Text = "标题" },
+                new() { Kind = MediaContentKind.Text, Text = "第一段" },
+                new() { Kind = MediaContentKind.Image, Url = "https://example.com/image.jpg", Caption = "图片说明" },
+                new() { Kind = MediaContentKind.Video, Url = "https://example.com/video.mp4" },
+                new() { Kind = MediaContentKind.Text, Text = "最后一段" },
+            ],
         };
-        var type = typeof(MyParser.Provider.Douyin.Parsing.DouyinParser).Assembly
-            .GetType("Shirobot.Plugin.MyParser.MessageHandling.UnifiedMediaMessageHandler", true)!;
-        var card = new ArticleCard();
-        using var handler = (IProviderMessageHandler)Activator.CreateInstance(type, [new ProviderMessageHandlerContext(bot,
-            new PluginConfig { SendCoverImages = true }, new GalleryProvider(), services, card)
-            { Module = new MyParser.Provider.Heybox.HeyboxProviderModule() }])!;
-        var source = new MessageEvent { Platform = "qq", InstanceId = "test", Channel = Channel.Group("group"),
-            MessageId = "source", Sender = new User("tester"), Segments = [] };
-        await ((Task)type.GetMethod("PresentAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(handler, [source, media, false, CancellationToken.None])!).WaitAsync(TimeSpan.FromSeconds(5));
-        if (card.ArticleRenders != 1 || !host.Sends.SequenceEqual(["base64://article"])
-            || host.ForwardAttempts != 0 || host.StandaloneSegmentSends != 0 || host.AudioDownloads != 0)
-            throw new Exception("Heybox articles must retain the v0.8.0 article card presentation without duplicate forwards or audio.");
-        Console.WriteLine("Heybox articles retain their v0.8.0 article card presentation.");
-    }
+        var qq = new MessageEvent
+        {
+            Platform = "qq", InstanceId = "test", Channel = Channel.Group("group"),
+            SelfId = "bot", MessageId = "source", Sender = new User("tester"), Segments = [],
+        };
 
-    private static async Task VerifyDouyinArticleMusicAsync()
-    {
-        foreach (var (platform, silk, withMusic, fallback) in new[]
+        foreach (var withVideo in new[] { false, true })
+        {
+            var (host, card) = await DeliverAsync(douyin, article, qq, new PluginConfig { SendVideoSegment = withVideo });
+            Check(card.ArticleRenders == 0 && host.Sends.SequenceEqual(["forward"]), "Expected one original-content forward.");
+            var segments = host.Forward!.Messages.SelectMany(node => node.Segments).Select(segment => segment switch
+            {
+                QOutgoingText text => text.Text,
+                QOutgoingImage image => image.Uri,
+                QOutgoingVideo video => video.Uri,
+                _ => throw new InvalidOperationException("Unexpected forward segment."),
+            });
+            Check(segments.SequenceEqual([
+                "测试文章\n作者：作者\nhttps://example.com/article\n回复卡片上的图片编号（如 #1）取原图", "【标题】", "第一段", "#1", "base64://image", "图片说明",
+                withVideo ? "file:///tmp/live.mp4" : "正文视频：https://example.com/video.mp4", "最后一段",
+            ]), "Article metadata, original media and body were reordered or dropped.");
+            Check(host.VideoBuilds == (withVideo ? 1 : 0), "The article video setting was ignored.");
+        }
+
+        foreach (var (name, target, extra, raw, rejected, missingImage) in new (
+            string, MessageEvent, IReadOnlyList<MediaContentBlock>, bool, bool, bool)[]
+        {
+            ("official", qq with { Platform = "qq-official" }, [], false, false, false),
+            ("no-raw", qq, [], false, false, false),
+            ("private", qq with { Channel = Channel.Direct("user") }, [], true, false, false),
+            ("other", qq with { Platform = "telegram" }, [], true, false, false),
+            ("rejected", qq, [], true, true, false),
+            ("missing-image", qq, [], true, false, true),
+            ("long-text", qq, [new() { Kind = MediaContentKind.Text, Text = new string('文', 4000) }], true, false, false),
+            ("many-blocks", qq, Enumerable.Range(1, 16).Select(i =>
+                new MediaContentBlock { Kind = MediaContentKind.Text, Text = $"段落 {i}" }).ToArray(), true, false, false),
+            ("many-images", qq, Enumerable.Range(1, 6).Select(i =>
+                new MediaContentBlock { Kind = MediaContentKind.Image, Url = $"https://example.com/{i}.jpg" }).ToArray(), true, false, false),
+        })
+        {
+            var media = article with { Content = [.. article.Content, .. extra] };
+            var (host, card) = await DeliverAsync(douyin, media, target, new PluginConfig { SendVideoSegment = false },
+                raw, rejected, missingImage);
+            Check(card.ArticleRenders == 1 && card.LastMedia?.Content.SequenceEqual(media.Content) == true,
+                $"{name}: the renderer did not receive the entire article.");
+            Check(card.LastMaxPages == 3, $"{name}: wrong page budget.");
+            Check(host.Sends.SequenceEqual(rejected ? ["forward", "base64://article"] : ["base64://article"]),
+                $"{name}: delivery attempts were duplicated or out of order.");
+            Check(host.ImageBuilds == (rejected || missingImage ? 1 : 0), $"{name}: prepared originals despite falling back directly.");
+        }
+
+        foreach (var (id, module) in new (string, IMyParserProviderModule)[]
+        {
+            ("heybox", new MyParser.Provider.Heybox.HeyboxProviderModule()),
+            ("bilibili-article", new MyParser.Provider.BiliBili.BilibiliProviderModule()),
+            ("douyin", douyin),
+        })
+        {
+            var images = Enumerable.Range(1, 14).Select(index => new MediaContentBlock
+            {
+                Kind = MediaContentKind.Image, Url = $"https://example.com/picture-{index}.jpg",
+            }).ToArray();
+            var tail = new MediaContentBlock { Kind = MediaContentKind.Text, Text = "最后一段完整正文" };
+            var media = article with
+            {
+                ProviderId = id, ProviderName = id, Kind = id == "heybox" ? ParsedMediaKind.Gallery : ParsedMediaKind.Article,
+                Content = [.. article.Content.Where(block => block.Kind == MediaContentKind.Text), .. images, tail],
+                Assets = images.Select(block => new MediaAsset { Kind = MediaAssetKind.Image, Url = block.Url }).ToArray(),
+            };
+            var source = qq with { Platform = "qq-official" };
+            var (host, card) = await DeliverAsync(module, media, source, new PluginConfig(), pageCount: 3, afterDelivery: async (host, messages) =>
+            {
+                Check(host.ImageBuilds == 0, $"{id}: originals were downloaded before a numbered reply.");
+                Check(host.StandaloneSegmentSends == 0 && host.ImagesSent == 3, "Article pages must be sent as images without chat captions.");
+                Check(messages.Replies.Select(entry => entry.Reference.MessageId).SequenceEqual(["article-1", "article-2", "article-3"]),
+                    "The reply was not attached to every confirmed page.");
+                var (reference, replyHandler) = messages.Replies[^1];
+                Check(reference.Channel == source.Channel, "The reply was attached to the wrong channel.");
+                var reply = source with { MessageId = "reply", Segments = [new TextSegment("#14")] };
+                await replyHandler(reply with { Channel = Channel.Group("other") });
+                Check(host.ImageBuilds == 0, "A reply from another group accessed the numbered image.");
+                await replyHandler(reply);
+                Check(host.ImageBuilds == 1 && host.LastImageRequest?.ImageUrl == images[^1].Url,
+                    $"{id}: reply #14 did not request the original 14th body image.");
+            });
+            Check(card.ArticleRenders == 1 && card.LastMedia?.Content.Last() == tail
+                && host.Sends.SequenceEqual(["base64://article", "base64://article-2", "base64://article-3", "base64://image"]),
+                $"{id}: the provider's article renderer was bypassed.");
+
+            var (previewHost, previewCard) = await DeliverAsync(module, media, source, new PluginConfig { DevelopmentMode = true },
+                pageCount: 3, afterDelivery: (_, messages) =>
+                {
+                    Check(messages.Replies.Count == 0, "Development preview registered numbered replies.");
+                    return Task.CompletedTask;
+                });
+            Check(previewCard.ArticleRenders == 1 && previewCard.LastMedia?.Content.Last() == tail
+                && previewHost.ImageBuilds == 0 && previewHost.Sends.SequenceEqual(["base64://article", "base64://article-2", "base64://article-3"]),
+                $"{id}: development preview did not use the article cards.");
+        }
+
+        foreach (var (platform, silk, withMusic, rejected) in new[]
         {
             ("qq", false, true, false), ("qq", true, true, false), ("telegram", false, true, false),
             ("telegram", true, true, false), ("qq", true, false, false), ("qq", true, true, true),
         })
         {
-            var services = DispatchProxy.Create<IProviderHostServices, GalleryHost>();
-            var host = (GalleryHost)services;
-            host.RejectForward = fallback;
-            var messages = DispatchProxy.Create<IMessageContext, ArticleMessages>();
-            var bot = DispatchProxy.Create<IBotContext, GalleryBot>();
-            ((GalleryBot)bot).Messages = messages;
-            var media = new ParsedMedia
+            var media = article with
             {
-                ProviderId = "douyin", ProviderName = "抖音", MediaId = "article-music", Kind = ParsedMediaKind.Article,
-                Title = "文章", AuthorName = "作者", CoverUrl = "https://example.com/image.jpg",
                 Assets = withMusic ? [new() { Kind = MediaAssetKind.Audio, Url = "https://example.com/music.mp3" }] : [],
                 Content = [new() { Kind = MediaContentKind.Text, Text = "正文" }],
             };
-            var type = typeof(MyParser.Provider.Douyin.Parsing.DouyinParser).Assembly
-                .GetType("Shirobot.Plugin.MyParser.MessageHandling.UnifiedMediaMessageHandler", true)!;
-            var card = new ArticleCard();
-            using var handler = (IProviderMessageHandler)Activator.CreateInstance(type, [new ProviderMessageHandlerContext(bot,
-                new PluginConfig { SendCoverImages = true, EnableSilkEncoding = silk }, new GalleryProvider(), services, card)
-                { Module = new MyParser.Provider.Douyin.DouyinProviderModule() }])!;
-            var source = new MessageEvent { Platform = platform, InstanceId = "test", Channel = new Channel("group", ChannelType.Group),
-                MessageId = "source", Sender = new User("tester"), Segments = [] };
-            await ((Task)type.GetMethod("PresentAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .Invoke(handler, [source, media, false, CancellationToken.None])!).WaitAsync(TimeSpan.FromSeconds(5));
-            if (host.AudioDownloads != (withMusic ? 1 : 0) || host.Voices != (withMusic ? 1 : 0)
-                || host.SilkBuilds != (withMusic && silk && platform == "qq" ? 1 : 0))
-                throw new Exception($"Article music must download and send exactly once with the selected voice policy: {platform}/{silk}/{withMusic}.");
-            if (platform == "qq" && !fallback && host.Forward is not
-                    { Messages: [{ Segments: [QOutgoingText { Text: "正文" }] }] }
-                || (platform == "telegram" || fallback) && card.ArticleRenders != 1)
-                throw new Exception("Article music displaced the article body or its long-image fallback.");
-            string[] bodySends = platform == "telegram" ? ["base64://article"]
-                : fallback ? ["base64://cover", "forward", "base64://article"]
-                : ["base64://cover", "forward"];
-            if (!host.Sends.SequenceEqual(withMusic ? [.. bodySends, "audio"] : bodySends))
-                throw new Exception("Article music must follow the article body exactly once.");
-            var expectedAudioPath = silk && platform == "qq" ? Path.ChangeExtension(GalleryHost.MusicPath, ".silk") : GalleryHost.MusicPath;
-            if (withMusic && host.AudioUris.Single() != new Uri(expectedAudioPath).AbsoluteUri)
-                throw new Exception("Article music used the wrong original/Silk audio file.");
+            var (host, _) = await DeliverAsync(douyin, media, qq with { Platform = platform },
+                new PluginConfig { EnableSilkEncoding = silk }, rejected: rejected);
+            string[] sends = platform != "qq" ? ["base64://article"] : rejected ? ["forward", "base64://article"] : ["forward"];
+            Check(host.Sends.SequenceEqual(withMusic ? [.. sends, "audio"] : sends), "Article music was duplicated or displaced the body.");
+            Check(host.AudioDownloads == (withMusic ? 1 : 0) && host.SilkBuilds == (withMusic && silk && platform == "qq" ? 1 : 0),
+                "Wrong article music delivery policy.");
+            var path = silk && platform == "qq" ? Path.ChangeExtension(GalleryHost.MusicPath, ".silk") : GalleryHost.MusicPath;
+            Check(!withMusic || host.AudioUris.Single() == new Uri(path).AbsoluteUri, "Wrong article music file.");
         }
-        Console.WriteLine("Douyin articles preserve their body and deliver background music once as original audio or Silk; articles without music remain silent.");
+
+        Console.WriteLine("Article verification passed: original forwards, provider cards, limits, fallback and Douyin article audio.");
+    }
+
+    private static async Task<(GalleryHost, ArticleCard)> DeliverAsync(IMyParserProviderModule module,
+        ParsedMedia media, MessageEvent source, PluginConfig config, bool raw = true, bool rejected = false, bool missingImage = false,
+        Func<GalleryHost, ArticleMessages, Task>? afterDelivery = null, int pageCount = 1)
+    {
+        var services = DispatchProxy.Create<IProviderHostServices, GalleryHost>();
+        var host = (GalleryHost)services;
+        host.RejectForward = rejected;
+        host.MissingThumbnail = missingImage;
+        var messages = DispatchProxy.Create<IMessageContext, ArticleMessages>();
+        ((ArticleMessages)messages).SupportsRaw = raw;
+        var bot = DispatchProxy.Create<IBotContext, GalleryBot>();
+        ((GalleryBot)bot).Messages = messages;
+        var card = new ArticleCard(pageCount);
+        var type = typeof(MyParser.Provider.Douyin.Parsing.DouyinParser).Assembly
+            .GetType("Shirobot.Plugin.MyParser.MessageHandling.UnifiedMediaMessageHandler", true)!;
+        using var handler = (IProviderMessageHandler)Activator.CreateInstance(type,
+            [new ProviderMessageHandlerContext(bot, config, new GalleryProvider(), services, card) { Module = module }])!;
+        await ((Task)type.GetMethod("PresentAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(handler, [source, media, false, CancellationToken.None])!).WaitAsync(TimeSpan.FromSeconds(5));
+        if (afterDelivery is not null)
+            await afterDelivery(host, (ArticleMessages)messages);
+        return (host, card);
+    }
+
+    private static void Check(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
     }
 }
 
 public class ArticleMessages : DispatchProxy
 {
     public bool SupportsRaw { get; set; } = true;
+    public List<(MessageReference Reference, ReplyMessageHandler Handler)> Replies { get; } = [];
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
-        if (method!.Name == "GetMessageCapabilities")
+        if (method!.Name == "SubscribeReply")
+        {
+            Replies.Add(((MessageReference)args![0]!, (ReplyMessageHandler)args[2]!));
+            return DispatchProxy.Create<IReplySubscription, NoopSubscription>();
+        }
+        if (method.Name == "GetMessageCapabilities")
             return new MessageCapabilities
             {
                 NativeFeatures = MessageFeatures.Text | MessageFeatures.Image | MessageFeatures.Video | MessageFeatures.Audio
                     | (SupportsRaw ? MessageFeatures.Raw : MessageFeatures.None),
-                MaxMediaSegments = 10,
             };
-        throw new Exception("Article sent ordinary replies: " + method.Name);
+        throw new InvalidOperationException(method.Name);
     }
 }
 
-internal sealed class ArticleCard : IProviderMediaCardRenderer
+internal sealed class ArticleCard(int pageCount) : IProviderArticleCardRenderer
 {
     public int ArticleRenders { get; private set; }
-    public Task<string?> RenderAsync(ParsedMedia media, ProviderCardPurpose purpose, CancellationToken cancellationToken = default)
+    public ParsedMedia? LastMedia { get; private set; }
+    public int? LastMaxPages { get; private set; }
+
+    public Task<IReadOnlyList<string>> RenderArticleAsync(ParsedMedia media, int? maxPages, CancellationToken cancellationToken)
     {
-        if (purpose == ProviderCardPurpose.Article) { ArticleRenders++; return Task.FromResult<string?>("base64://article"); }
-        return Task.FromResult<string?>(purpose == ProviderCardPurpose.Main ? "base64://cover" : null);
+        ArticleRenders++;
+        LastMedia = media;
+        LastMaxPages = maxPages;
+        return Task.FromResult<IReadOnlyList<string>>(Enumerable.Range(1, pageCount)
+            .Select(index => index == 1 ? "base64://article" : $"base64://article-{index}").ToArray());
     }
+
+    public Task<string?> RenderAsync(ParsedMedia media, ProviderCardPurpose purpose, CancellationToken cancellationToken = default) =>
+        throw new InvalidOperationException("Expected the article renderer.");
 }

@@ -22,6 +22,19 @@ internal sealed class MediaDeliveryContext(ProviderMessageHandlerContext handler
 
     public Task<SentMessage> ReplyAsync(MessageEvent message, string text) => HostServices.ReplyTextAsync(Config, message, text);
 
+    public void RegisterContentReply(MessageEvent source, string messageId, Func<MessageEvent, Task> send, Func<string, bool> matches)
+    {
+        if (Config.DevelopmentMode || handler.BotContext?.Message is not { } messages) return;
+        try
+        {
+            contentReplies.Register(messages, source, messageId, ReplyDownloadSubscriptions.Lifetime, send, matches);
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+        {
+            ParseTaskLog.Warning($"文章取图监听注册失败: message_id={messageId}, {Services.FailureLogDetails.Describe(ex)}");
+        }
+    }
+
     public Task ReplyNoticeAsync(MessageEvent message, string title, string description, string hint = "") =>
         HostServices.ReplyNoticeAsync(Config, message, platformName, title, description, hint);
 

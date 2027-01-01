@@ -78,18 +78,8 @@ public sealed class ParseProviderRegistry(IEnumerable<IParseProvider> providers)
 
     private static string GetPlainText(MessageEvent message) => message.GetPlainText();
 
-    private static bool IsUrlLike(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return false;
-        }
-
-        var value = text.Trim();
-        return value.Contains("://", StringComparison.Ordinal)
-               || value.StartsWith("www.", StringComparison.OrdinalIgnoreCase)
-               || value.Contains(".com/", StringComparison.OrdinalIgnoreCase)
-               || value.Contains(".cn/", StringComparison.OrdinalIgnoreCase)
-               || value.Contains(".tv/", StringComparison.OrdinalIgnoreCase);
-    }
+    private static bool IsUrlLike(string text) =>
+        !string.IsNullOrWhiteSpace(text)
+        && (text.Contains("://", StringComparison.Ordinal)
+            || ShareLinkDomains.EnumerateCandidates(text).Any());
 }

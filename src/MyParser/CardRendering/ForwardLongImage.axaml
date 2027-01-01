@@ -41,7 +41,8 @@
                     <Border Width="36" Height="4" CornerRadius="2" Background="{Binding AccentGradient}" HorizontalAlignment="Left" />
                     <TextBlock Text="{Binding Title}" IsVisible="{Binding HasTitle}" Foreground="{DynamicResource TextTitle}"
                                FontSize="22" FontWeight="Bold" LineHeight="30" TextWrapping="Wrap" />
-                    <TextBlock Text="{Binding Subtitle}" IsVisible="{Binding HasSubtitle}" Foreground="{DynamicResource TextMeta}" FontSize="13" />
+                    <TextBlock Text="{Binding Subtitle}" IsVisible="{Binding HasSubtitle}" Foreground="{DynamicResource TextMeta}"
+                               FontSize="13" TextWrapping="Wrap" />
                 </StackPanel>
 
                 <ItemsControl ItemsSource="{Binding Items}">
@@ -66,6 +67,7 @@
                                         </Image>
                                         <Border Background="#4D000000" IsVisible="{Binding HasBackdrop}" />
                                         <Image Source="{Binding Image}" Stretch="Uniform" />
+                                        <vm:ArticleImageNumberBadge Number="{Binding ImageNumber}" />
                                     </Panel>
                                 </Border>
                             </Panel>

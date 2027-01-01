@@ -57,6 +57,7 @@ internal sealed class GenericMediaCardViewModel
             ParsedMediaKind.Video => ("视频", MediaCardIcons.Play),
             ParsedMediaKind.Gallery => ("图集", MediaCardIcons.Image),
             ParsedMediaKind.Article => ("文章", MediaCardIcons.File),
+            ParsedMediaKind.Dynamic => ("动态", MediaCardIcons.File),
             ParsedMediaKind.Track => ("音频", MediaCardIcons.Music),
             ParsedMediaKind.Live => ("直播", MediaCardIcons.Waveform),
             ParsedMediaKind.Collection => ("合集", MediaCardIcons.Playlist),

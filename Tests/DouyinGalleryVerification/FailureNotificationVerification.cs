@@ -120,10 +120,16 @@ internal static class FailureNotificationVerification
                 "http_status=502", "上传网关暂不可用");
 
             await VerifyVideoDeliveryAsync(capture, services, rejectVideo: false, uploadError: null, noMessageId: true);
-            RequireLog(capture.Errors[5], "delivery_stage=Unconfirmed", "reason=delivery_unconfirmed", "operation=video_message");
+            RequireLog(capture.Warnings[^1], "delivery_stage=Unconfirmed", "reason=delivery_unconfirmed", "operation=video_message");
 
-            await VerifyVideoDeliveryAsync(capture, services, rejectVideo: false, uploadError: null, sendTimeout: true);
-            RequireLog(capture.Errors[6], "delivery_stage=Unconfirmed", "reason=timeout", "未收到视频送达回执");
+            await VerifyVideoDeliveryAsync(capture, services, rejectVideo: false, uploadError: null,
+                sendError: new InvalidOperationException("adapter wrapper", new TimeoutException("未收到视频送达回执")));
+            RequireLog(capture.Warnings[^1], "delivery_stage=Unconfirmed", "reason=timeout", "未收到视频送达回执");
+
+            await VerifyVideoDeliveryAsync(capture, services, rejectVideo: false, uploadError: null,
+                sendError: new HttpRequestException("Gateway lost the send receipt", null, HttpStatusCode.GatewayTimeout), liveReplay: true);
+            RequireLog(capture.Warnings[^1], "delivery_stage=Unconfirmed", "reason=http_timeout", "http_status=504");
+            await VerifyVideoDeliveryAsync(capture, services, rejectVideo: false, uploadError: null, sendConfirmed: true);
 
             await VerifyVideoDeliveryAsync(capture, services, rejectVideo: true, uploadError: null,
                 uploadReceipt: "group FileId=internal-file-id Mode=file elapsed=00:01");
@@ -138,6 +144,19 @@ internal static class FailureNotificationVerification
             if (capture.Replies[^1].Contains("上游返回空数据", StringComparison.Ordinal))
                 throw new Exception("Internal failure details must stay in the logs.");
 
+            config.QuoteReply = true;
+            await ReportProvider(ChannelType.Group, "Bilibili", ProviderFailureKind.MediaDelivery,
+                (Exception)Activator.CreateInstance(Service("MediaDeliveryFailure"),
+                    [Enum.Parse(Service("MediaDeliveryStage"), "Send"), new QPermissionDeniedException("send_video", 403, "private-video-path.mp4"), false])!);
+            var publicText = capture.Replies[^1];
+            var diagnosticId = publicText.Split("排查编号：").Last();
+            if (diagnosticId.Length != 12 || !publicText.Contains("权限不足", StringComparison.Ordinal)
+                || publicText.Contains("private-video-path.mp4", StringComparison.Ordinal)
+                || publicText.Contains("Bilibili", StringComparison.Ordinal))
+                throw new Exception("A public failure must include a safe reason and a diagnostic ID.");
+            RequireLog(capture.Errors[^1], $"diagnostic_id={diagnosticId}", "platform_code=403", "operation=send_video", "private-video-path.mp4");
+
+            config.QuoteReply = false;
             capture.TextResult = new SentMessage("") { IsSuccess = false, ErrorMessage = "会话不允许发送文字" };
             await ReportProvider(ChannelType.Direct, "Bilibili", ProviderFailureKind.Parse, reason: "上游返回空数据");
             RequireLog(capture.Errors[^1], "stage=status_text", "reason=adapter_rejected", "会话不允许发送文字");
@@ -162,29 +181,33 @@ internal static class FailureNotificationVerification
     }
 
     private static async Task VerifyVideoDeliveryAsync(FailureNotificationContext capture, IProviderHostServices reporter,
-        bool rejectVideo, Exception? uploadError, bool noMessageId = false, bool sendTimeout = false, string? uploadReceipt = null)
+        bool rejectVideo, Exception? uploadError, bool noMessageId = false, Exception? sendError = null,
+        string? uploadReceipt = null, bool liveReplay = false, bool sendConfirmed = false)
     {
         const string fileUri = "file:///video.mp4";
         var uploadAttempts = 0;
+        var failureReports = 0;
+        var failureReactions = 0;
         var notices = new List<string>();
         var config = new PluginConfig
         {
             SendProviderFailureMessages = false,
             UploadVideoAsFile = true,
-            UploadVideoAsFileOnlyOnVideoSendFailure = rejectVideo,
+            UploadVideoAsFileOnlyOnVideoSendFailure = rejectVideo || sendConfirmed,
         };
         var services = SoundReplyProxy.Create<IProviderHostServices>((method, args) => method switch
         {
             "BuildLocalVideoSegmentAsync" => Task.FromResult(new ProviderLocalVideoSegmentResult(new VideoSegment(fileUri), "file", fileUri, 123, false)),
-            "SendSegmentsAsync" when sendTimeout => Task.FromException<SentMessage>(new TimeoutException("未收到视频送达回执")),
+            "DownloadLiveReplayClipAsync" => Task.FromResult(new ProviderLiveReplayClipDownloadResult(fileUri, "video.mp4",
+                ((ProviderLiveReplayClipDownloadRequest)args[1]!).Streams[0], 1, 1, 30, "clip.m3u8")),
+            "SendSegmentsAsync" when sendError is not null => Task.FromException<SentMessage>(sendError),
             "SendSegmentsAsync" => Task.FromResult(rejectVideo
                 ? new SentMessage("") { IsSuccess = false, ErrorMessage = "视频编码不受支持" }
                 : new SentMessage(noMessageId ? "" : "video")),
             "UploadLocalVideoFileAsync" => Upload(),
             "ReplyTextAsync" => Reply((string)args[2]!),
-            "ReactAsync" => Task.CompletedTask,
-            "ReportFailureAsync" => reporter.ReportFailureAsync((PluginConfig)args[0]!, (MessageEvent)args[1]!, (string)args[2]!,
-                (ProviderFailureKind)args[3]!, (Exception?)args[4], (string?)args[5]),
+            "ReactAsync" => React((string)args[1]!),
+            "ReportFailureAsync" => Report(args),
             _ => throw new InvalidOperationException(method),
         });
         var context = new ProviderMessageHandlerContext(null!, config, null!, services, null);
@@ -199,10 +222,17 @@ internal static class FailureNotificationVerification
             Platform = "qq", MessageId = "source", Channel = Channel.Group("group"), Sender = new User("user"), Segments = [],
         };
         var media = new ParsedMedia { ProviderId = "bilibili", ProviderName = "Bilibili", MediaId = "test", Kind = ParsedMediaKind.Video };
-        var delivered = await (Task<bool>)videoDelivery.GetMethod("SendVideoAsync")!.Invoke(
-            delivery, [message, media, CancellationToken.None, Task.FromResult((fileUri, "video.mp4"))])!;
-        if (delivered != (uploadReceipt is not null) || uploadAttempts != (noMessageId || sendTimeout ? 0 : 1))
-            throw new Exception($"Unexpected delivery result: delivered={delivered}, upload attempts={uploadAttempts}, errors={capture.Errors.Count}.");
+        var delivered = liveReplay
+            ? await (Task<bool>)videoDelivery.GetMethod("SendLiveInfoAsync")!.Invoke(delivery,
+                [message, media with { Kind = ParsedMediaKind.Live, Assets = [new() { Kind = MediaAssetKind.LiveStream, Url = "https://example.test/live" }] },
+                    (Func<ProviderLiveReplayStream, int>)(_ => 0), CancellationToken.None])!
+            : await (Task<bool>)videoDelivery.GetMethod("SendVideoAsync")!.Invoke(
+                delivery, [message, media, CancellationToken.None, Task.FromResult((fileUri, "video.mp4"))])!;
+        var unconfirmed = noMessageId || sendError is not null;
+        var expectedFailures = unconfirmed || sendConfirmed || uploadReceipt is not null ? 0 : 1;
+        if (delivered != (sendConfirmed || uploadReceipt is not null) || uploadAttempts != (unconfirmed || sendConfirmed ? 0 : 1)
+            || failureReports != expectedFailures || failureReactions != expectedFailures)
+            throw new Exception($"Unexpected delivery result: delivered={delivered}, upload attempts={uploadAttempts}, reports={failureReports}, reactions={failureReactions}.");
         if (uploadReceipt is not null)
         {
             var notice = notices.Single();
@@ -223,6 +253,19 @@ internal static class FailureNotificationVerification
         {
             notices.Add(text);
             return Task.FromResult(new SentMessage("notice"));
+        }
+
+        Task React(string code)
+        {
+            if (code == "9") failureReactions++;
+            return Task.CompletedTask;
+        }
+
+        Task Report(object?[] args)
+        {
+            failureReports++;
+            return reporter.ReportFailureAsync((PluginConfig)args[0]!, (MessageEvent)args[1]!, (string)args[2]!,
+                (ProviderFailureKind)args[3]!, (Exception?)args[4], (string?)args[5]);
         }
     }
 

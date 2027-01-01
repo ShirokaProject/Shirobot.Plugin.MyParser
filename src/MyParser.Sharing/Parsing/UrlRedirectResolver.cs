@@ -24,15 +24,12 @@ public static class UrlRedirectResolver
         foreach (var (index, rawUrl, uri) in ShareLinkDomains.EnumerateCandidates(text))
         {
             if (!SafeHttpTransport.IsAllowedUri(uri)
-                || ShareLinkDomains.FindPlatform(uri.IdnHost) is not { } platform) continue;
+                || ShareLinkDomains.FindPlatform(uri.IdnHost) is not { } platform
+                || (config is not null && !config.IsPlatformEnabled(platform))) continue;
             if (platform == SharePlatform.X && ShareLinkDomains.IsSiteHost(platform, uri.IdnHost)) continue;
             try
             {
-                var proxy = HttpProxySettings.Create(config?.GetHttpProxy(platform));
-                using var proxied = proxy is null ? null : CreateClient(proxy);
-                var resolved = await NetworkRetry.ExecuteAsync(
-                    token => ResolveAsync(uri, platform, proxied ?? Client, proxy, token),
-                    config?.NetworkRetryCount ?? 0, cancellationToken, "resolve_link").ConfigureAwait(false);
+                var resolved = await ResolveLinkAsync(uri, platform, config, cancellationToken, requireFinal: false).ConfigureAwait(false);
                 if (!string.Equals(resolved, rawUrl, StringComparison.Ordinal))
                 {
                     result.Append(text, copied, index - copied).Append(resolved);
@@ -52,7 +49,18 @@ public static class UrlRedirectResolver
         return copied == 0 ? text : result.Append(text, copied, text.Length - copied).ToString();
     }
 
-    private static async Task<string> ResolveAsync(Uri uri, SharePlatform platform, HttpClient client, IWebProxy? proxy, CancellationToken cancellationToken)
+    internal static async Task<string> ResolveLinkAsync(Uri uri, SharePlatform platform, PluginConfig? config,
+        CancellationToken cancellationToken, bool requireFinal)
+    {
+        var proxy = HttpProxySettings.Create(config?.GetHttpProxy(platform));
+        using var proxied = proxy is null ? null : CreateClient(proxy);
+        return await NetworkRetry.ExecuteAsync(
+            token => ResolveAsync(uri, platform, proxied ?? Client, proxy, token, requireFinal),
+            config?.NetworkRetryCount ?? 0, cancellationToken, requireFinal ? null : "resolve_link").ConfigureAwait(false);
+    }
+
+    private static async Task<string> ResolveAsync(Uri uri, SharePlatform platform, HttpClient client, IWebProxy? proxy,
+        CancellationToken cancellationToken, bool requireFinal)
     {
         var current = uri;
         for (var hop = 0; hop < MaximumRedirects; hop++)
@@ -70,6 +78,8 @@ public static class UrlRedirectResolver
             var statusCode = (int)response.StatusCode;
             if (statusCode is not (300 or 301 or 302 or 303 or 307 or 308) || response.Headers.Location is null)
             {
+                if (requireFinal && (statusCode is 404 or 410 || response.Headers.Location is null && statusCode is >= 300 and < 400))
+                    return uri.AbsoluteUri;
                 return response.RequestMessage?.RequestUri?.ToString() ?? current.ToString();
             }
 
@@ -78,6 +88,7 @@ public static class UrlRedirectResolver
                 ? response.Headers.Location
                 : new Uri(current, response.Headers.Location);
             if (!SafeHttpTransport.IsAllowedUri(current)
+                || (requireFinal && !current.IsDefaultPort)
                 || ShareLinkDomains.FindPlatform(current.IdnHost) != platform
                 || (previous.Scheme == Uri.UriSchemeHttps && current.Scheme != Uri.UriSchemeHttps))
             {
@@ -91,7 +102,7 @@ public static class UrlRedirectResolver
             }
         }
 
-        return current.ToString();
+        return requireFinal ? uri.AbsoluteUri : current.ToString();
     }
 
     private static HttpClient CreateClient(IWebProxy? proxy = null)

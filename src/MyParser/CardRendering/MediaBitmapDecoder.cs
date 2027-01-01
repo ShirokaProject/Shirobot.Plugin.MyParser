@@ -48,7 +48,9 @@ public static class MediaBitmapDecoder
         return codec is not null && codec.FrameCount > 1;
     }
 
-    public static Bitmap? DecodeBase64ImageForRender(string uri)
+    public static Bitmap? DecodeBase64ImageForRender(string uri) => DecodeBase64ImageForRender(uri, 1600, 1600);
+
+    internal static Bitmap? DecodeBase64ImageForRender(string uri, int maxWidth, int maxHeight)
     {
         if (!uri.StartsWith("base64://", StringComparison.OrdinalIgnoreCase))
         {
@@ -57,10 +59,12 @@ public static class MediaBitmapDecoder
 
         var bytes = MediaUriFormatter.DecodeBase64Uri(uri);
         using var stream = new MemoryStream(bytes);
-        return Decode(stream);
+        return Decode(stream, maxWidth, maxHeight);
     }
 
-    public static Bitmap? DecodeImageFileForRender(string path)
+    public static Bitmap? DecodeImageFileForRender(string path) => DecodeImageFileForRender(path, 1600, 1600);
+
+    internal static Bitmap? DecodeImageFileForRender(string path, int maxWidth, int maxHeight)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
@@ -68,17 +72,15 @@ public static class MediaBitmapDecoder
         }
 
         using var stream = File.OpenRead(path);
-        return Decode(stream);
+        return Decode(stream, maxWidth, maxHeight);
     }
 
-    // Cap decoded covers at 1600 physical pixels,
-    // retaining aspect ratio and avoiding a full-resolution camera bitmap.
-    private static Bitmap Decode(Stream stream)
+    private static Bitmap Decode(Stream stream, int maxWidth, int maxHeight)
     {
         using var codec = SKCodec.Create(stream)
             ?? throw new InvalidDataException("无法解码卡片图片。");
         var info = codec.Info;
-        var scale = Math.Min(1f, 1600f / Math.Max(info.Width, info.Height));
+        var scale = Math.Min(1f, Math.Min((float)maxWidth / info.Width, (float)maxHeight / info.Height));
         var size = codec.GetScaledDimensions(scale);
         var width = Math.Max(1, (int)Math.Round(info.Width * scale));
         var height = Math.Max(1, (int)Math.Round(info.Height * scale));

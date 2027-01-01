@@ -89,6 +89,7 @@ public sealed class BiliArticleBlockViewModel
     public string Text { get; init; } = string.Empty;
     public Bitmap? Image { get; init; }
     public string Caption { get; init; } = string.Empty;
+    public int ImageNumber { get; init; }
     public int Level { get; init; } = 2;
 
     public bool IsParagraph => Kind == BiliArticleBlockKind.Paragraph;
@@ -116,5 +117,6 @@ public sealed class BiliArticleBlockViewModel
     public static BiliArticleBlockViewModel Paragraph(string text) => new() { Kind = BiliArticleBlockKind.Paragraph, Text = text };
     public static BiliArticleBlockViewModel Heading(string text, int level) => new() { Kind = BiliArticleBlockKind.Heading, Text = text, Level = level };
     public static BiliArticleBlockViewModel Quote(string text) => new() { Kind = BiliArticleBlockKind.Quote, Text = text };
-    public static BiliArticleBlockViewModel Picture(Bitmap image, string caption) => new() { Kind = BiliArticleBlockKind.Image, Image = image, Caption = caption };
+    public static BiliArticleBlockViewModel Picture(Bitmap image, string caption, int imageNumber = 0) =>
+        new() { Kind = BiliArticleBlockKind.Image, Image = image, Caption = caption, ImageNumber = imageNumber };
 }
